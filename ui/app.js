@@ -2560,10 +2560,10 @@ function renderUpdate() {
   const box = $("update");
   box.hidden = !update;
   if (!update) return;
-  const install = h("button", { class: "primary", type: "button", text: t("Оновити") });
+  const install = h("button", { class: "primary", type: "button", text: t("Оновити зараз") });
   install.addEventListener("click", async () => {
     install.disabled = true;
-    install.textContent = t("Завантажую…");
+    install.textContent = t("Завантажую оновлення…");
     try {
       await invoke("update_install");
     } catch (error) {

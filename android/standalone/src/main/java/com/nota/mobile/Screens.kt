@@ -861,13 +861,13 @@ fun SettingsView(
                         },
                         first = true, last = true,
                     ) {
-                        if (size != null && size != -1L && progress !in 0..99) PillButton(tr("Оновити"), {
+                        if (size != null && size != -1L && progress !in 0..99) PillButton(tr("Оновити зараз"), {
                             progress = 0
                             uiScope.launch {
                                 val started = runCatching { AppUpdate.install(context) { progress = it } }
                                     .onFailure { android.widget.Toast.makeText(context, tr("Не вдалося завантажити з ПК"), android.widget.Toast.LENGTH_SHORT).show() }
                                     .getOrDefault(false)
-                                if (!started) android.widget.Toast.makeText(context, tr("Дозволь Nota встановлювати застосунки й натисни «Оновити» ще раз"), android.widget.Toast.LENGTH_LONG).show()
+                                if (!started) android.widget.Toast.makeText(context, tr("Дозволь Nota встановлювати застосунки й натисни «Оновити зараз» ще раз"), android.widget.Toast.LENGTH_LONG).show()
                                 progress = -1
                             }
                         }, height = 40.dp)

@@ -271,6 +271,11 @@ The phone remote listens on your home network only and requires an access key. L
 
 ### Changelog
 
+**v0.4.1**
+
+- Built-in updates: Nota finds new releases on GitHub and installs them with one click.
+- Translation fixes in English and Russian ("Loading" instead of "Downloading", YouTube Music terms like Songs, Liked songs, Play next, Save to library).
+
 **v0.4.0**
 
 - First public release: desktop app for Windows and Nota for Android.
