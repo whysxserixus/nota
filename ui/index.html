@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Nota</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <div id="ambient" class="ambient"></div>
+
+    <div class="shell">
+      <aside class="sidebar">
+        <button class="brand" id="brand" title="Головна" aria-label="На головну" data-i18n-title data-i18n-aria-label>
+          <span class="brand-mark"></span>
+          <span>Nota</span>
+        </button>
+        <nav class="nav" id="nav">
+          <button class="nav-item" data-route="home"><span data-icon="home"></span><span data-i18n>Головна</span></button>
+          <button class="nav-item" data-route="search"><span data-icon="search"></span><span data-i18n>Пошук</span></button>
+          <button class="nav-item" data-route="library"><span data-icon="library"></span><span data-i18n>Бібліотека</span></button>
+          <button class="nav-item" data-route="stats"><span data-icon="chart"></span><span data-i18n>Статистика</span></button>
+        </nav>
+        <div class="side-quick" aria-label="Швидкі переходи" data-i18n-aria-label>
+          <button class="side-link side-quick-item" data-quick="songs" title="Улюблені треки" data-i18n-title><span data-icon="heart"></span><span data-i18n>Улюблені треки</span></button>
+          <button class="side-link side-quick-item" data-quick="history" title="Історія прослуховувань" data-i18n-title><span data-icon="history"></span><span data-i18n>Історія</span></button>
+          <button class="side-link side-quick-item" data-quick="releases" title="Нові релізи" data-i18n-title><span data-icon="sparkle"></span><span data-i18n>Нові релізи</span></button>
+          <button class="side-link side-quick-item" id="side-radio" data-quick="radio" title="Радіо від цього треку" data-i18n-title disabled><span data-icon="radio"></span><span data-i18n>Радіо від цього треку</span></button>
+        </div>
+        <div class="side-title" data-i18n>Нещодавно слухали</div>
+        <div id="side-recent" class="side-recent"></div>
+        <div id="update" class="account update-card" hidden></div>
+        <div id="account" class="account"></div>
+      </aside>
+
+      <section class="main">
+        <header class="topbar">
+          <button id="go-back" class="icon-btn" title="Назад" aria-label="Назад" data-i18n-title data-i18n-aria-label><span data-icon="back"></span></button>
+          <button id="go-forward" class="icon-btn" title="Вперед" aria-label="Вперед" data-i18n-title data-i18n-aria-label><span data-icon="forward"></span></button>
+          <form id="search-form" class="search" autocomplete="off">
+            <span data-icon="search"></span>
+            <input id="search-input" type="search" placeholder="Треки, виконавці, альбоми" aria-label="Пошук" data-i18n-placeholder data-i18n-aria-label spellcheck="false" />
+            <div id="suggestions" class="suggestions" hidden></div>
+          </form>
+          <button id="private-open" class="icon-btn remote-open" title="Приватний режим" aria-label="Приватний режим" data-i18n-aria-label aria-pressed="false"><span data-icon="private"></span></button>
+          <button id="party-open" class="icon-btn remote-open" title="Режим вечірки" aria-label="Режим вечірки" data-i18n-title data-i18n-aria-label><span data-icon="party"></span></button>
+          <button id="remote-open" class="icon-btn remote-open" title="Пульт з телефона" aria-label="Пульт з телефона" data-i18n-title data-i18n-aria-label><span data-icon="phone"></span></button>
+          <button id="settings-open" class="icon-btn settings-open" title="Налаштування" aria-label="Налаштування" data-i18n-title data-i18n-aria-label><span data-icon="settings"></span></button>
+        </header>
+        <div id="view" class="view" tabindex="-1"></div>
+      </section>
+
+      <aside id="queue-panel" class="queue-panel" hidden>
+        <div class="queue-head">
+          <h2 data-i18n>Черга</h2>
+          <button id="queue-save" class="text-btn" title="Зберегти чергу як приватний плейлист у YouTube Music" data-i18n-title data-i18n>Зберегти</button>
+          <button id="queue-clear" class="text-btn" data-i18n>Очистити</button>
+        </div>
+        <div id="queue-list" class="queue-list"></div>
+      </aside>
+    </div>
+
+    <footer class="playerbar">
+      <div class="pb-left">
+        <button id="pb-open" class="pb-track" title="Зараз грає" data-i18n-title>
+          <span class="pb-cover"><img id="pb-cover" alt="" hidden /></span>
+          <span class="pb-meta">
+            <span id="pb-title" class="pb-title" data-i18n>Нічого не грає</span>
+            <span id="pb-artist" class="pb-artist" data-i18n>Обери трек</span>
+          </span>
+        </button>
+        <div class="rate" data-rate hidden>
+          <button class="icon-btn" data-rate-value="LIKE" title="Подобається" aria-label="Подобається" data-i18n-title data-i18n-aria-label aria-pressed="false"><span data-icon="thumbUp"></span></button>
+          <button class="icon-btn" data-rate-value="DISLIKE" title="Не подобається" aria-label="Не подобається" data-i18n-title data-i18n-aria-label aria-pressed="false"><span data-icon="thumbDown"></span></button>
+        </div>
+        <button id="pb-playlist" class="icon-btn pb-playlist" title="Додати в плейлист" aria-label="Додати в плейлист" data-i18n-title data-i18n-aria-label hidden><span data-icon="playlistAdd"></span></button>
+      </div>
+
+      <div class="pb-center">
+        <div class="pb-buttons">
+          <button id="pb-shuffle" class="icon-btn" title="Перемішати" aria-label="Перемішати" data-i18n-title data-i18n-aria-label aria-pressed="false"><span data-icon="shuffle"></span></button>
+          <button id="pb-prev" class="icon-btn" title="Попередній" aria-label="Попередній" data-i18n-title data-i18n-aria-label><span data-icon="prev"></span></button>
+          <button id="pb-play" class="play-btn" title="Пауза / відтворення" aria-label="Пауза або відтворення" data-i18n-title data-i18n-aria-label><span data-icon="play"></span></button>
+          <button id="pb-next" class="icon-btn" title="Наступний" aria-label="Наступний" data-i18n-title data-i18n-aria-label><span data-icon="next"></span></button>
+          <button id="pb-repeat" class="icon-btn" title="Повтор" aria-label="Повтор" data-i18n-aria-label aria-pressed="false"><span data-icon="repeat"></span></button>
+        </div>
+        <div class="pb-timeline">
+          <span id="pb-now" class="time">0:00</span>
+          <div id="pb-progress" class="bar" role="slider" aria-label="Позиція треку" data-i18n-aria-label tabindex="0"><div class="bar-track"><div id="pb-fill" class="bar-fill"></div></div></div>
+          <span id="pb-total" class="time">0:00</span>
+        </div>
+      </div>
+
+      <div class="pb-right">
+        <button id="pb-lyrics" class="icon-btn" title="Текст" aria-label="Текст пісні" data-i18n-title data-i18n-aria-label><span data-icon="lyrics"></span></button>
+        <button id="pb-queue" class="icon-btn" title="Черга" aria-label="Черга" data-i18n-title data-i18n-aria-label aria-pressed="false"><span data-icon="queue"></span></button>
+        <button id="pb-mini" class="icon-btn" title="Міні-плеєр" aria-label="Міні-плеєр" data-i18n-title data-i18n-aria-label><span data-icon="mini"></span></button>
+        <span data-icon="volume" class="vol-icon"></span>
+        <input id="pb-volume" class="volume" type="range" min="0" max="100" value="100" aria-label="Гучність" data-i18n-aria-label />
+      </div>
+    </footer>
+
+    <section id="now" class="now" hidden>
+      <div id="now-bg" class="now-bg"></div>
+      <canvas id="now-visualizer" class="now-visualizer" aria-hidden="true"></canvas>
+      <button id="now-close" class="icon-btn now-close" title="Закрити" aria-label="Закрити" data-i18n-title data-i18n-aria-label><span data-icon="down"></span></button>
+      <button id="now-fullscreen" class="icon-btn now-fullscreen" title="Текст на весь екран (F11)" aria-label="На весь екран" data-i18n-aria-label><span data-icon="fullscreen"></span></button>
+      <div class="now-body">
+        <div class="now-left">
+          <div class="now-cover"><img id="now-cover" alt="" hidden /></div>
+          <div id="now-title" class="now-title"></div>
+          <div id="now-artist" class="now-artist"></div>
+          <div id="now-controls" class="now-controls"></div>
+          <div class="now-actions">
+            <div class="rate now-rate" data-rate hidden>
+              <button class="icon-btn" data-rate-value="LIKE" title="Подобається" aria-label="Подобається" data-i18n-title data-i18n-aria-label aria-pressed="false"><span data-icon="thumbUp"></span></button>
+              <button class="icon-btn" data-rate-value="DISLIKE" title="Не подобається" aria-label="Не подобається" data-i18n-title data-i18n-aria-label aria-pressed="false"><span data-icon="thumbDown"></span></button>
+            </div>
+            <button id="now-playlist" class="icon-btn now-playlist" title="Додати в плейлист" aria-label="Додати в плейлист" data-i18n-title data-i18n-aria-label hidden><span data-icon="playlistAdd"></span></button>
+            <button id="now-translate" class="icon-btn now-playlist" title="Переклад тексту" aria-label="Переклад тексту" data-i18n-title data-i18n-aria-label aria-pressed="false"><span data-icon="translate"></span></button>
+            <div id="lyric-offset" class="lyric-offset" title="Зсув тексту для цього треку" data-i18n-title hidden>
+              <button id="lyric-earlier" class="icon-btn" title="Текст раніше на 0.5 с" aria-label="Текст раніше на 0.5 секунди" data-i18n-title data-i18n-aria-label>−</button>
+              <button id="lyric-offset-value" class="lyric-offset-value" title="Скинути зсув" data-i18n-title></button>
+              <button id="lyric-later" class="icon-btn" title="Текст пізніше на 0.5 с" aria-label="Текст пізніше на 0.5 секунди" data-i18n-title data-i18n-aria-label>+</button>
+            </div>
+          </div>
+          <div id="now-stats" class="now-stats"></div>
+          <label class="now-volume"><span data-icon="volume"></span><input id="now-volume" class="volume" type="range" min="0" max="100" value="100" aria-label="Гучність" data-i18n-aria-label /></label>
+        </div>
+        <div id="now-lyrics" class="now-lyrics"></div>
+        <aside class="now-queue">
+          <div class="now-queue-head"><span data-i18n>Черга</span><button id="now-queue-save" class="text-btn" title="Зберегти чергу як приватний плейлист у YouTube Music" data-i18n-title data-i18n>Зберегти як плейлист</button></div>
+          <div id="now-queue-list" class="queue-list"></div>
+        </aside>
+      </div>
+    </section>
+
+    <div id="pair-dialog" class="scrim" hidden>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pair-title">
+        <span data-icon="phone" class="dialog-icon"></span>
+        <h2 id="pair-title" data-i18n>Підключити телефон?</h2>
+        <p id="pair-text"></p>
+        <div class="dialog-actions"><button id="pair-deny" class="text-btn" data-i18n>Ні</button><button id="pair-allow" class="text-btn" data-i18n>Дозволити</button></div>
+      </div>
+    </div>
+
+    <div id="remote-dialog" class="scrim" hidden>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="remote-title">
+        <span data-icon="phone" class="dialog-icon"></span>
+        <h2 id="remote-title" data-i18n>Пульт з телефона</h2>
+        <p id="remote-text"></p>
+        <img id="remote-qr" class="qr" alt="QR-код для підключення телефона" data-i18n-alt hidden />
+        <div id="remote-url" class="remote-url"></div>
+        <div class="dialog-actions"><button id="remote-close" class="text-btn" data-i18n>Готово</button></div>
+      </div>
+    </div>
+
+    <div id="party-dialog" class="scrim" hidden>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="party-title">
+        <span data-icon="party" class="dialog-icon"></span>
+        <h2 id="party-title" data-i18n>Режим вечірки</h2>
+        <p id="party-text" data-i18n>Гості наводять камеру на код і з браузера додають пісні в кінець черги – без Nota й без доступу до керування. Телефони мають бути в тій самій Wi-Fi мережі.</p>
+        <img id="party-qr" class="qr" alt="QR-код для гостей" data-i18n-alt hidden />
+        <div id="party-url" class="remote-url"></div>
+        <div class="dialog-actions"><button id="party-stop" class="text-btn" data-i18n>Завершити вечірку</button><button id="party-close" class="text-btn" data-i18n>Готово</button></div>
+      </div>
+    </div>
+
+    <div id="playlist-dialog" class="scrim" hidden>
+      <div class="dialog playlist-dialog" role="dialog" aria-modal="true" aria-labelledby="playlist-title">
+        <span data-icon="playlistAdd" class="dialog-icon"></span>
+        <h2 id="playlist-title"></h2>
+        <p id="playlist-track" class="playlist-track"></p>
+        <div id="playlist-list" class="playlist-list"></div>
+        <div class="dialog-actions"><button id="playlist-close" class="text-btn" data-i18n>Скасувати</button></div>
+      </div>
+    </div>
+
+    <div id="settings-dialog" class="scrim" hidden>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <span data-icon="settings" class="dialog-icon"></span>
+        <h2 id="settings-title" data-i18n>Налаштування</h2>
+        <div class="setting-choice">
+          <span><span data-i18n>Мова</span><small data-i18n>Інтерфейс, трей і повідомлення</small></span>
+          <div id="language-choice"></div>
+        </div>
+        <label class="switch-row">
+          <span><span data-i18n>Запускати разом з Windows</span><small data-i18n>Nota стартує згорнутою в трей</small></span>
+          <input id="autostart" class="switch" type="checkbox" role="switch" />
+        </label>
+        <label class="switch-row">
+          <span><span data-i18n>Вирівнювати гучність</span><small data-i18n>Тихі й гучні треки звучать на одному рівні</small></span>
+          <input id="compressor" class="switch" type="checkbox" role="switch" />
+        </label>
+        <label class="switch-row">
+          <span><span data-i18n>Статус у Discord</span><small data-i18n>Що грає – у профілі Discord. Приватний режим (кнопка вгорі) теж його ховає</small></span>
+          <input id="discord-enabled" class="switch" type="checkbox" role="switch" />
+        </label>
+        <label class="switch-row" hidden>
+          <span><span data-i18n>Рядок тексту в Discord</span><small data-i18n>Поточний рядок пісні в статусі Discord (не частіше разу на 4 с – так дозволяє Discord)</small></span>
+          <input id="discord-lyrics" class="switch" type="checkbox" role="switch" />
+        </label>
+        <div class="switch-row">
+          <span>Last.fm<small id="lastfm-status"></small></span>
+          <button id="lastfm-button" class="secondary" type="button"></button>
+        </div>
+        <div class="setting-choice">
+          <span><span data-i18n>Еквалайзер</span><small data-i18n>Пресет звуку – діє одразу</small></span>
+          <div id="eq-choice"></div>
+        </div>
+        <div class="setting-choice">
+          <span><span data-i18n>Плавний перехід між треками</span><small data-i18n>Кінець треку стихає, наступний наростає – без різких стиків</small></span>
+          <div id="crossfade-choice"></div>
+        </div>
+        <div class="setting-choice">
+          <span><span data-i18n>Продовжувати з того ж місця</span><small data-i18n>Черга, трек і позиція після запуску Nota</small></span>
+          <div id="resume-mode"></div>
+        </div>
+        <div class="setting-choice monitor-setting" hidden>
+          <span><span data-i18n>Відкривати на моніторі</span><small data-i18n>«Де закрив» – там само, де Nota була востаннє; якщо монітора нема – на основному</small></span>
+          <div id="monitor-choice"></div>
+        </div>
+        <div class="dialog-actions"><button id="settings-close" class="text-btn" data-i18n>Готово</button></div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast" hidden></div>
+    <script src="theme.js"></script>
+    <script src="i18n.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

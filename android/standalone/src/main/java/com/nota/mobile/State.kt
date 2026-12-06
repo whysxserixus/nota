@@ -1,0 +1,373 @@
+package com.nota.mobile
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import coil.imageLoader
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class TrackUi(
+    val videoId: String,
+    val title: String,
+    val artist: String,
+    val cover: String,
+    val duration: Double,
+    val raw: JSONObject,
+) {
+    companion object {
+        fun from(json: JSONObject) = TrackUi(
+            videoId = json.optString("videoId"),
+            title = json.optString("title"),
+            artist = json.optString("artist"),
+            cover = json.optString("cover"),
+            duration = json.optDouble("duration", 0.0).takeIf { it.isFinite() } ?: 0.0,
+            raw = json,
+        )
+
+        fun list(array: JSONArray?): List<TrackUi> =
+            (0 until (array?.length() ?: 0)).mapNotNull { array?.optJSONObject(it) }
+                .filter { it.optString("type", "track") == "track" && it.optString("videoId").isNotEmpty() }
+                .map(::from)
+    }
+}
+
+data class LyricWord(val t: Double, val d: Double, val text: String, val space: Boolean)
+data class LyricLine(val t: Double, val text: String, val words: List<LyricWord> = emptyList())
+data class LyricsUi(val status: String = "idle", val lines: List<LyricLine> = emptyList(), val plain: String = "", val source: String = "")
+
+object UiState {
+    var track by mutableStateOf<TrackUi?>(null)
+    var playing by mutableStateOf(false)
+    var status by mutableStateOf("idle")
+    var ad by mutableStateOf(false)
+    var loggedIn by mutableStateOf(false)
+    var ready by mutableStateOf(false)
+    var volume by mutableStateOf(100)
+    var shuffle by mutableStateOf(false)
+    var repeat by mutableStateOf("off")
+    var durationMs by mutableStateOf(0L)
+    var queue by mutableStateOf<List<TrackUi>>(emptyList())
+    var queueIndex by mutableStateOf(-1)
+    var lyrics by mutableStateOf(LyricsUi())
+
+    private var basePositionMs = 0L
+    private var baseAt = 0L
+    var tick by mutableStateOf(0L)
+
+    var seed by mutableStateOf(Seed.DEFAULT)
+
+    var volumeHintAt by mutableStateOf(0L)
+
+    var remote by mutableStateOf(false)
+
+    var translate by mutableStateOf(false)
+
+    fun displayedPositionMs(): Long {
+        tick
+        if (!playing) return basePositionMs.coerceIn(0, durationMs.coerceAtLeast(0))
+        val elapsed = System.currentTimeMillis() - baseAt
+        return (basePositionMs + elapsed).coerceIn(0, durationMs.coerceAtLeast(0))
+    }
+
+    fun previewPosition(ms: Long) {
+        basePositionMs = ms
+        baseAt = System.currentTimeMillis()
+    }
+
+    fun applyPlayerState(p: JSONObject) {
+        val t = p.optJSONObject("track")
+        track = if (t != null) TrackUi.from(t) else null
+        status = p.optString("status", "idle")
+        ad = status == "ad"
+        playing = status == "playing" || status == "buffering"
+        loggedIn = p.optBoolean("loggedIn")
+        ready = p.optBoolean("ready")
+        volume = p.optInt("volume", 100)
+        shuffle = p.optBoolean("shuffle")
+        repeat = p.optString("repeat", "off")
+        durationMs = (p.optDouble("duration", 0.0) * 1000).toLong()
+        queueIndex = if (p.isNull("index")) -1 else p.optInt("index", -1)
+        basePositionMs = (p.optDouble("position", 0.0) * 1000).toLong()
+        baseAt = System.currentTimeMillis()
+    }
+
+    fun applyQueue(q: JSONObject) {
+        queue = TrackUi.list(q.optJSONArray("tracks"))
+        queueIndex = if (q.isNull("index")) -1 else q.optInt("index", -1)
+    }
+
+    fun applyLyrics(l: JSONObject) {
+        val lines = l.optJSONArray("lines")
+        val parsed = (0 until (lines?.length() ?: 0)).mapNotNull { lines?.optJSONObject(it) }
+            .map { line ->
+                val words = objects(line.optJSONArray("words")).map {
+                    LyricWord(it.optDouble("t", 0.0), it.optDouble("d", 0.3), it.optString("text"), it.optBoolean("space"))
+                }
+                LyricLine(line.optDouble("t", 0.0), line.optString("text"), words)
+            }
+        lyrics = LyricsUi(l.optString("status", "idle"), parsed, l.optString("plain"), l.optString("source"))
+    }
+}
+
+interface Backend {
+    fun start()
+    fun stop()
+    fun control(action: String, value: Double? = null)
+    fun play(tracks: List<JSONObject>, start: Int)
+    fun queueAdd(tracks: List<JSONObject>, next: Boolean)
+    fun queuePlay(index: Int)
+    fun queueRemove(index: Int)
+    fun queueMove(from: Int, to: Int)
+    fun queueClear()
+    fun ytRaw(method: String, args: JSONArray, done: (Any?) -> Unit)
+    fun yt(method: String, args: JSONArray, done: (JSONObject?) -> Unit) = ytRaw(method, args) { done(it as? JSONObject) }
+    fun recent(limit: Int, done: (JSONArray) -> Unit)
+    fun stats(days: Int, offsetMinutes: Int, done: (JSONObject) -> Unit)
+    fun wrapped(from: Long, to: Long, offsetMinutes: Int, done: (JSONObject) -> Unit)
+    fun rate(videoId: String, status: String)
+    fun sound(done: (JSONObject) -> Unit)
+    fun setCompressor(on: Boolean)
+    fun setEq(preset: String)
+    fun setCrossfade(seconds: Int)
+    fun refresh() {}
+}
+
+object Backends {
+    var active: Backend? = null
+        private set
+    private var key = ""
+
+    fun obtain(key: String, create: () -> Backend): Backend {
+        active?.takeIf { this.key == key }?.let { return it }
+        active?.stop()
+        return create().also {
+            it.start()
+            active = it
+            this.key = key
+        }
+    }
+}
+
+class LocalBackend(private val context: Context) : Backend {
+    private val main = Handler(Looper.getMainLooper())
+    private val listener = { push() }
+    private var lyricsFor = ""
+    private var ticker: Runnable? = null
+
+    override fun start() {
+        Player.init()
+        Engine.start(context)
+        StatsSync.withPairedPc(context)
+        Stats.init(context)
+        Player.listeners.add(listener)
+        push()
+        ticker = object : Runnable {
+            override fun run() {
+                if (UiState.playing) UiState.tick = System.currentTimeMillis()
+                main.postDelayed(this, 300)
+            }
+        }.also { main.post(it) }
+    }
+
+    override fun stop() {
+        Player.listeners.remove(listener)
+        ticker?.let { main.removeCallbacks(it) }
+        Engine.cmd("pause")
+        PlayerService.stop(context)
+    }
+
+    private fun push() {
+        val handoff = Handoff.pending
+        if (handoff != null && Engine.state.optBoolean("ready")) {
+            Handoff.pending = null
+            Player.play(handoff.tracks, handoff.index, handoff.position)
+            PlayerService.start(context)
+            return
+        }
+        UiState.applyPlayerState(Player.playerState())
+        UiState.applyQueue(Player.queueView())
+        val track = Player.current
+        val id = track?.let { Player.id(it) }.orEmpty()
+        if (id != lyricsFor) {
+            lyricsFor = id
+            UiState.applyLyrics(JSONObject().put("status", if (id.isEmpty()) "idle" else "loading"))
+            if (track != null) loadLyrics(id, track)
+        }
+    }
+
+    private fun loadLyrics(id: String, track: JSONObject) {
+        val cached = LyricsCache.get(context, id)
+        if (cached != null) {
+            UiState.applyLyrics(cached)
+            prefetch()
+            return
+        }
+        resolveLyrics(id, track) { found ->
+            LyricsCache.put(context, id, found)
+            if (lyricsFor == id) UiState.applyLyrics(found)
+            prefetch()
+        }
+    }
+
+    private fun resolveLyrics(id: String, track: JSONObject, done: (JSONObject) -> Unit) {
+        var ytm: JSONObject? = null
+        var ytmDone = false
+        var lrclib: JSONObject? = null
+        fun finish() {
+            val synced = lrclib ?: return
+            if (!ytmDone) return
+            done(Lyrics.combine(ytm, synced))
+        }
+        yt("lyrics", JSONArray().put(id)) { data -> ytm = data; ytmDone = true; finish() }
+        val album = track.optJSONObject("album")?.optString("name").orEmpty()
+        val title = track.optString("title")
+        val artist = track.optString("artist")
+        Thread {
+            val words = Lyrics.better(title, artist, Player.duration(track))
+            if (words != null) {
+                main.post { done(words) }
+                return@Thread
+            }
+            val found = Lyrics.lrclib(title, artist, album, Player.duration(track))
+            main.post { lrclib = found; finish() }
+        }.start()
+    }
+
+    private var prefetching = false
+    private fun prefetch() {
+        if (prefetching) return
+        val upcoming = Player.queue.drop(Player.index + 1).take(3)
+        upcoming.forEach { t ->
+            val cover = t.optString("cover")
+            if (cover.isNotEmpty()) for (px in listOf(60, 112, 240)) {
+                context.imageLoader.enqueue(coil.request.ImageRequest.Builder(context).data(sized(cover, px)).build())
+            }
+        }
+        val next = upcoming.firstOrNull { !LyricsCache.has(context, Player.id(it)) } ?: return
+        prefetching = true
+        val id = Player.id(next)
+        resolveLyrics(id, next) { found ->
+            LyricsCache.put(context, id, found)
+            prefetching = false
+            if (LyricsCache.has(context, id)) prefetch()
+        }
+    }
+
+    override fun control(action: String, value: Double?) { Player.control(action, value); PlayerService.start(context) }
+    override fun play(tracks: List<JSONObject>, start: Int) { Player.play(tracks, start); PlayerService.start(context) }
+    override fun queueAdd(tracks: List<JSONObject>, next: Boolean) { Player.addAll(tracks, next); PlayerService.start(context) }
+    override fun queuePlay(index: Int) { Player.jump(index); PlayerService.start(context) }
+    override fun queueRemove(index: Int) = Player.removeAt(index)
+    override fun queueMove(from: Int, to: Int) = Player.move(from, to)
+    override fun queueClear() = Player.clearExceptCurrent()
+    override fun ytRaw(method: String, args: JSONArray, done: (Any?) -> Unit) =
+        Data.rpc(method, args) { ok, data -> done(if (ok) data else null) }
+    override fun recent(limit: Int, done: (JSONArray) -> Unit) = done(Player.recent(limit))
+    override fun stats(days: Int, offsetMinutes: Int, done: (JSONObject) -> Unit) = done(Stats.summarize(days, offsetMinutes))
+    override fun wrapped(from: Long, to: Long, offsetMinutes: Int, done: (JSONObject) -> Unit) = done(Stats.wrapped(from, to, offsetMinutes))
+    override fun rate(videoId: String, status: String) { Data.rpc("rate", JSONArray().put(videoId).put(status)) { _, _ -> } }
+    override fun sound(done: (JSONObject) -> Unit) = done(Sound.local())
+    override fun setCompressor(on: Boolean) = Sound.setCompressor(on)
+    override fun setEq(preset: String) = Sound.setEq(preset)
+    override fun setCrossfade(seconds: Int) = Sound.setCrossfade(seconds)
+}
+
+class RemoteBackend(
+    private val context: Context,
+    private val pc: Transfer.Pc,
+    private val onResolved: (Transfer.Pc) -> Unit,
+) : Backend {
+    private val main = Handler(Looper.getMainLooper())
+    private var ticker: Runnable? = null
+    @Volatile private var remote: Remote? = null
+    private val pending = mutableListOf<(Remote) -> Unit>()
+
+    private fun withRemote(block: (Remote) -> Unit) {
+        val current = remote
+        if (current != null) block(current) else synchronized(pending) { pending.add(block) }
+    }
+
+    val listeners = mutableListOf<() -> Unit>()
+
+    private fun sink(event: String, payload: String) {
+        main.post {
+            val json = runCatching { JSONObject(payload) }.getOrNull() ?: return@post
+            when (event) {
+                "player-state" -> UiState.applyPlayerState(json)
+                "queue" -> UiState.applyQueue(json)
+                "lyrics" -> UiState.applyLyrics(json)
+            }
+            listeners.forEach { it() }
+        }
+    }
+
+    override fun start() {
+        RemoteService.start(context)
+        Thread {
+            val resolved = Discovery.find(context, pc) ?: pc
+            main.post {
+                if (resolved.base != pc.base) onResolved(resolved)
+                val connected = Remote(resolved, ::sink).also { it.start() }
+                remote = connected
+                Thread { StatsSync.with(context, resolved) }.start()
+                val waiting = synchronized(pending) { pending.toList().also { pending.clear() } }
+                waiting.forEach { it(connected) }
+            }
+        }.start()
+        ticker = object : Runnable {
+            override fun run() {
+                if (UiState.playing) UiState.tick = System.currentTimeMillis()
+                main.postDelayed(this, 300)
+            }
+        }.also { main.post(it) }
+    }
+
+    override fun stop() {
+        ticker?.let { main.removeCallbacks(it) }
+        remote?.stop()
+        RemoteService.stop(context)
+    }
+
+    override fun refresh() {
+        remote?.reconnect()
+    }
+
+    private fun send(command: String, args: JSONObject) =
+        withRemote { it.invoke(command, args, { _, _ -> }, { r -> main.post(r) }) }
+
+    override fun control(action: String, value: Double?) =
+        send("control", JSONObject().put("action", action).put("value", value ?: JSONObject.NULL))
+    override fun play(tracks: List<JSONObject>, start: Int) =
+        send("play_tracks", JSONObject().put("tracks", JSONArray(tracks)).put("start", start))
+    override fun queueAdd(tracks: List<JSONObject>, next: Boolean) =
+        send("queue_add", JSONObject().put("tracks", JSONArray(tracks)).put("next", next))
+    override fun queuePlay(index: Int) = send("queue_play", JSONObject().put("index", index))
+    override fun queueRemove(index: Int) = send("queue_remove", JSONObject().put("index", index))
+    override fun queueMove(from: Int, to: Int) = send("queue_move", JSONObject().put("from", from).put("to", to))
+    override fun queueClear() = send("queue_clear", JSONObject())
+    override fun ytRaw(method: String, args: JSONArray, done: (Any?) -> Unit) = withRemote {
+        it.invoke("yt", JSONObject().put("method", method).put("args", args), { ok, data -> done(if (ok) data else null) }, { r -> main.post(r) })
+    }
+    override fun recent(limit: Int, done: (JSONArray) -> Unit) = withRemote {
+        it.invoke("recent_tracks", JSONObject().put("limit", limit), { ok, data -> done(if (ok) data as? JSONArray ?: JSONArray() else JSONArray()) }, { r -> main.post(r) })
+    }
+    override fun wrapped(from: Long, to: Long, offsetMinutes: Int, done: (JSONObject) -> Unit) = withRemote {
+        val args = JSONObject().put("from", from).put("to", to).put("offsetMinutes", offsetMinutes)
+        it.invoke("wrapped", args, { ok, data -> done(if (ok) data as? JSONObject ?: JSONObject() else JSONObject()) }, { r -> main.post(r) })
+    }
+    override fun stats(days: Int, offsetMinutes: Int, done: (JSONObject) -> Unit) = withRemote {
+        it.invoke("listening_stats", JSONObject().put("days", days).put("offsetMinutes", offsetMinutes), { ok, data -> done(if (ok) data as? JSONObject ?: JSONObject() else JSONObject()) }, { r -> main.post(r) })
+    }
+    override fun rate(videoId: String, status: String) =
+        send("rate", JSONObject().put("videoId", videoId).put("status", status))
+    override fun sound(done: (JSONObject) -> Unit) = withRemote {
+        it.invoke("sound_get", JSONObject(), { ok, data -> done(if (ok) data as? JSONObject ?: JSONObject() else JSONObject()) }, { r -> main.post(r) })
+    }
+    override fun setCompressor(on: Boolean) = send("compressor_set", JSONObject().put("on", on))
+    override fun setEq(preset: String) = send("eq_set", JSONObject().put("preset", preset))
+    override fun setCrossfade(seconds: Int) = send("crossfade_set", JSONObject().put("seconds", seconds))
+}

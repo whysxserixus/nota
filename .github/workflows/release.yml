@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test
+      - run: cargo build --release
+      - name: Archive
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2 -OutFile webview2.zip
+          Expand-Archive webview2.zip -DestinationPath webview2
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item target/release/nota.exe dist/Nota.exe
+          Copy-Item webview2/runtimes/win-x64/native/WebView2Loader.dll dist/
+          $ref = "${{ github.ref_name }}"
+          $version = if ($ref.StartsWith("v")) { $ref.Substring(1) } else { "dev" }
+          Compress-Archive -Path dist/* -DestinationPath "Nota-$version-windows.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: Nota-*-windows.zip
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.9.3"
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then mkdir -p ~/.android && echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore; fi
+      - run: gradle :standalone:assembleDebug
+        working-directory: android
+      - run: cp android/standalone/build/outputs/apk/debug/standalone-debug.apk Nota-mobile.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: Nota-mobile.apk
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - name: Notes from README
+        run: |
+          awk -v head="**$GITHUB_REF_NAME**" '$0 == head {on = 1; next} on && (/^\*\*v[0-9]/ || /^---/ || /^#/) {exit} on' README.md > notes.md
+          {
+            echo
+            echo "**Files**"
+            echo "- \`Nota-${GITHUB_REF_NAME#v}-windows.zip\` – \`Nota.exe\` + \`WebView2Loader.dll\`, extract into one folder. Windows 10/11 with the WebView2 runtime."
+            echo "- \`Nota-mobile.apk\` – Nota for Android. Put it next to \`Nota.exe\` and the PC will offer updates to the phone."
+            echo
+            echo "Found a bug? Report it to the Telegram bot [@rayde1_bot](https://t.me/rayde1_bot)."
+          } >> notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "Nota ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          fi

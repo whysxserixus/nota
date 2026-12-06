@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pair-answer"
+description = "Enables the pair_answer command without any pre-configured scope."
+commands.allow = ["pair_answer"]
+
+[[permission]]
+identifier = "deny-pair-answer"
+description = "Denies the pair_answer command without any pre-configured scope."
+commands.deny = ["pair_answer"]

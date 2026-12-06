@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recent-tracks"
+description = "Enables the recent_tracks command without any pre-configured scope."
+commands.allow = ["recent_tracks"]
+
+[[permission]]
+identifier = "deny-recent-tracks"
+description = "Denies the recent_tracks command without any pre-configured scope."
+commands.deny = ["recent_tracks"]

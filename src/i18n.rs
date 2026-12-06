@@ -1,0 +1,156 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+pub const LANGS: [&str; 3] = ["uk", "en", "ru"];
+
+static CURRENT: AtomicUsize = AtomicUsize::new(0);
+
+pub fn current() -> &'static str {
+    LANGS[CURRENT.load(Ordering::Relaxed)]
+}
+
+pub fn valid(selected: &str) -> bool {
+    selected.is_empty() || LANGS.contains(&selected)
+}
+
+pub fn effective(selected: &str) -> &'static str {
+    match LANGS.iter().find(|l| **l == selected) {
+        Some(code) => code,
+        None => system(),
+    }
+}
+
+pub fn set(selected: &str) -> &'static str {
+    let code = effective(selected);
+    CURRENT.store(LANGS.iter().position(|l| *l == code).unwrap_or(0), Ordering::Relaxed);
+    code
+}
+
+#[cfg(windows)]
+fn system() -> &'static str {
+    let primary = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() } & 0x3ff;
+    match primary {
+        0x22 => "uk",
+        0x19 => "ru",
+        _ => "en",
+    }
+}
+
+#[cfg(not(windows))]
+fn system() -> &'static str {
+    let env = std::env::var("LC_ALL").or_else(|_| std::env::var("LANG")).unwrap_or_default();
+    LANGS.iter().find(|l| env.starts_with(**l)).copied().unwrap_or("en")
+}
+
+pub fn tr(text: &'static str) -> &'static str {
+    tr_in(CURRENT.load(Ordering::Relaxed), text)
+}
+
+fn tr_in(index: usize, text: &'static str) -> &'static str {
+    if index == 0 {
+        return text;
+    }
+    DICT.iter().find(|(uk, _)| *uk == text).map(|(_, row)| row[index - 1]).unwrap_or(text)
+}
+
+pub fn trf(text: &'static str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
+    let mut out = tr(text).to_string();
+    for (name, value) in args {
+        out = out.replace(&format!("{{{name}}}"), &value.to_string());
+    }
+    out
+}
+
+const DICT: &[(&str, [&str; 2])] = &[
+    ("Показати Nota", ["Show Nota", "Показать Nota"]),
+    ("Міні-плеєр", ["Mini player", "Мини-плеер"]),
+    ("Пауза / відтворення", ["Pause / play", "Пауза / воспроизведение"]),
+    ("Наступний трек", ["Next track", "Следующий трек"]),
+    ("Попередній трек", ["Previous track", "Предыдущий трек"]),
+    ("Вікно YouTube Music (вхід в акаунт)", ["YouTube Music window (sign in)", "Окно YouTube Music (вход в аккаунт)"]),
+    ("Вийти", ["Quit", "Выйти"]),
+    ("Відтворити", ["Play", "Воспроизвести"]),
+    ("Пауза", ["Pause", "Пауза"]),
+    ("Nota – вхід у YouTube Music", ["Nota – sign in to YouTube Music", "Nota – вход в YouTube Music"]),
+    ("Nota – міні-плеєр", ["Nota – mini player", "Nota – мини-плеер"]),
+    ("Монітор {number} · {size}", ["Monitor {number} · {size}", "Монитор {number} · {size}"]),
+    ("Не дочекались дозволу на сторінці Last.fm", ["Access was not granted on the Last.fm page in time", "Не дождались разрешения на странице Last.fm"]),
+    ("невідомий запит", ["unknown request", "неизвестный запрос"]),
+    (
+        "YouTube Music не відповідає – перевір інтернет або вхід в акаунт",
+        ["YouTube Music is not responding – check your internet connection or sign-in", "YouTube Music не отвечает – проверь интернет или вход в аккаунт"],
+    ),
+    ("YouTube Music не відповів вчасно", ["YouTube Music did not respond in time", "YouTube Music не ответил вовремя"]),
+    ("невідоме налаштування: {key}", ["unknown setting: {key}", "неизвестная настройка: {key}"]),
+    ("завелика тривалість переходу", ["crossfade is too long", "слишком долгий переход"]),
+    ("невідомий пресет", ["unknown preset", "неизвестный пресет"]),
+    ("помилка запиту", ["request failed", "ошибка запроса"]),
+    ("не той трек", ["invalid track", "не тот трек"]),
+    (
+        "Сервер пульта вимкнено (remote_port = 0 у config.json)",
+        ["The remote server is off (remote_port = 0 in config.json)", "Сервер пульта выключен (remote_port = 0 в config.json)"],
+    ),
+    ("ПК не в мережі", ["The PC is not connected to a network", "ПК не в сети"]),
+    ("погане посилання", ["bad link", "плохая ссылка"]),
+    ("не та адреса", ["address not allowed", "недопустимый адрес"]),
+    ("завелика картинка", ["image is too large", "слишком большая картинка"]),
+    ("порожня картинка", ["empty image", "пустая картинка"]),
+    ("журнал статистики недоступний", ["listening history is unavailable", "журнал статистики недоступен"]),
+    ("ця дія доступна лише на ПК", ["this action is only available on the PC", "это действие доступно только на ПК"]),
+    ("невідомий трек", ["unknown track", "неизвестный трек"]),
+    ("невідома оцінка", ["unknown rating", "неизвестная оценка"]),
+    ("не вдалося змінити автозапуск: {err}", ["could not change autostart: {err}", "не удалось изменить автозапуск: {err}"]),
+    ("невідомий режим", ["unknown mode", "неизвестный режим"]),
+    ("невідома мова", ["unknown language", "неизвестный язык"]),
+    ("Немає зв'язку з перекладачем", ["Cannot reach the translator", "Нет связи с переводчиком"]),
+    ("Перекладач відповів {status}", ["The translator replied {status}", "Переводчик ответил {status}"]),
+    ("Перекладач відповів незрозуміло", ["The translator sent an unreadable reply", "Переводчик ответил непонятно"]),
+    ("Немає зв'язку з Last.fm", ["Cannot reach Last.fm", "Нет связи с Last.fm"]),
+    ("Last.fm відповів незрозуміло", ["Last.fm sent an unreadable reply", "Last.fm ответил непонятно"]),
+    ("помилка", ["error", "ошибка"]),
+    ("Last.fm не дав токен", ["Last.fm did not return a token", "Last.fm не дал токен"]),
+    ("Last.fm не дав ключ сесії", ["Last.fm did not return a session key", "Last.fm не дал ключ сессии"]),
+    ("ПК", ["PC", "ПК"]),
+    ("Телефон", ["Phone", "Телефон"]),
+    ("ПК уже чекає на підтвердження іншого телефона", ["The PC is already waiting to confirm another phone", "ПК уже ждёт подтверждения другого телефона"]),
+    ("На ПК не дозволили", ["Access was denied on the PC", "На ПК не разрешили"]),
+    ("На ПК ніхто не відповів", ["Nobody answered on the PC", "На ПК никто не ответил"]),
+    ("Відскануй QR-код у Nota на ПК:", ["Scan the QR code in Nota on your PC:", "Отсканируй QR-код в Nota на ПК:"]),
+    ("кнопка «Пульт з телефона» вгорі.", ["the phone remote button at the top.", "кнопка «Пульт с телефона» вверху."]),
+    ("Оновлення не знайдено", ["No update found", "Обновление не найдено"]),
+    ("Не вдалося оновити: {error}", ["Update failed: {error}", "Не удалось обновить: {error}"]),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_unique_and_rows_filled() {
+        for (i, (uk, row)) in DICT.iter().enumerate() {
+            assert!(DICT[..i].iter().all(|(other, _)| other != uk), "двічі: {uk}");
+            assert!(row.iter().all(|t| !t.is_empty() && !t.contains('—')), "{uk}");
+        }
+    }
+
+    #[test]
+    fn lookup_and_fallback() {
+        assert_eq!(tr_in(1, "Вийти"), "Quit");
+        assert_eq!(tr_in(2, "Вийти"), "Выйти");
+        assert_eq!(tr_in(0, "Вийти"), "Вийти");
+        assert_eq!(tr_in(1, "немає такого"), "немає такого");
+        assert_eq!(effective("ru"), "ru");
+        assert!(LANGS.contains(&effective("")));
+        assert!(LANGS.contains(&effective("de")));
+        assert!(valid("") && valid("en") && !valid("pl") && !valid("de"));
+    }
+
+    #[test]
+    fn placeholders_survive_translation() {
+        for (uk, row) in DICT {
+            let names: Vec<&str> = uk.split('{').skip(1).filter_map(|s| s.split('}').next()).collect();
+            for t in row {
+                assert!(names.iter().all(|n| t.contains(&format!("{{{n}}}"))), "{t}");
+            }
+        }
+    }
+}

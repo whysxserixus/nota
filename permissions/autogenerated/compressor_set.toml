@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-compressor-set"
+description = "Enables the compressor_set command without any pre-configured scope."
+commands.allow = ["compressor_set"]
+
+[[permission]]
+identifier = "deny-compressor-set"
+description = "Denies the compressor_set command without any pre-configured scope."
+commands.deny = ["compressor_set"]

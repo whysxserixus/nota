@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wrapped"
+description = "Enables the wrapped command without any pre-configured scope."
+commands.allow = ["wrapped"]
+
+[[permission]]
+identifier = "deny-wrapped"
+description = "Denies the wrapped command without any pre-configured scope."
+commands.deny = ["wrapped"]

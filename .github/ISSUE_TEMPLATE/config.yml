@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a bug in Telegram
+    url: https://t.me/rayde1_bot
+    about: The fastest way to report a bug or ask a question – write to @rayde1_bot.

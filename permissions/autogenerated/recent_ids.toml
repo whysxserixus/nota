@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recent-ids"
+description = "Enables the recent_ids command without any pre-configured scope."
+commands.allow = ["recent_ids"]
+
+[[permission]]
+identifier = "deny-recent-ids"
+description = "Denies the recent_ids command without any pre-configured scope."
+commands.deny = ["recent_ids"]

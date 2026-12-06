@@ -1,0 +1,305 @@
+<div align="center">
+
+# Nota
+
+**Desktop YouTube Music player with word-synced lyrics, your own queue and Material 3 Expressive design.**
+
+[![CI](https://img.shields.io/github/actions/workflow/status/whysxserixus/nota/build.yml?branch=master&style=flat-square&label=CI&labelColor=0d0d10&logo=githubactions&logoColor=white)](https://github.com/whysxserixus/nota/actions/workflows/build.yml) [![Release](https://img.shields.io/github/v/release/whysxserixus/nota?style=flat-square&label=release&labelColor=0d0d10&color=7a4dff)](https://github.com/whysxserixus/nota/releases/latest) [![Downloads](https://img.shields.io/github/downloads/whysxserixus/nota/total?style=flat-square&label=downloads&labelColor=0d0d10&color=4d71ff)](https://github.com/whysxserixus/nota/releases) [![Platforms](https://img.shields.io/badge/platforms-Windows%20·%20Android-2ec4b6?style=flat-square&labelColor=0d0d10)](https://github.com/whysxserixus/nota/releases/latest) [![Telegram](https://img.shields.io/badge/bug%20reports-@rayde1__bot-26a5e4?style=flat-square&labelColor=0d0d10&logo=telegram&logoColor=white)](https://t.me/rayde1_bot) [![License](https://img.shields.io/badge/license-MIT-534dff?style=flat-square&labelColor=0d0d10)](./LICENSE)
+
+[Priorities](#priorities) • [Features](#features) • [Architecture](#architecture) • [Getting Started](#getting-started) • [Building](#building) • [Configuration](#configuration) • [Docs](#docs) • [Support](#support) • [License](#license)
+
+</div>
+
+---
+
+> [!NOTE]
+> Nota is an unofficial client. Playback goes through the official YouTube Music web player running in a hidden window, signed in to your own Google account – library features need a YouTube Music account, and Premium works as usual. Nota is not affiliated with Google or YouTube.
+
+Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The interface is available in English, Ukrainian (Українська) and Russian (Русский) and follows the system language by default; other system languages fall back to English.
+
+---
+
+## Priorities
+
+- **Lyrics first.** Word-by-word timing from BetterLyrics, then YouTube Music and LRCLIB line-synced lyrics, with a per-track offset, translation under every line and a full-screen lyrics mode.
+- **Songs, not music videos.** When a track is a music video, Nota plays the audio version of the same song instead – no intros, skits or pauses between verses.
+- **Your queue, no surprises.** The queue lives in Nota, and YouTube's own autoplay is kept empty, so the next track is always the one you queued.
+- **Native-feeling design.** Material 3 Expressive with dynamic color taken from the cover art, a wavy progress bar, shape morphing and an adaptive layout from phone width to wide screens.
+- **Light in the background.** Playback and queue keep working with every window hidden in the tray; the engine plays audio only and never renders video.
+- **Privacy.** Listening stats stay on your PC, there is no telemetry, and Nota talks only to the services you enable.
+- **The phone is a first-class companion.** Any phone browser becomes a remote via a QR code, and the Android app plays on its own or controls the PC.
+
+---
+
+## Features
+
+- **Lyrics** – word-synced when available, source shown under the text, optional translation, timing offset, full-screen mode (F11) with a blurred bass-reactive cover background and a spectrum visualizer.
+- **Queue** – play next, add to queue, drag to reorder, shuffle, repeat, save as playlist; radio continues with similar tracks when the queue runs out and skips what you heard in the last few hours.
+- **Home** – YouTube Music shelves and moods, Quick picks, new releases from your most played artists and mixes built from your own history ("Mix of the day", "Discover", "Haven't heard in a while").
+- **Library** – playlists, liked songs, albums, artists, subscriptions, history; like / dislike, add to playlist, save albums and playlists.
+- **Mini player** on top of other windows, **global hotkeys**, media keys, ⏮ ⏯ ⏭ buttons and track progress on the Windows taskbar icon.
+- **Built-in updates**: Nota checks GitHub Releases at startup and every 6 hours, and installs a new version with one click (it downloads the release, replaces `Nota.exe` and restarts; a `Nota-mobile.apk` next to it is updated too).
+- **Sound** – natural (cubic) volume curve, crossfade, volume levelling and an equalizer.
+- **Discord Rich Presence** with an optional current lyric line; **Last.fm** "now playing" and scrobbling; **private mode** turns both off.
+- **Local stats and Wrapped** – minutes, plays, top artists and tracks, monthly / yearly summaries with a shareable story image.
+- **Phone remote** in the browser and **party mode** – guests on the same Wi-Fi add tracks to the queue by scanning a QR code.
+- **Android app** – background playback, lock screen controls, widget, offline lyrics cache, "Where to play" switching between phone and PC.
+- **Session restore**, start with Windows, tray, remembered window position and monitor, single instance.
+
+---
+
+## Architecture
+
+```
+nota/
+├── src/
+│   ├── main.rs              # Core: windows, tray, hotkeys, Tauri commands, engine bridge
+│   ├── playback.rs          # Queue: order, shuffle, repeat, radio
+│   ├── inject.js            # Engine script inside music.youtube.com: player control, end of track, Web Audio
+│   ├── engine_api.js        # YouTube Music internal API → plain track/album/playlist/artist objects
+│   ├── lyrics.rs            # Lyrics sources (BetterLyrics, YouTube Music, LRCLIB) and parsing
+│   ├── remote.rs            # Phone remote and party mode: HTTP + SSE server for the local network
+│   ├── i18n.rs              # Translations of tray, taskbar, Discord and error texts
+│   ├── stats.rs             # Local listening stats and Wrapped
+│   ├── discord.rs           # Discord Rich Presence
+│   ├── lastfm.rs            # Last.fm now playing and scrobbling
+│   ├── taskbar.rs           # Taskbar thumbnail buttons and progress
+│   ├── session.rs           # Queue, track and position between launches
+│   ├── placement.rs         # Window position and monitor choice
+│   └── config.rs            # config.json
+├── ui/
+│   ├── index.html, app.js   # Main window
+│   ├── app.css, tokens.css  # Material 3 Expressive styles and tokens
+│   ├── theme.js             # Dynamic color from the cover art
+│   ├── i18n.js              # UI translations (en, uk, ru)
+│   ├── mini.*               # Mini player
+│   ├── remote.js            # Phone browser: Tauri calls → remote HTTP API
+│   ├── party.*              # Party guest page
+│   └── fonts/               # Roboto Flex
+├── android/standalone/      # Android app: Jetpack Compose UI + GeckoView engine
+├── capabilities/            # Per-window permissions; the YouTube Music page gets only a few commands
+├── build.rs                 # Command list for Tauri permissions
+└── Cargo.toml
+```
+
+<details>
+<summary><b>How playback works</b></summary>
+
+- **Engine window.** A hidden Tauri window loads music.youtube.com with `src/inject.js`. It controls the site's own player and reports its state; data requests go through the site's internal API (`src/engine_api.js`).
+- **Own queue.** While Nota plays, the engine keeps the site's queue empty and its autoplay off, so the site has nothing to play after a track ends; Nota then starts the next track from its own queue in Rust. A fallback guard mutes and pauses any foreign track if the site's internals change.
+- **End of track.** The site's gapless prefetch makes the reported duration grow, so Nota takes the real duration from the seekable range, capped by the video length. A track that does not start within 12 s (ads not counted) is treated as unavailable.
+- **Audio instead of music videos.** Before playing, Nota checks the video type. A music video is replaced with its song counterpart or, failing that, with a matching song from search (same title and artist, not much longer than the video).
+- **Audio only.** The desktop engine disables the video track; volume, crossfade, levelling and EQ run on Web Audio inside the engine page.
+- **Android.** The same `engine_api.js` and `inject.js` run in GeckoView (the Firefox engine), because Google does not allow signing in from the Android WebView.
+
+</details>
+
+---
+
+## Getting Started
+
+### Download
+
+Grab the latest build from [Releases](https://github.com/whysxserixus/nota/releases/latest):
+
+- `Nota-<version>-windows.zip` – unpack anywhere and run `Nota.exe`; keep `WebView2Loader.dll` in the same folder.
+- `Nota-mobile.apk` – the Android app.
+
+### Requirements
+
+- Windows 10 or 11, 64-bit, with the Microsoft Edge [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (preinstalled on Windows 11 and current Windows 10).
+- A YouTube Music account. Without Premium the site plays its usual ads; Nota does not touch them.
+- Android 8.0 or newer for the Android app.
+
+### First run
+
+1. Start `Nota.exe` and click **Sign in** at the bottom left (or **YouTube Music window** in the tray menu). The window hides itself once you are signed in.
+2. Closing the main window hides Nota to the tray; music keeps playing. Quit from the tray menu.
+3. The gear next to the search bar opens the settings: language, start with Windows, resume, Discord, Last.fm, crossfade, levelling and equalizer. The monitor choice shows up only when more than one monitor is connected.
+
+### Hotkeys
+
+| Action | Keys |
+| --- | --- |
+| Play / pause | `Ctrl+Alt+P` (global), `Space` |
+| Next / previous track | `Ctrl+Alt+→` / `Ctrl+Alt+←` (global) |
+| Mini player | `Ctrl+Alt+M` (global) |
+| Show main window | `Ctrl+Alt+N` (global) |
+| Search | `Ctrl+K` |
+| Full-screen lyrics | `F11`, exit with `F11` or `Esc` |
+| Back / forward | Mouse buttons 4 / 5 |
+
+Media keys work too. In lists, double-click a track or click its cover to play it; clicking a song card starts a radio from that song.
+
+### Phone
+
+**Browser remote.** Click the phone button next to the search bar and scan the QR code with a phone on the same Wi-Fi. The phone gets the same interface in a compact layout; playback stays on the PC. Windows may ask to allow Nota through the firewall – allow it for **private** networks. Without the key from the QR code the server serves and executes nothing.
+
+**Android app.** Install `Nota-mobile.apk` (allow installs from that source). It plays music by itself, and **Where to play** finds Nota on the PC in the same Wi-Fi without a QR code – the first connection is approved on the PC, after that switching is one tap and what was playing moves along. In PC mode the phone's volume buttons control the PC, even with the screen off. Nota on the PC also serves the `Nota-mobile.apk` lying next to `Nota.exe`, so the app can update itself from the PC. On aggressive battery savers (MIUI, One UI and others) use **Background work** in the app's settings.
+
+---
+
+## Building
+
+### Windows
+
+1. Install Rust with [rustup](https://rustup.rs).
+2. Build:
+   ```bash
+   cargo build --release
+   ```
+3. The result is `target/release/nota.exe`. Tests: `cargo test`.
+
+Both toolchains work:
+
+- **MSVC** (`x86_64-pc-windows-msvc`, the rustup default) – needs Visual Studio Build Tools with the C++ workload and Windows SDK. The exe is self-contained. CI uses this one.
+- **GNU** (`x86_64-pc-windows-gnu`) – needs MinGW-w64 (`gcc`, `windres`, e.g. from [WinLibs](https://winlibs.com)) on `PATH`. A GNU build needs `WebView2Loader.dll` next to the exe. The linker warning `.rsrc merge failure: multiple non-default manifests` is harmless.
+
+### Android
+
+Requires JDK 17+, the Android SDK (`ANDROID_HOME` or `android/local.properties`) and Gradle 9.6+.
+
+```bash
+cd android
+gradle :standalone:assembleDebug
+```
+
+The APK lands in `android/standalone/build/outputs/apk/debug/standalone-debug.apk`. Copy it next to `Nota.exe` as `Nota-mobile.apk` so the PC app can serve it to phones.
+
+`gradle :standalone:testDebugUnitTest` renders the Compose screens with Robolectric + Roborazzi into `android/standalone/build/shots/` – no phone needed.
+
+### Releases
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`: it builds the Windows zip (`Nota.exe` + `WebView2Loader.dll`) and `Nota-mobile.apk` and publishes them as a GitHub release. The release notes are the matching `**vX.Y.Z**` block from the [Changelog](#changelog), so add it (and bump `version` in `Cargo.toml`) before tagging:
+
+```bash
+git tag v0.4.1
+git push origin v0.4.1
+```
+
+The APK is signed with the key from the `ANDROID_DEBUG_KEYSTORE` secret (base64 of a `debug.keystore`), so CI builds install over local ones. Without the secret CI signs with a throwaway key.
+
+---
+
+## Configuration
+
+Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start; restart Nota after editing by hand). Next to it: `history.jsonl` (listening log for stats), `session.json` (saved queue and position) and `window.json` (window placement) – delete any of them to reset that part.
+
+```json
+{
+  "language": "",
+  "check_updates": true,
+  "discord_client_id": "",
+  "discord_enabled": true,
+  "discord_lyrics": true,
+  "private_mode": false,
+  "autoplay_radio": true,
+  "volume": 100,
+  "shuffle": false,
+  "repeat": "off",
+  "mini_always_on_top": true,
+  "user_agent": "",
+  "hotkeys": {
+    "play_pause": "Ctrl+Alt+P",
+    "next": "Ctrl+Alt+Right",
+    "previous": "Ctrl+Alt+Left",
+    "mini_player": "Ctrl+Alt+M",
+    "show_window": "Ctrl+Alt+N"
+  },
+  "remote_port": 7710,
+  "remote_token": "<generated>",
+  "resume": "paused",
+  "window_monitor": "",
+  "compressor": false,
+  "eq": "off",
+  "crossfade": 3
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `language` | `""` – follow the system, or `en`, `uk`, `ru`. Unsupported system languages fall back to English. |
+| `check_updates` | Look for new releases on GitHub; `false` – never. |
+| `discord_client_id` | Your Discord Application ID; empty – no Discord status. |
+| `discord_enabled`, `discord_lyrics` | Discord status on / off and whether it shows the current lyric line. |
+| `private_mode` | No Discord status and no Last.fm while `true`. |
+| `autoplay_radio` | Add similar tracks when the queue ends. |
+| `volume`, `shuffle`, `repeat` | Updated by Nota itself. |
+| `user_agent` | Custom User-Agent for the YouTube Music window – a fallback if Google refuses the sign-in, e.g. a regular Firefox User-Agent. |
+| `hotkeys` | Global hotkeys; an empty string disables one. |
+| `remote_port` | Phone remote port; `0` disables the remote. |
+| `remote_token` | Remote access key (carried by the QR code). Clear it to generate a new one and disconnect all phones. |
+| `resume` | `paused` – restore and stay paused, `play` – continue playing, `off` – start empty. |
+| `window_monitor` | Monitor for the main window, e.g. `\\.\DISPLAY2`; empty – where it was closed. |
+| `compressor` | Volume levelling. |
+| `eq` | Equalizer preset: `off`, `bass`, `vocal`. |
+| `crossfade` | Crossfade in seconds, 0–8 (`0` – off). |
+
+---
+
+## Docs
+
+### Discord status
+
+Discord shows activity only for a registered application, so you need your own Application ID (free, two minutes):
+
+1. <https://discord.com/developers/applications> → **New Application**, name it `Nota` (the name shows in your status).
+2. Copy the **Application ID** into `discord_client_id` and restart Nota. "Display current activity" must be on in Discord.
+
+If friends don't see your status, check **User Settings → Activity Privacy → Share my activity**, the per-server activity privacy setting, and that you are not **Invisible**.
+
+### Last.fm
+
+Settings → **Last.fm → Connect** opens the Last.fm authorization page in your browser. After you allow access, Nota sends "now playing" and scrobbles by the Last.fm rules (track longer than 30 s, played for half its length or 4 minutes).
+
+### Privacy
+
+Nota has no servers of its own and no telemetry. It talks only to:
+
+- music.youtube.com and youtube.com – playback, library, lyrics, track details;
+- BetterLyrics and LRCLIB – track title, artist and duration are sent to find lyrics;
+- Google Translate – only when lyrics translation is on;
+- Last.fm – only if you connect it;
+- the local Discord client – only if `discord_client_id` is set.
+
+The phone remote listens on your home network only and requires an access key. Listening stats are a local file.
+
+### Limitations
+
+- Library data comes from the same unofficial internal API the YouTube Music website uses. If Google changes it, some screens may break until Nota is updated.
+- After changing the Windows theme or scale, the taskbar thumbnail icons update once the window is hidden to the tray and shown again.
+
+### Changelog
+
+**v0.4.0**
+
+- First public release: desktop app for Windows and Nota for Android.
+- Interface in English, Ukrainian and Russian; follows the system language by default.
+- Music videos are replaced with the audio version of the song.
+- Mini player with volume slider; mouse buttons 4 / 5 navigate back / forward.
+- Android: elapsed and total time in the player bar; the title on "Now playing" opens the album and the artist opens the artist page; songs without lyrics show a large cover with controls.
+
+---
+
+## Support
+
+Found a bug or have a question? Write to the Telegram bot **[@rayde1_bot](https://t.me/rayde1_bot)** – the fastest way to reach the developer. GitHub [issues](https://github.com/whysxserixus/nota/issues) work too.
+
+---
+
+## Special Thanks
+
+- [Tauri](https://tauri.app) – the desktop shell.
+- [YouTube Music](https://music.youtube.com) – the music and the web player Nota drives.
+- [Better Lyrics](https://github.com/boidushya/better-lyrics) – word-synced lyrics.
+- [LRCLIB](https://lrclib.net) – open lyrics database.
+- [GeckoView](https://mozilla.github.io/geckoview/) – the engine behind the Android app.
+- [Material 3](https://m3.material.io) – design system; [Roboto Flex](https://fonts.google.com/specimen/Roboto+Flex) font (SIL OFL 1.1).
+
+---
+
+## License
+
+Nota is released under the [MIT License](./LICENSE).
+
+YouTube and YouTube Music are trademarks of Google LLC; Nota is not affiliated with, endorsed or sponsored by Google, YouTube, Discord or Last.fm.

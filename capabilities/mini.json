@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mini-player",
+  "description": "Власний інтерфейс міні-плеєра.",
+  "windows": ["mini"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "allow-get-snapshot",
+    "allow-control",
+    "allow-mini-set-expanded",
+    "allow-mini-hide",
+    "allow-show-main",
+    "allow-rate",
+    "allow-language-get",
+    "allow-language-set"
+  ]
+}

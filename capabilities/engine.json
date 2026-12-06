@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "ytm-engine",
+  "description": "Схована сторінка YouTube Music: лише повідомляє стан плеєра і відповідає на запити даних.",
+  "windows": ["engine"],
+  "remote": {
+    "urls": ["https://music.youtube.com/*"]
+  },
+  "permissions": ["allow-engine-state", "allow-engine-reply", "allow-engine-media", "allow-engine-levels"]
+}

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mcp-debug",
+  "description": "Налагодження агентом через mcp-server-tauri. Сам плагін реєструється лише в debug-збірці.",
+  "windows": ["main", "mini"],
+  "permissions": ["mcp-bridge:default"]
+}

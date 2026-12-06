@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Nota engine",
+  "version": "1.0",
+  "description": "Підключає двигун Nota (src/inject.js) до сторінки YouTube Music і зв'язує її із застосунком.",
+  "browser_specific_settings": {
+    "gecko": { "id": "nota@nota.mobile" }
+  },
+  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons"],
+  "host_permissions": ["https://music.youtube.com/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://music.youtube.com/*"],
+      "js": ["engine.js", "page.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://music.youtube.com/*"],
+      "js": ["bridge.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

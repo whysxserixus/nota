@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mix-seeds"
+description = "Enables the mix_seeds command without any pre-configured scope."
+commands.allow = ["mix_seeds"]
+
+[[permission]]
+identifier = "deny-mix-seeds"
+description = "Denies the mix_seeds command without any pre-configured scope."
+commands.deny = ["mix_seeds"]

@@ -1,0 +1,246 @@
+use crate::config::DiscordButton;
+use discord_rich_presence::{
+    activity::{Activity, ActivityType, Assets, Button, StatusDisplayType, Timestamps},
+    DiscordIpc, DiscordIpcClient,
+};
+use std::{
+    sync::mpsc::{self, Sender},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Presence {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub cover: String,
+    pub video_id: String,
+    pub started_at: i64,
+    pub duration: i64,
+    pub line: String,
+}
+
+#[derive(Clone)]
+enum Msg {
+    Show(Presence),
+    Clear,
+}
+
+pub struct Handle {
+    tx: Option<Sender<Msg>>,
+    last: std::sync::Mutex<Option<Presence>>,
+}
+
+impl Handle {
+    pub fn start(client_id: &str, buttons: &[DiscordButton]) -> Self {
+        let client_id = client_id.trim().to_string();
+        let buttons = valid_buttons(buttons);
+        if client_id.is_empty() {
+            return Self {
+                tx: None,
+                last: Default::default(),
+            };
+        }
+        let (tx, rx) = mpsc::channel::<Msg>();
+        thread::Builder::new()
+            .name("nota-discord".into())
+            .spawn(move || {
+                let mut client: Option<DiscordIpcClient> = None;
+                let mut last_attempt: Option<Instant> = None;
+                let mut pending: Option<Msg> = None;
+                let mut sent_at: Option<Instant> = None;
+                loop {
+                    let wait = match (&pending, sent_at) {
+                        (Some(_), Some(t)) if client.is_some() => MIN_GAP.saturating_sub(t.elapsed()).max(Duration::from_millis(50)),
+                        _ => RETRY,
+                    };
+                    match rx.recv_timeout(wait) {
+                        Ok(msg) => pending = Some(msg),
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                    while let Ok(msg) = rx.try_recv() {
+                        pending = Some(msg);
+                    }
+                    let Some(msg) = pending.clone() else { continue };
+                    if sent_at.is_some_and(|t| t.elapsed() < MIN_GAP) {
+                        continue;
+                    }
+                    if client.is_none() {
+                        if last_attempt.is_some_and(|t| t.elapsed() < RETRY) {
+                            continue;
+                        }
+                        last_attempt = Some(Instant::now());
+                        let mut fresh = DiscordIpcClient::new(&client_id);
+                        if fresh.connect().is_err() {
+                            continue;
+                        }
+                        client = Some(fresh);
+                    }
+                    let Some(active) = client.as_mut() else { continue };
+                    let result = match &msg {
+                        Msg::Clear => active.clear_activity(),
+                        Msg::Show(p) => active.set_activity(build(p, &buttons)),
+                    }
+                    .and_then(|()| active.recv());
+                    match result {
+                        Ok((_, reply)) => {
+                            pending = None;
+                            sent_at = Some(Instant::now());
+                            if reply.get("evt").and_then(|e| e.as_str()) == Some("ERROR") {
+                                eprintln!("[nota] Discord відхилив статус: {}", reply.get("data").unwrap_or(&reply));
+                            }
+                        }
+                        Err(_) => {
+                            let _ = active.close();
+                            client = None;
+                        }
+                    }
+                }
+            })
+            .ok();
+        Self {
+            tx: Some(tx),
+            last: Default::default(),
+        }
+    }
+
+    pub fn update(&self, next: Option<Presence>) {
+        let Some(tx) = &self.tx else { return };
+        let mut last = self.last.lock().unwrap();
+        let same = match (&*last, &next) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.title == b.title
+                    && a.artist == b.artist
+                    && a.line == b.line
+                    && a.video_id == b.video_id
+                    && a.cover == b.cover
+                    && a.duration == b.duration
+                    && (a.started_at - b.started_at).abs() <= 3
+            }
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        let _ = tx.send(match &next {
+            Some(p) => Msg::Show(p.clone()),
+            None => Msg::Clear,
+        });
+        *last = next;
+    }
+}
+
+pub fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn fit(text: &str) -> String {
+    let mut out = String::new();
+    for ch in text.trim().chars() {
+        if out.len() + ch.len_utf8() > 128 {
+            break;
+        }
+        out.push(ch);
+    }
+    while out.len() < 2 {
+        out.push(' ');
+    }
+    out
+}
+
+fn valid_buttons(buttons: &[DiscordButton]) -> Vec<DiscordButton> {
+    buttons
+        .iter()
+        .filter_map(|b| {
+            let label = b.label.trim();
+            let url = b.url.trim();
+            let ok = !label.is_empty() && label.len() <= 32 && (url.starts_with("https://") || url.starts_with("http://")) && url.len() <= 500;
+            if !ok {
+                eprintln!("[nota] кнопку Discord «{label}» пропущено: підпис 1–32 байти, посилання http(s)");
+            }
+            ok.then(|| DiscordButton { label: label.to_string(), url: url.to_string() })
+        })
+        .take(2)
+        .collect()
+}
+
+const RETRY: Duration = Duration::from_secs(15);
+const MIN_GAP: Duration = Duration::from_secs(4);
+
+fn image_url(p: &Presence) -> Option<String> {
+    if p.cover.starts_with("https://") && p.cover.len() <= 256 {
+        return Some(p.cover.clone());
+    }
+    (!p.video_id.is_empty()).then(|| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", p.video_id))
+}
+
+fn build<'a>(p: &Presence, buttons: &'a [DiscordButton]) -> Activity<'a> {
+    let mut assets = Assets::new();
+    if let Some(url) = image_url(p) {
+        assets = assets.large_image(url);
+        if !p.album.is_empty() {
+            assets = assets.large_text(fit(&p.album));
+        }
+    }
+    let mut stamps = Timestamps::new().start(p.started_at);
+    if p.duration > 0 {
+        stamps = stamps.end(p.started_at + p.duration);
+    }
+    let (details, state) = if p.line.is_empty() {
+        (p.title.clone(), p.artist.clone())
+    } else {
+        (format!("{} – {}", p.title, p.artist), format!("♪ {}", p.line))
+    };
+    let mut activity = Activity::new()
+        .activity_type(ActivityType::Listening)
+        .status_display_type(StatusDisplayType::Details)
+        .details(fit(&details))
+        .state(fit(&state))
+        .assets(assets)
+        .timestamps(stamps);
+    let buttons: Vec<Button> = buttons
+        .iter()
+        .filter(|b| !b.url.contains("{videoId}") || !p.video_id.is_empty())
+        .map(|b| Button::new(b.label.as_str(), b.url.replace("{videoId}", &p.video_id)))
+        .collect();
+    if !buttons.is_empty() {
+        activity = activity.buttons(buttons);
+    }
+    activity
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn button(label: &str, url: &str) -> DiscordButton {
+        DiscordButton { label: label.into(), url: url.into() }
+    }
+
+    #[test]
+    fn limits_are_counted_in_bytes() {
+        let long = "ш".repeat(100);
+        assert_eq!(fit(&long).len(), 128);
+        assert_eq!(fit("a"), "a ");
+    }
+
+    #[test]
+    fn bad_buttons_are_dropped_and_only_two_kept() {
+        let kept = valid_buttons(&[
+            button("Слухати на YouTube Music", "https://music.youtube.com"),
+            button("me", "https://example.com/me"),
+            button("", "https://example.com"),
+            button("ftp", "ftp://example.com"),
+            button("a", "https://a.example"),
+            button("b", "https://b.example"),
+        ]);
+        let labels: Vec<_> = kept.iter().map(|b| b.label.as_str()).collect();
+        assert_eq!(labels, ["me", "a"]);
+    }
+}

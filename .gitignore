@@ -1,0 +1,11 @@
+target/
+gen/
+android/local.properties
+android/.gradle/
+android/build/
+android/standalone/build/
+android/.kotlin/
+Nota.exe
+Nota.prev.exe
+Nota-mobile.apk
+WebView2Loader.dll

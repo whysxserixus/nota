@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-engine-media"
+description = "Enables the engine_media command without any pre-configured scope."
+commands.allow = ["engine_media"]
+
+[[permission]]
+identifier = "deny-engine-media"
+description = "Denies the engine_media command without any pre-configured scope."
+commands.deny = ["engine_media"]

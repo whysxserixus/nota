@@ -1,0 +1,461 @@
+use serde::{Deserialize, Serialize};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const QUEUE_LIMIT: usize = 5000;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Ref {
+    pub name: String,
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Track {
+    pub video_id: String,
+    pub title: String,
+    pub artist: String,
+    pub artists: Vec<Ref>,
+    pub album: Option<Ref>,
+    pub duration: f64,
+    pub cover: String,
+    pub explicit: bool,
+}
+
+pub fn valid_video_id(id: &str) -> bool {
+    id.len() <= 20 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn clip(text: &mut String, max: usize) {
+    if text.chars().count() > max {
+        *text = text.chars().take(max).collect();
+    }
+}
+
+impl Track {
+    pub fn album_name(&self) -> String {
+        self.album.as_ref().map(|a| a.name.clone()).unwrap_or_default()
+    }
+
+    fn sanitized(mut self) -> Option<Self> {
+        if self.video_id.is_empty() || !valid_video_id(&self.video_id) || self.title.trim().is_empty() {
+            return None;
+        }
+        clip(&mut self.title, 300);
+        clip(&mut self.artist, 300);
+        clip(&mut self.cover, 1000);
+        self.artists.truncate(12);
+        for artist in &mut self.artists {
+            clip(&mut artist.name, 200);
+            clip(&mut artist.id, 80);
+        }
+        if let Some(album) = &mut self.album {
+            clip(&mut album.name, 300);
+            clip(&mut album.id, 80);
+        }
+        let cover_ok = self.cover.starts_with("https://")
+            || (cfg!(debug_assertions) && self.cover.starts_with("http://127.0.0.1"));
+        if !cover_ok {
+            self.cover.clear();
+        }
+        if !self.duration.is_finite() || self.duration < 0.0 {
+            self.duration = 0.0;
+        }
+        Some(self)
+    }
+}
+
+fn clean(tracks: Vec<Track>) -> Vec<Track> {
+    tracks.into_iter().filter_map(Track::sanitized).collect()
+}
+
+pub struct Playback {
+    pub queue: Vec<Track>,
+    pub index: Option<usize>,
+    pub history: Vec<usize>,
+    pub shuffle: bool,
+    pub repeat: String,
+    pub volume: u32,
+    pub started: bool,
+    pub loading: bool,
+    pub failed: String,
+    pub errors: u32,
+    pub radio_pending: bool,
+    seed: u64,
+}
+
+impl Playback {
+    pub fn new(volume: u32, shuffle: bool, repeat: &str) -> Self {
+        let seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9E37_79B9_7F4A_7C15)
+            | 1;
+        Self {
+            queue: Vec::new(),
+            index: None,
+            history: Vec::new(),
+            shuffle,
+            repeat: match repeat {
+                "all" | "one" => repeat.to_string(),
+                _ => "off".to_string(),
+            },
+            volume: volume.min(100),
+            started: false,
+            loading: false,
+            failed: String::new(),
+            errors: 0,
+            radio_pending: false,
+            seed,
+        }
+    }
+
+    pub fn current(&self) -> Option<&Track> {
+        self.index.and_then(|i| self.queue.get(i))
+    }
+
+    pub fn replace_current(&mut self, track: Track) -> bool {
+        let (Some(i), Some(track)) = (self.index, track.sanitized()) else {
+            return false;
+        };
+        match self.queue.get_mut(i) {
+            Some(slot) => {
+                *slot = track;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn upcoming(&self) -> Option<&Track> {
+        if self.shuffle || self.repeat == "one" {
+            return None;
+        }
+        let next = self.index? + 1;
+        self.queue.get(next).or_else(|| if self.repeat == "all" { self.queue.first() } else { None })
+    }
+
+    fn random(&mut self, bound: usize) -> usize {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 7;
+        self.seed ^= self.seed << 17;
+        (self.seed % bound.max(1) as u64) as usize
+    }
+
+    pub fn replace(&mut self, tracks: Vec<Track>, start: usize) -> bool {
+        let mut tracks = clean(tracks);
+        tracks.truncate(QUEUE_LIMIT);
+        if tracks.is_empty() {
+            return false;
+        }
+        self.index = Some(start.min(tracks.len() - 1));
+        self.queue = tracks;
+        self.history.clear();
+        self.errors = 0;
+        true
+    }
+
+    pub fn add(&mut self, tracks: Vec<Track>, next: bool) {
+        let tracks = clean(tracks);
+        if tracks.is_empty() || self.queue.len() + tracks.len() > QUEUE_LIMIT {
+            return;
+        }
+        match (self.index, next) {
+            (Some(current), true) => {
+                let at = current + 1;
+                let count = tracks.len();
+                self.queue.splice(at..at, tracks);
+                for played in &mut self.history {
+                    if *played >= at {
+                        *played += count;
+                    }
+                }
+            }
+            _ => self.queue.extend(tracks),
+        }
+        if self.index.is_none() {
+            self.index = Some(0);
+        }
+    }
+
+    pub fn append_and_jump(&mut self, tracks: Vec<Track>) -> bool {
+        let known: std::collections::HashSet<String> =
+            self.queue.iter().map(|t| t.video_id.clone()).collect();
+        let fresh: Vec<Track> = clean(tracks)
+            .into_iter()
+            .filter(|t| !known.contains(&t.video_id))
+            .take(QUEUE_LIMIT.saturating_sub(self.queue.len()))
+            .collect();
+        if fresh.is_empty() {
+            return false;
+        }
+        if let Some(current) = self.index {
+            self.history.push(current);
+        }
+        self.index = Some(self.queue.len());
+        self.queue.extend(fresh);
+        true
+    }
+
+    pub fn jump(&mut self, index: usize) -> bool {
+        if index >= self.queue.len() {
+            return false;
+        }
+        if let Some(current) = self.index {
+            if current != index {
+                self.history.push(current);
+            }
+        }
+        self.index = Some(index);
+        self.errors = 0;
+        true
+    }
+
+    pub fn remove(&mut self, index: usize) -> bool {
+        if index >= self.queue.len() {
+            return false;
+        }
+        self.queue.remove(index);
+        self.history.retain(|&i| i != index);
+        for played in &mut self.history {
+            if *played > index {
+                *played -= 1;
+            }
+        }
+        match self.index {
+            Some(current) if current == index => {
+                self.index = if self.queue.is_empty() {
+                    None
+                } else {
+                    Some(index.min(self.queue.len() - 1))
+                };
+                true
+            }
+            Some(current) if current > index => {
+                self.index = Some(current - 1);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    pub fn move_track(&mut self, from: usize, to: usize) -> bool {
+        let len = self.queue.len();
+        if from >= len || to >= len || from == to {
+            return false;
+        }
+        let track = self.queue.remove(from);
+        self.queue.insert(to, track);
+        let shift = |p: usize| -> usize {
+            if p == from {
+                to
+            } else if from < to && p > from && p <= to {
+                p - 1
+            } else if from > to && p >= to && p < from {
+                p + 1
+            } else {
+                p
+            }
+        };
+        self.index = self.index.map(shift);
+        for played in &mut self.history {
+            *played = shift(*played);
+        }
+        true
+    }
+
+    pub fn keep_only_current(&mut self) {
+        match self.current().cloned() {
+            Some(track) => {
+                self.queue = vec![track];
+                self.index = Some(0);
+            }
+            None => {
+                self.queue.clear();
+                self.index = None;
+            }
+        }
+        self.history.clear();
+    }
+
+    pub fn go_next(&mut self, auto: bool) -> bool {
+        let count = self.queue.len();
+        let Some(current) = self.index else {
+            return false;
+        };
+        if count == 0 {
+            return false;
+        }
+        if auto && self.repeat == "one" {
+            return true;
+        }
+        let next = if self.shuffle && count > 1 {
+            let mut fresh: Vec<usize> = (0..count)
+                .filter(|i| *i != current && !self.history.contains(i))
+                .collect();
+            if fresh.is_empty() && self.repeat == "all" {
+                self.history.clear();
+                fresh = (0..count).filter(|i| *i != current).collect();
+            }
+            if fresh.is_empty() {
+                None
+            } else {
+                let pick = self.random(fresh.len());
+                Some(fresh[pick])
+            }
+        } else if current + 1 < count {
+            Some(current + 1)
+        } else if self.repeat == "all" {
+            Some(0)
+        } else {
+            None
+        };
+        match next {
+            Some(index) => {
+                self.history.push(current);
+                if self.history.len() > QUEUE_LIMIT {
+                    self.history.remove(0);
+                }
+                self.index = Some(index);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn go_previous(&mut self) -> bool {
+        let Some(current) = self.index else {
+            return false;
+        };
+        let previous = self
+            .history
+            .pop()
+            .filter(|i| *i < self.queue.len())
+            .or_else(|| current.checked_sub(1));
+        match previous {
+            Some(index) if index != current => {
+                self.index = Some(index);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(id: &str) -> Track {
+        Track {
+            video_id: id.into(),
+            title: format!("Трек {id}"),
+            ..Default::default()
+        }
+    }
+
+    fn playback(ids: &[&str], start: usize) -> Playback {
+        let mut pb = Playback::new(100, false, "off");
+        assert!(pb.replace(ids.iter().map(|id| track(id)).collect(), start));
+        pb
+    }
+
+    fn current(pb: &Playback) -> &str {
+        &pb.current().unwrap().video_id
+    }
+
+    #[test]
+    fn plays_in_order_and_stops_at_end() {
+        let mut pb = playback(&["a", "b", "c"], 0);
+        assert!(pb.go_next(true));
+        assert!(pb.go_next(true));
+        assert_eq!(current(&pb), "c");
+        assert!(!pb.go_next(true));
+        assert_eq!(current(&pb), "c");
+    }
+
+    #[test]
+    fn repeat_modes() {
+        let mut pb = playback(&["a", "b"], 1);
+        pb.repeat = "all".into();
+        assert!(pb.go_next(true));
+        assert_eq!(current(&pb), "a");
+
+        pb.repeat = "one".into();
+        assert!(pb.go_next(true));
+        assert_eq!(current(&pb), "a");
+        assert!(pb.go_next(false));
+        assert_eq!(current(&pb), "b");
+    }
+
+    #[test]
+    fn previous_walks_back_through_history() {
+        let mut pb = playback(&["a", "b", "c", "d"], 0);
+        assert!(pb.jump(3));
+        assert!(pb.go_previous());
+        assert_eq!(current(&pb), "a");
+        assert!(!pb.go_previous());
+    }
+
+    #[test]
+    fn shuffle_visits_everything_once() {
+        let ids = ["a", "b", "c", "d", "e", "f"];
+        let mut pb = playback(&ids, 2);
+        pb.shuffle = true;
+        let mut seen = vec![current(&pb).to_string()];
+        while pb.go_next(true) {
+            seen.push(current(&pb).to_string());
+        }
+        seen.sort();
+        assert_eq!(seen, ids);
+    }
+
+    #[test]
+    fn add_next_and_remove_keep_position() {
+        let mut pb = playback(&["a", "b", "c"], 1);
+        pb.add(vec![track("x")], true);
+        let order: Vec<&str> = pb.queue.iter().map(|t| t.video_id.as_str()).collect();
+        assert_eq!(order, ["a", "b", "x", "c"]);
+        assert_eq!(current(&pb), "b");
+
+        assert!(!pb.remove(0));
+        assert_eq!(current(&pb), "b");
+        assert!(pb.remove(0));
+        assert_eq!(current(&pb), "x");
+    }
+
+    #[test]
+    fn radio_appends_only_new_tracks() {
+        let mut pb = playback(&["a", "b"], 1);
+        assert!(pb.append_and_jump(vec![track("b"), track("c"), track("d")]));
+        assert_eq!(current(&pb), "c");
+        assert_eq!(pb.queue.len(), 4);
+        assert!(!pb.append_and_jump(vec![track("a")]));
+    }
+
+    #[test]
+    fn rejects_bad_tracks() {
+        let mut pb = Playback::new(100, false, "off");
+        let bad = Track {
+            video_id: "bad id'); alert(1)//".into(),
+            title: "x".into(),
+            ..Default::default()
+        };
+        assert!(!pb.replace(vec![bad, Track::default()], 0));
+        assert!(pb.current().is_none());
+    }
+
+    #[test]
+    fn moving_keeps_current_track_and_history() {
+        let mut pb = playback(&["a", "b", "c", "d"], 0);
+        assert!(pb.jump(2));
+        assert!(pb.move_track(2, 0));
+        assert_eq!(current(&pb), "c");
+        assert_eq!(pb.queue.iter().map(|t| t.video_id.as_str()).collect::<Vec<_>>(), ["c", "a", "b", "d"]);
+        assert_eq!(pb.history, [1]);
+        assert!(pb.move_track(3, 0));
+        assert_eq!(current(&pb), "c");
+        assert!(!pb.move_track(0, 9));
+    }
+}

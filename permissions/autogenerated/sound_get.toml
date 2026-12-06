@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sound-get"
+description = "Enables the sound_get command without any pre-configured scope."
+commands.allow = ["sound_get"]
+
+[[permission]]
+identifier = "deny-sound-get"
+description = "Denies the sound_get command without any pre-configured scope."
+commands.deny = ["sound_get"]
