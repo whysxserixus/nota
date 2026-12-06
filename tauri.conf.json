@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Nota",
-  "version": "0.3.2",
   "identifier": "com.nota.player",
   "build": {
     "frontendDist": "./ui"
