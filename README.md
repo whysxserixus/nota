@@ -53,7 +53,11 @@ Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The inte
 ```
 nota/
 ├── src/
-│   ├── main.rs              # Core: windows, tray, hotkeys, Tauri commands, engine bridge
+│   ├── main.rs              # Shared state and startup: plugins, command list, setup
+│   ├── player.rs            # Playback: now playing, track changes, session, listening stats, Last.fm, lyrics
+│   ├── engine.rs            # Engine bridge: RPC to the YouTube Music page, its callbacks, reload watchdog
+│   ├── commands.rs          # UI commands and remote_invoke (the same commands from the phone)
+│   ├── windows.rs           # Windows, monitors, tray, global hotkeys
 │   ├── playback.rs          # Queue: order, shuffle, repeat, radio
 │   ├── inject.js            # Engine script inside music.youtube.com: player control, end of track, Web Audio
 │   ├── engine_api.js        # YouTube Music internal API → plain track/album/playlist/artist objects
@@ -66,9 +70,19 @@ nota/
 │   ├── taskbar.rs           # Taskbar thumbnail buttons and progress
 │   ├── session.rs           # Queue, track and position between launches
 │   ├── placement.rs         # Window position and monitor choice
-│   └── config.rs            # config.json
+│   ├── config.rs            # config.json
+│   ├── files.rs             # Atomic writes, damaged files set aside as *.bad
+│   └── logs.rs              # nota.log
 ├── ui/
-│   ├── index.html, app.js   # Main window
+│   ├── index.html           # Main window markup; scripts load in order:
+│   ├── core.js              #   helpers, state, play/queue actions, likes, playlists
+│   ├── components.js        #   track rows, cards, stats and Wrapped widgets
+│   ├── views.js             #   navigation and pages
+│   ├── player.js            #   sidebar, account, player bar, queue
+│   ├── now.js               #   track stats, lyrics, Now playing, visualizer, frame loop
+│   ├── controls.js          #   search, player buttons, remote and pairing dialogs
+│   ├── settings.js          #   settings, party, privacy, Last.fm
+│   ├── app.js               #   progress/volume, shortcuts, Rust events, startup
 │   ├── app.css, tokens.css  # Material 3 Expressive styles and tokens
 │   ├── theme.js             # Dynamic color from the cover art
 │   ├── i18n.js              # UI translations (en, uk, ru)

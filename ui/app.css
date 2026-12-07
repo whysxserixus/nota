@@ -335,6 +335,8 @@ svg.solid {
 .account .primary {
   margin-top: 12px;
   width: 100%;
+  height: 40px;
+  font-size: 14px;
 }
 
 .main {
@@ -741,6 +743,7 @@ svg.solid {
 }
 .card.card-artist .card-art {
   border-radius: 50%;
+  overflow: visible;
 }
 .card.current .card-art {
   outline: 3px solid var(--primary);
@@ -1083,10 +1086,6 @@ svg.solid {
   width: 22px;
   height: 22px;
 }
-.account .primary {
-  height: 40px;
-  font-size: 14px;
-}
 .text-btn {
   height: 40px;
   padding: 0 16px;
@@ -1176,7 +1175,7 @@ svg.solid {
   padding: 20px 12px 12px 24px;
 }
 .queue-head h2 {
-  margin: 0;
+  margin: 0 auto 0 0;
   font-size: 22px;
   font-weight: 750;
   font-stretch: 110%;
@@ -1725,9 +1724,6 @@ body:has(#pb-play [data-shown="pause"]) .now-cover {
 .now-queue-head .text-btn,
 .queue-head .text-btn {
   font-stretch: 100%;
-}
-.queue-head h2 {
-  margin-right: auto;
 }
 .now[data-queue="off"] .now-body {
   grid-template-columns: minmax(240px, 380px) minmax(0, 1fr);
@@ -2330,9 +2326,6 @@ html.remote #pb-mini {
   background: var(--primary);
   color: var(--on-primary);
   font-weight: 800;
-}
-.card.card-artist .card-art {
-  overflow: visible;
 }
 .card.card-artist .card-art img {
   border-radius: 50%;
