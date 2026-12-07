@@ -133,9 +133,9 @@ Media keys work too. In lists, double-click a track or click its cover to play i
 
 ### Phone
 
-**Browser remote.** Click the phone button next to the search bar and scan the QR code with a phone on the same Wi-Fi. The phone gets the same interface in a compact layout; playback stays on the PC. Windows may ask to allow Nota through the firewall – allow it for **private** networks. Without the key from the QR code the server serves and executes nothing.
+**Browser remote.** Click the phone button next to the search bar and scan the QR code with a phone on the same Wi-Fi. The phone gets the same interface in a compact layout; playback stays on the PC. Windows may ask to allow Nota through the firewall – allow it for **private** networks. Without a device key the server serves and executes nothing. The same dialog lists the paired devices – **Disconnect** revokes one key, **Disconnect all** revokes every key. If the PC has several network addresses (Ethernet, Wi-Fi, VPN), pick the one in the phone's network under the QR code.
 
-**Android app.** Install `Nota-mobile.apk` (allow installs from that source). It plays music by itself, and **Where to play** finds Nota on the PC in the same Wi-Fi without a QR code – the first connection is approved on the PC, after that switching is one tap and what was playing moves along. In PC mode the phone's volume buttons control the PC, even with the screen off. Nota on the PC also serves the `Nota-mobile.apk` lying next to `Nota.exe`, so the app can update itself from the PC. On aggressive battery savers (MIUI, One UI and others) use **Background work** in the app's settings.
+**Android app.** Install `Nota-mobile.apk` (allow installs from that source). It plays music by itself, and **Where to play** finds Nota on the PC in the same Wi-Fi without a QR code – the first connection shows the same 4-digit code on the phone and the PC, and you approve it on the PC; after that switching is one tap and what was playing moves along. In PC mode the phone's volume buttons control the PC, even with the screen off. Nota on the PC also serves the `Nota-mobile.apk` lying next to `Nota.exe`, so the app can update itself from the PC. On aggressive battery savers (MIUI, One UI and others) use **Background work** in the app's settings.
 
 ---
 
@@ -207,7 +207,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
     "show_window": "Ctrl+Alt+N"
   },
   "remote_port": 7710,
-  "remote_token": "<generated>",
+  "remote_devices": [],
   "resume": "paused",
   "window_monitor": "",
   "compressor": false,
@@ -228,7 +228,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 | `user_agent` | Custom User-Agent for the YouTube Music window – a fallback if Google refuses the sign-in, e.g. a regular Firefox User-Agent. |
 | `hotkeys` | Global hotkeys; an empty string disables one. |
 | `remote_port` | Phone remote port; `0` disables the remote. |
-| `remote_token` | Remote access key (carried by the QR code). Clear it to generate a new one and disconnect all phones. |
+| `remote_devices` | Paired remotes: `id`, `name`, SHA-256 `hash` of the device key, `added` (Unix time). Managed from the remote dialog; delete an entry to revoke that device. A `remote_token` from older versions becomes one "paired earlier" device on first start. |
 | `resume` | `paused` – restore and stay paused, `play` – continue playing, `off` – start empty. |
 | `window_monitor` | Monitor for the main window, e.g. `\\.\DISPLAY2`; empty – where it was closed. |
 | `compressor` | Volume levelling. |
@@ -261,7 +261,22 @@ Nota has no servers of its own and no telemetry. It talks only to:
 - Last.fm – only if you connect it;
 - the local Discord client – only while the Discord status is on and private mode is off.
 
-The phone remote listens on your home network only and requires an access key. Listening stats are a local file.
+The phone remote listens on your home network only and requires a per-device access key. Listening stats are a local file.
+
+### Phone remote protocol
+
+The remote is plain HTTP on `remote_port` (default 7710) in the LAN; UDP `remote_port + 1` answers `NOTA?` with `{"app":"nota","name","port"}` for discovery.
+
+- **Host check.** Every request must carry `Host` as an IP address or `localhost`; anything else gets `421` (protection against DNS rebinding).
+- **Device keys.** Each paired device has its own 128-bit key; the PC stores only its SHA-256. The key travels in the `nota_remote` cookie (`HttpOnly`, `SameSite=Strict`, 90 days, renewed on every visit). A revoked key gets `401`, and its open `/api/events` stream is closed.
+- **QR code.** The QR carries a one-time invite `/?t=<invite>` that lives 10 minutes and is replaced by every new QR; opening it creates a device and sets the cookie. `/?t=<device key>` also sets the cookie (the Android app uses it to check that its key still works).
+- **Pairing without QR** (Android app, or the "request access" button on the browser's no-access page): `POST /api/pair {"name"}` → `{"data":{"ticket","code"}}`; the PC shows the request with the same 4-digit `code` without stealing focus (a hidden window appears minimized and its taskbar button flashes). Then `POST /api/pair/wait {"ticket"}` from the same IP waits up to 60 s → `{"data":{"token","name"}}` plus the cookie, `403` if denied, `408` on timeout. One request per IP per 10 s (`429`), one pending request at a time (`409`).
+- **Commands.** `POST /api/<command>` with JSON arguments → `{"data"}` or `{"error"}`; `GET /api/events` is an SSE stream of `{"event","payload"}`. `sync_plays {"plays","since"}` merges the phone's new listens and returns `{"plays": PC listens with at > since, "cursor"}`; the phone keeps both cursors per PC and resends with a one-day overlap.
+- **Party.** Guests need only the party key (128 bits) from its QR. One search per 2 s and one song per 5 s per guest IP, at most 10 songs per guest per party.
+
+### Updates
+
+Release files are signed with Ed25519 (`<file>.sig`, raw 64-byte signature made by `openssl pkeyutl -sign -rawin` in `release.yml` from the `NOTA_UPDATE_KEY` secret). The public key is built into `Nota.exe`. Nota offers only releases whose zip has a signature, downloads the zip and its `.sig` and refuses to install if the signature doesn't match; `Nota-mobile.apk` is replaced only with a valid signature too. `Nota.exe`, `WebView2Loader.dll` and the APK are written to `*.new` and swapped in with a rename (the running files move to `*.old`, removed on the next start). The new `Nota.exe` is started with `--wait-pid <old pid>` and waits for the old process to exit before the single-instance check.
 
 ### Limitations
 
@@ -281,6 +296,14 @@ The phone remote listens on your home network only and requires an access key. L
 - Snappier UI: stats and history load off the main thread from an in-memory cache, the queue is no longer re-sent and redrawn on every track change, the session is saved only when it changes, volume changes are saved once you stop dragging.
 - Safer files: `config.json` and `session.json` are written atomically, a damaged one is kept as `*.bad` instead of being overwritten; phone sync and local listens can no longer lose history entries.
 - Diagnostics go to `%APPDATA%\com.nota.player\nota.log` (tray → "Open log").
+- Phone remote: every device gets its own key, the remote dialog lists paired devices with **Disconnect** / **Disconnect all**; phones paired with the old shared key keep working as one "paired earlier" device until revoked.
+- Pairing shows the same 4-digit code on the phone and the PC, no longer steals focus (the taskbar button flashes instead), is rate-limited per IP; a browser without a key can request access too. Requests with a foreign `Host` are rejected (DNS rebinding).
+- The QR code carries a one-time invite (10 minutes) instead of the permanent key; the PC address is picked from the network adapters (physical Ethernet / Wi-Fi first, VPN and virtual adapters last), works offline, and can be switched in the dialog.
+- Phone discovery no longer stops on Windows after an unreachable reply (`WSAECONNRESET`).
+- Party: guests are limited to one search per 2 s, one song per 5 s and 10 songs per party; the "party is over" page is translated.
+- Keys come from the OS random generator; the party key is 128 bits.
+- Updates are verified with an Ed25519 signature before installing; files are swapped via `*.new` + rename, `WebView2Loader.dll` is updated from the archive, and the new version waits for the old process instead of a fixed delay.
+- Android: a revoked phone shows "The PC disconnected this phone" and stops reconnecting; reconnects back off up to 30 s; cleartext HTTP is allowed only to private LAN addresses; stats sync sends and receives only new listens.
 
 **v0.4.1**
 
