@@ -299,25 +299,15 @@ Release files are signed with Ed25519 (`<file>.sig`, raw 64-byte signature made 
 
 ### Changelog
 
-**Unreleased**
+**v0.5.0**
 
-- Discord status works out of the box – no need to create your own Discord application; `discord_client_id` is now an optional override. The status gets a "Listen on YouTube Music" button.
-- Nota recovers on its own when YouTube Music is unreachable (for example, when it starts offline): it shows "No connection to YouTube Music – retrying" and reloads the player with growing pauses instead of hanging.
-- Playback errors are no longer silent: "Track unavailable – skipping" / "Couldn't play – check your connection".
-- Lyrics: line-synced text appears right away and word-synced text replaces it when it arrives; failed lookups retry after 30 s, 2 min, 10 min instead of every second.
-- Last.fm: scrobbles made offline are kept in `scrobbles.json` and sent in batches later; an expired session is disconnected with a notice.
-- Adding to a full queue adds what fits and says so; queue clicks can no longer hit the wrong track after the queue changed elsewhere.
-- Snappier UI: stats and history load off the main thread from an in-memory cache, the queue is no longer re-sent and redrawn on every track change, the session is saved only when it changes, volume changes are saved once you stop dragging.
-- Safer files: `config.json` and `session.json` are written atomically, a damaged one is kept as `*.bad` instead of being overwritten; phone sync and local listens can no longer lose history entries.
-- Diagnostics go to `%APPDATA%\com.nota.player\nota.log` (tray → "Open log").
-- Phone remote: every device gets its own key, the remote dialog lists paired devices with **Disconnect** / **Disconnect all**; phones paired with the old shared key keep working as one "paired earlier" device until revoked.
-- Pairing shows the same 4-digit code on the phone and the PC, no longer steals focus (the taskbar button flashes instead), is rate-limited per IP; a browser without a key can request access too. Requests with a foreign `Host` are rejected (DNS rebinding).
-- The QR code carries a one-time invite (10 minutes) instead of the permanent key; the PC address is picked from the network adapters (physical Ethernet / Wi-Fi first, VPN and virtual adapters last), works offline, and can be switched in the dialog.
-- Phone discovery no longer stops on Windows after an unreachable reply (`WSAECONNRESET`).
-- Party: guests are limited to one search per 2 s, one song per 5 s and 10 songs per party; the "party is over" page is translated.
-- Keys come from the OS random generator; the party key is 128 bits.
-- Updates are verified with an Ed25519 signature before installing; files are swapped via `*.new` + rename, `WebView2Loader.dll` is updated from the archive, and the new version waits for the old process instead of a fixed delay.
-- Android: a revoked phone shows "The PC disconnected this phone" and stops reconnecting; reconnects back off up to 30 s; cleartext HTTP is allowed only to private LAN addresses; stats sync sends and receives only new listens.
+- Signed updates: every release file is verified with an Ed25519 signature before installing; files are swapped atomically and `WebView2Loader.dll` is updated too.
+- Phone remote: a separate key per device with a paired-devices list (**Disconnect** / **Disconnect all**), a 4-digit pairing code, a one-time QR invite, smarter LAN address choice and protection against foreign `Host` requests.
+- Resilience: Nota recovers on its own when YouTube Music is unreachable, reports playback errors, retries lyrics with backoff and keeps offline Last.fm scrobbles for later.
+- Discord status works out of the box with a "Listen on YouTube Music" button.
+- Snappier UI and safer files: stats and history load off the main thread, configs are written atomically, diagnostics go to `nota.log` (tray → "Open log").
+- Party: per-guest limits on searches and songs; keys come from the OS random generator.
+- Android: handles a revoked phone, backs off reconnects, allows cleartext HTTP only on the LAN, syncs only new listens.
 
 **v0.4.1**
 
