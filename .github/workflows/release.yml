@@ -69,6 +69,17 @@ jobs:
         with:
           merge-multiple: true
           path: dist
+      - name: Sign
+        env:
+          UPDATE_KEY: ${{ secrets.NOTA_UPDATE_KEY }}
+        run: |
+          if [ -z "$UPDATE_KEY" ]; then echo "::error::NOTA_UPDATE_KEY secret is missing – Nota refuses unsigned updates"; exit 1; fi
+          umask 077
+          printf '%s\n' "$UPDATE_KEY" > key.pem
+          for file in dist/*.zip dist/*.apk; do
+            openssl pkeyutl -sign -rawin -inkey key.pem -in "$file" -out "$file.sig"
+          done
+          rm key.pem
       - name: Notes from README
         run: |
           awk -v head="**$GITHUB_REF_NAME**" '$0 == head {on = 1; next} on && (/^\*\*v[0-9]/ || /^---/ || /^#/) {exit} on' README.md > notes.md
@@ -77,6 +88,7 @@ jobs:
             echo "**Files**"
             echo "- \`Nota-${GITHUB_REF_NAME#v}-windows.zip\` – \`Nota.exe\` + \`WebView2Loader.dll\`, extract into one folder. Windows 10/11 with the WebView2 runtime."
             echo "- \`Nota-mobile.apk\` – Nota for Android. Put it next to \`Nota.exe\` and the PC will offer updates to the phone."
+            echo "- \`*.sig\` – Ed25519 signatures; Nota installs an update only if the signature matches the key built into it."
             echo
             echo "Found a bug? Report it to the Telegram bot [@rayde1_bot](https://t.me/rayde1_bot)."
           } >> notes.md
