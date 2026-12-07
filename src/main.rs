@@ -1633,6 +1633,7 @@ async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -> Result<Va
         }
         "sync_plays" => {
             let incoming: Vec<stats::Play> = arg(&args, "plays")?;
+            let since: i64 = arg(&args, "since")?;
             if !app.state::<Shared>().history.available() {
                 return Err(tr("журнал статистики недоступний").into());
             }
@@ -1641,7 +1642,9 @@ async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -> Result<Va
                 .await
                 .map_err(|err| err.to_string())?;
             let _ = app.emit("history", ());
-            serde_json::to_value(plays).map_err(|err| err.to_string())
+            let cursor = plays.iter().map(|p| p.at).max().unwrap_or(since);
+            let fresh: Vec<&stats::Play> = plays.iter().filter(|p| p.at > since).collect();
+            Ok(serde_json::json!({ "plays": fresh, "cursor": cursor }))
         }
         "play_from" => {
             let tracks: Vec<Track> = arg(&args, "tracks")?;

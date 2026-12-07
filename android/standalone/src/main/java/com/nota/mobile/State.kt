@@ -3,6 +3,7 @@ package com.nota.mobile
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.widget.Toast
 import coil.imageLoader
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -140,6 +141,8 @@ object Backends {
     var active: Backend? = null
         private set
     private var key = ""
+    /** Екран, що вміє перепідключити бекенд, коли той сам перейшов у інший режим (ПК відключив телефон). */
+    var switched: (() -> Unit)? = null
 
     fun obtain(key: String, create: () -> Backend): Backend {
         active?.takeIf { this.key == key }?.let { return it }
@@ -305,13 +308,23 @@ class RemoteBackend(
         }
     }
 
+    private fun unpaired() {
+        main.post {
+            val prefs = context.getSharedPreferences("nota", Context.MODE_PRIVATE)
+            prefs.getString("pc_name", null)?.let { Discovery.forget(context, it) }
+            prefs.edit().remove("pc_token").putString("mode", "local").apply()
+            Toast.makeText(context, Unpaired().message, Toast.LENGTH_LONG).show()
+            Backends.switched?.invoke()
+        }
+    }
+
     override fun start() {
         RemoteService.start(context)
         Thread {
             val resolved = Discovery.find(context, pc) ?: pc
             main.post {
                 if (resolved.base != pc.base) onResolved(resolved)
-                val connected = Remote(resolved, ::sink).also { it.start() }
+                val connected = Remote(resolved, ::sink, ::unpaired).also { it.start() }
                 remote = connected
                 Thread { StatsSync.with(context, resolved) }.start()
                 val waiting = synchronized(pending) { pending.toList().also { pending.clear() } }
@@ -345,8 +358,9 @@ class RemoteBackend(
         send("play_tracks", JSONObject().put("tracks", JSONArray(tracks)).put("start", start))
     override fun queueAdd(tracks: List<JSONObject>, next: Boolean) =
         send("queue_add", JSONObject().put("tracks", JSONArray(tracks)).put("next", next))
-    override fun queuePlay(index: Int) = send("queue_play", JSONObject().put("index", index))
-    override fun queueRemove(index: Int) = send("queue_remove", JSONObject().put("index", index))
+    override fun queuePlay(index: Int) = send("queue_play", JSONObject().put("index", index).put("videoId", queueId(index)))
+    override fun queueRemove(index: Int) = send("queue_remove", JSONObject().put("index", index).put("videoId", queueId(index)))
+    private fun queueId(index: Int) = UiState.queue.getOrNull(index)?.videoId.orEmpty()
     override fun queueMove(from: Int, to: Int) = send("queue_move", JSONObject().put("from", from).put("to", to))
     override fun queueClear() = send("queue_clear", JSONObject())
     override fun ytRaw(method: String, args: JSONArray, done: (Any?) -> Unit) = withRemote {

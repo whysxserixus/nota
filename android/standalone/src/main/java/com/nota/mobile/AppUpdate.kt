@@ -9,8 +9,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.zip.CRC32
 
 object AppUpdate {
@@ -23,10 +21,10 @@ object AppUpdate {
     }
 
     private fun open(path: String, token: String, base: String, timeout: Int) =
-        (URL(base + path).openConnection() as HttpURLConnection).apply {
+        Transfer.open(base + path).apply {
             connectTimeout = 4000
             readTimeout = timeout
-            setRequestProperty("Cookie", "nota_remote=$token")
+            setRequestProperty("Cookie", "${Transfer.COOKIE}=$token")
         }
 
     private fun selfCrc(context: Context): Long {

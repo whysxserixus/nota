@@ -51,11 +51,19 @@ object Stats {
         runCatching { file?.appendText(play.toString() + "\n") }
     }
 
-    fun all(): JSONArray = JSONArray(load())
+    fun since(at: Long): JSONArray = JSONArray(load().filter { it.optLong("at") > at })
 
-    fun replace(plays: JSONArray) {
+    fun latest(): Long = load().maxOfOrNull { it.optLong("at") } ?: 0L
+
+    /** Дописує прослуховування з ПК, яких ще немає (ключ – час початку й videoId). */
+    fun merge(plays: JSONArray) {
         val f = file ?: return
-        val text = buildString { for (i in 0 until plays.length()) plays.optJSONObject(i)?.let { append(it).append('\n') } }
+        val current = load()
+        val key = { p: JSONObject -> "${p.optLong("at")}:${p.optJSONObject("track")?.optString("videoId")}" }
+        val known = current.mapTo(HashSet(), key)
+        val added = (0 until plays.length()).mapNotNull { plays.optJSONObject(it) }.filter { known.add(key(it)) }
+        if (added.isEmpty()) return
+        val text = buildString { (current + added).sortedBy { it.optLong("at") }.forEach { append(it).append('\n') } }
         runCatching {
             val tmp = File(f.path + ".tmp")
             tmp.writeText(text)

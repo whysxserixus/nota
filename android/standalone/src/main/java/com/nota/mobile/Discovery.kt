@@ -9,11 +9,9 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.SocketTimeoutException
-import java.net.URL
 import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 
@@ -35,29 +33,38 @@ object Discovery {
         return discover(context).map { pc.copy(base = it.base) }.firstOrNull { probe(it.base, it.token) }
     }
 
-    fun pair(found: Found, phone: String): Transfer.Pc {
-        val connection = URL("${found.base}/api/pair").openConnection() as HttpURLConnection
+    /** Пейринг у два кроки: ПК і телефон показують однаковий код, далі чекаємо «Дозволити» на ПК. */
+    fun pair(found: Found, phone: String, onCode: (String) -> Unit): Transfer.Pc {
+        val start = call("${found.base}/api/pair", JSONObject().put("name", phone), 10_000)
+        val ticket = start.optString("ticket")
+        if (ticket.isEmpty()) throw IOException(tr("ПК не дав ключ"))
+        onCode(start.optString("code"))
+        val token = call("${found.base}/api/pair/wait", JSONObject().put("ticket", ticket), 75_000).optString("token")
+        if (token.length < 16) throw IOException(tr("ПК не дав ключ"))
+        return Transfer.Pc(found.base, token)
+    }
+
+    private fun call(url: String, body: JSONObject, readTimeout: Int): JSONObject {
+        val connection = Transfer.open(url)
         try {
             connection.requestMethod = "POST"
             connection.connectTimeout = 3000
-            connection.readTimeout = 75_000
+            connection.readTimeout = readTimeout
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
-            connection.outputStream.use { it.write(JSONObject().put("name", phone).toString().toByteArray()) }
+            connection.outputStream.use { it.write(body.toString().toByteArray()) }
             val code = connection.responseCode
-            val body = (if (code == 200) connection.inputStream else connection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val json = runCatching { JSONObject(body) }.getOrDefault(JSONObject())
-            if (code != 200) throw IOException(json.optString("error", tr("ПК відповів {code}", "code" to code)))
-            val token = json.optJSONObject("data")?.optString("token").orEmpty()
-            if (token.length < 16) throw IOException(tr("ПК не дав ключ"))
-            return Transfer.Pc(found.base, token)
+            val text = (if (code == 200) connection.inputStream else connection.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val json = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
+            if (code != 200) throw IOException(json.optString("error").ifEmpty { tr("ПК відповів {code}", "code" to code) })
+            return json.optJSONObject("data") ?: JSONObject()
         } finally {
             connection.disconnect()
         }
     }
 
     fun post(pc: Transfer.Pc, command: String, args: JSONObject): Any? {
-        val connection = URL("${pc.base}/api/$command").openConnection() as HttpURLConnection
+        val connection = Transfer.open("${pc.base}/api/$command")
         try {
             connection.requestMethod = "POST"
             connection.connectTimeout = 3000
@@ -115,7 +122,7 @@ object Discovery {
                     }
                     val json = runCatching { JSONObject(String(packet.data, 0, packet.length)) }.getOrNull() ?: continue
                     if (json.optString("app") != "nota") continue
-                    val host = packet.address.hostAddress ?: continue
+                    val host = packet.address.hostAddress?.takeIf { Transfer.isLan(it) } ?: continue
                     val base = "http://$host:${json.optInt("port", PORT)}"
                     out[base] = Found(json.optString("name", host), base)
                 }
@@ -137,7 +144,7 @@ object Discovery {
     }
 
     private fun hello(base: String): Found? {
-        val connection = runCatching { URL("$base/api/hello").openConnection() as HttpURLConnection }.getOrNull() ?: return null
+        val connection = runCatching { Transfer.open("$base/api/hello") }.getOrNull() ?: return null
         return try {
             connection.connectTimeout = 700
             connection.readTimeout = 1000
@@ -152,7 +159,7 @@ object Discovery {
     }
 
     private fun probe(base: String, token: String): Boolean {
-        val connection = runCatching { URL("$base/?t=$token").openConnection() as HttpURLConnection }.getOrNull() ?: return false
+        val connection = runCatching { Transfer.open("$base/?t=$token") }.getOrNull() ?: return false
         return try {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 1500
@@ -200,12 +207,23 @@ object Handoff {
     )
 }
 
+/** Обмін статистикою з курсорами: телефон шле лише нове з минулого разу, ПК відповідає лише своїм новим. */
 object StatsSync {
+    /** Перекриття на випадок треку, що почався до попередньої синхронізації, а записався після неї. */
+    private const val OVERLAP = 86_400L
+
     fun with(context: Context, pc: Transfer.Pc) {
         Stats.init(context)
+        val prefs = context.getSharedPreferences("nota", Context.MODE_PRIVATE)
+        val key = "sync:${pc.token.hashCode()}"
         runCatching {
-            val merged = Discovery.post(pc, "sync_plays", JSONObject().put("plays", Stats.all())) as? JSONArray
-            if (merged != null) Stats.replace(merged)
+            val sent = prefs.getLong("$key:sent", 0)
+            val received = prefs.getLong("$key:received", 0)
+            val latest = Stats.latest()
+            val args = JSONObject().put("plays", Stats.since(sent - OVERLAP)).put("since", maxOf(0L, received - OVERLAP))
+            val reply = Discovery.post(pc, "sync_plays", args) as? JSONObject ?: return@runCatching
+            reply.optJSONArray("plays")?.let { Stats.merge(it) }
+            prefs.edit().putLong("$key:sent", latest).putLong("$key:received", reply.optLong("cursor", received)).apply()
         }
     }
 

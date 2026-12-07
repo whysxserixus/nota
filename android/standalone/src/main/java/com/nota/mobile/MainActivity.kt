@@ -122,6 +122,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private var session by mutableStateOf<Pair<Backend, Boolean>?>(null)
+    private val switched = { connect() }
+
+    override fun onDestroy() {
+        if (Backends.switched === switched) Backends.switched = null
+        super.onDestroy()
+    }
 
     private fun connect() {
         val remotePc = if (prefs().getString("mode", "local") == "remote") savedPc() else null
@@ -137,6 +143,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun buildUi() {
+        Backends.switched = switched
         connect()
         uiScope.launch {
             val size = AppUpdate.check(this@MainActivity)?.takeIf { it > 0 } ?: return@launch

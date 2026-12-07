@@ -36,6 +36,7 @@ fun DevicesSheet(ctx: Ctx, onDismiss: () -> Unit, onSwitched: () -> Unit) {
     var scan by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var code by remember { mutableStateOf<String?>(null) }
     val prefs = remember { context.getSharedPreferences("nota", Context.MODE_PRIVATE) }
     val currentPc = if (ctx.remoteMode) prefs.getString("pc_name", null) else null
     val paired = remember(busy) { Discovery.paired(context) }
@@ -62,11 +63,12 @@ fun DevicesSheet(ctx: Ctx, onDismiss: () -> Unit, onSwitched: () -> Unit) {
         if (pc.name == currentPc) return onDismiss()
         busy = pc.name
         error = null
+        code = null
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val known = paired[pc.name]?.let { Discovery.find(context, Transfer.Pc(pc.base, it)) }
-                    val ready = known ?: Discovery.pair(pc, Discovery.phoneName(context)).also { Discovery.remember(context, pc.name, it.token) }
+                    val ready = known ?: Discovery.pair(pc, Discovery.phoneName(context)) { code = it }.also { Discovery.remember(context, pc.name, it.token) }
                     if (!ctx.remoteMode && UiState.playing) Handoff.current()?.let { Handoff.toPc(ready, it) }
                     ready
                 }
@@ -79,6 +81,7 @@ fun DevicesSheet(ctx: Ctx, onDismiss: () -> Unit, onSwitched: () -> Unit) {
                 },
                 onFailure = {
                     busy = null
+                    code = null
                     error = it.message ?: tr("Не вдалося підключитись")
                 },
             )
@@ -103,7 +106,7 @@ fun DevicesSheet(ctx: Ctx, onDismiss: () -> Unit, onSwitched: () -> Unit) {
                 } else {
                     val subtitle = when {
                         pc.name == currentPc -> tr("Грає тут")
-                        busy == pc.name && paired[pc.name] == null -> tr("Підтверди на ПК – «Дозволити»")
+                        busy == pc.name && code != null -> tr("Код {code} – якщо на ПК такий самий, натисни там «Дозволити»", "code" to code)
                         busy == pc.name -> tr("Підключаюсь…")
                         paired[pc.name] != null -> tr("Nota на ПК")
                         else -> tr("Перше підключення – ПК спитає дозвіл")

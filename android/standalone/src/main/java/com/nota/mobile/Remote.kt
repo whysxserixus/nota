@@ -1,12 +1,19 @@
 package com.nota.mobile
 
+import android.util.Log
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.Executors
 
-class Remote(private val pc: Transfer.Pc, private val onEvent: (String, String) -> Unit) {
+/** ПК відповів 401: ключ цього телефона відкликали на ПК. */
+class Unpaired : IOException(tr("ПК відключив цей телефон – підключись знову в «Де грати»"))
+
+class Remote(
+    private val pc: Transfer.Pc,
+    private val onEvent: (String, String) -> Unit,
+    private val onUnpaired: () -> Unit,
+) {
     private val io = Executors.newSingleThreadExecutor()
     private val sse = Executors.newSingleThreadExecutor()
     @Volatile private var running = true
@@ -29,9 +36,16 @@ class Remote(private val pc: Transfer.Pc, private val onEvent: (String, String) 
         sse.shutdownNow()
     }
 
+    private fun unpaired() {
+        if (!running) return
+        stop()
+        onUnpaired()
+    }
+
     fun invoke(command: String, args: JSONObject, done: (Boolean, Any?) -> Unit, post: (Runnable) -> Unit) {
         io.execute {
             val result = runCatching { request(command, args) }
+            if (result.exceptionOrNull() is Unpaired) unpaired()
             post(Runnable {
                 result.fold(
                     onSuccess = { done(true, it) },
@@ -42,7 +56,7 @@ class Remote(private val pc: Transfer.Pc, private val onEvent: (String, String) 
     }
 
     private fun request(command: String, args: JSONObject): Any? {
-        val connection = URL("${pc.base}/api/$command").openConnection() as HttpURLConnection
+        val connection = Transfer.open("${pc.base}/api/$command")
         return try {
             connection.requestMethod = "POST"
             connection.connectTimeout = 3000
@@ -52,7 +66,7 @@ class Remote(private val pc: Transfer.Pc, private val onEvent: (String, String) 
             connection.setRequestProperty("Cookie", "${Transfer.COOKIE}=${pc.token}")
             connection.outputStream.use { it.write(args.toString().toByteArray()) }
             val code = connection.responseCode
-            if (code == 401) throw IOException(tr("немає доступу – відскануй QR ще раз"))
+            if (code == 401) throw Unpaired()
             val body = (if (code == 200) connection.inputStream else connection.errorStream)
                 ?.bufferedReader()?.use { it.readText() } ?: ""
             val json = if (body.isEmpty()) JSONObject() else JSONObject(body)
@@ -63,31 +77,45 @@ class Remote(private val pc: Transfer.Pc, private val onEvent: (String, String) 
         }
     }
 
+    /** Перепідключення з паузою 2 → 30 с; на 401 – зупинка й `onUnpaired`. */
     private fun listen() {
         var connectedOnce = false
+        var pause = 2000L
         while (running) {
             try {
                 if (connectedOnce) snapshot()
-                read()
-                connectedOnce = true
-            } catch (_: Exception) {
+                read { pause = 2000L }
+            } catch (_: Unpaired) {
+                unpaired()
+                return
+            } catch (e: Exception) {
+                if (running) Log.w("Nota", "пульт: зв'язок з ПК перервався", e)
             }
             if (!running) return
-            if (quick) quick = false
-            else try { Thread.sleep(2000) } catch (_: InterruptedException) { return }
             connectedOnce = true
+            if (quick) {
+                quick = false
+                pause = 2000L
+            } else {
+                try { Thread.sleep(pause) } catch (_: InterruptedException) { return }
+                pause = (pause * 2).coerceAtMost(30_000L)
+            }
         }
     }
 
-    private fun read() {
-        val connection = URL("${pc.base}/api/events").openConnection() as HttpURLConnection
+    private fun read(onOpen: () -> Unit) {
+        val connection = Transfer.open("${pc.base}/api/events")
         stream = connection
         try {
             connection.connectTimeout = 3000
             connection.readTimeout = 60_000
             connection.setRequestProperty("Cookie", "${Transfer.COOKIE}=${pc.token}")
             connection.setRequestProperty("Accept", "text/event-stream")
-            if (connection.responseCode != 200) return
+            when (val code = connection.responseCode) {
+                200 -> onOpen()
+                401 -> throw Unpaired()
+                else -> throw IOException(tr("ПК відповів {code}", "code" to code))
+            }
             connection.inputStream.bufferedReader().use { reader ->
                 while (running) {
                     val line = reader.readLine() ?: return
