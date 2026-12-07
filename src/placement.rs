@@ -100,7 +100,7 @@ pub fn save(path: &Path, saved: &Saved) {
     let Ok(raw) = serde_json::to_string(saved) else { return };
     let tmp = path.with_extension("json.tmp");
     if let Err(err) = fs::write(&tmp, raw).and_then(|_| fs::rename(&tmp, path)) {
-        eprintln!("[nota] не вдалося зберегти window.json: {err}");
+        log::warn!("не вдалося зберегти window.json: {err}");
     }
 }
 

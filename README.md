@@ -273,6 +273,14 @@ The phone remote listens on your home network only and requires an access key. L
 **Unreleased**
 
 - Discord status works out of the box – no need to create your own Discord application; `discord_client_id` is now an optional override. The status gets a "Listen on YouTube Music" button.
+- Nota recovers on its own when YouTube Music is unreachable (for example, when it starts offline): it shows "No connection to YouTube Music – retrying" and reloads the player with growing pauses instead of hanging.
+- Playback errors are no longer silent: "Track unavailable – skipping" / "Couldn't play – check your connection".
+- Lyrics: line-synced text appears right away and word-synced text replaces it when it arrives; failed lookups retry after 30 s, 2 min, 10 min instead of every second.
+- Last.fm: scrobbles made offline are kept in `scrobbles.json` and sent in batches later; an expired session is disconnected with a notice.
+- Adding to a full queue adds what fits and says so; queue clicks can no longer hit the wrong track after the queue changed elsewhere.
+- Snappier UI: stats and history load off the main thread from an in-memory cache, the queue is no longer re-sent and redrawn on every track change, the session is saved only when it changes, volume changes are saved once you stop dragging.
+- Safer files: `config.json` and `session.json` are written atomically, a damaged one is kept as `*.bad` instead of being overwritten; phone sync and local listens can no longer lose history entries.
+- Diagnostics go to `%APPDATA%\com.nota.player\nota.log` (tray → "Open log").
 
 **v0.4.1**
 

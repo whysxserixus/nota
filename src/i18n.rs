@@ -109,6 +109,13 @@ const DICT: &[(&str, [&str; 2])] = &[
     ("помилка", ["error", "ошибка"]),
     ("Last.fm не дав токен", ["Last.fm did not return a token", "Last.fm не дал токен"]),
     ("Last.fm не дав ключ сесії", ["Last.fm did not return a session key", "Last.fm не дал ключ сессии"]),
+    (
+        "Немає зв'язку з YouTube Music – пробую знову",
+        ["No connection to YouTube Music – retrying", "Нет связи с YouTube Music – пробую снова"],
+    ),
+    ("Черга заповнена", ["The queue is full", "Очередь заполнена"]),
+    ("Черга змінилась – спробуй ще раз", ["The queue has changed – try again", "Очередь изменилась – попробуй ещё раз"]),
+    ("Відкрити журнал", ["Open log", "Открыть журнал"]),
     ("ПК", ["PC", "ПК"]),
     ("Телефон", ["Phone", "Телефон"]),
     ("ПК уже чекає на підтвердження іншого телефона", ["The PC is already waiting to confirm another phone", "ПК уже ждёт подтверждения другого телефона"]),

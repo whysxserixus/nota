@@ -82,6 +82,8 @@ pub struct Playback {
     pub failed: String,
     pub errors: u32,
     pub radio_pending: bool,
+    /// Росте при кожній зміні складу черги (не індексу): за ним шлемо чергу й пишемо session.json.
+    pub revision: u64,
     seed: u64,
 }
 
@@ -107,6 +109,7 @@ impl Playback {
             failed: String::new(),
             errors: 0,
             radio_pending: false,
+            revision: 0,
             seed,
         }
     }
@@ -122,6 +125,7 @@ impl Playback {
         match self.queue.get_mut(i) {
             Some(slot) => {
                 *slot = track;
+                self.revision += 1;
                 true
             }
             None => false,
@@ -151,20 +155,27 @@ impl Playback {
         }
         self.index = Some(start.min(tracks.len() - 1));
         self.queue = tracks;
+        self.revision += 1;
         self.history.clear();
         self.errors = 0;
         true
     }
 
-    pub fn add(&mut self, tracks: Vec<Track>, next: bool) {
-        let tracks = clean(tracks);
-        if tracks.is_empty() || self.queue.len() + tracks.len() > QUEUE_LIMIT {
-            return;
+    pub fn is_full(&self) -> bool {
+        self.queue.len() >= QUEUE_LIMIT
+    }
+
+    /// Додає скільки влазить до `QUEUE_LIMIT`; повертає кількість доданих.
+    pub fn add(&mut self, tracks: Vec<Track>, next: bool) -> usize {
+        let mut tracks = clean(tracks);
+        tracks.truncate(QUEUE_LIMIT.saturating_sub(self.queue.len()));
+        let count = tracks.len();
+        if count == 0 {
+            return 0;
         }
         match (self.index, next) {
             (Some(current), true) => {
                 let at = current + 1;
-                let count = tracks.len();
                 self.queue.splice(at..at, tracks);
                 for played in &mut self.history {
                     if *played >= at {
@@ -177,6 +188,8 @@ impl Playback {
         if self.index.is_none() {
             self.index = Some(0);
         }
+        self.revision += 1;
+        count
     }
 
     pub fn append_and_jump(&mut self, tracks: Vec<Track>) -> bool {
@@ -195,6 +208,7 @@ impl Playback {
         }
         self.index = Some(self.queue.len());
         self.queue.extend(fresh);
+        self.revision += 1;
         true
     }
 
@@ -217,6 +231,7 @@ impl Playback {
             return false;
         }
         self.queue.remove(index);
+        self.revision += 1;
         self.history.retain(|&i| i != index);
         for played in &mut self.history {
             if *played > index {
@@ -247,6 +262,7 @@ impl Playback {
         }
         let track = self.queue.remove(from);
         self.queue.insert(to, track);
+        self.revision += 1;
         let shift = |p: usize| -> usize {
             if p == from {
                 to
@@ -277,6 +293,7 @@ impl Playback {
             }
         }
         self.history.clear();
+        self.revision += 1;
     }
 
     pub fn go_next(&mut self, auto: bool) -> bool {
@@ -457,5 +474,19 @@ mod tests {
         assert!(pb.move_track(3, 0));
         assert_eq!(current(&pb), "c");
         assert!(!pb.move_track(0, 9));
+    }
+
+    #[test]
+    fn add_fills_up_to_limit_and_bumps_revision() {
+        let ids: Vec<String> = (0..QUEUE_LIMIT - 1).map(|i| format!("t{i}")).collect();
+        let mut pb = playback(&ids.iter().map(String::as_str).collect::<Vec<_>>(), 0);
+        let before = pb.revision;
+        assert_eq!(pb.add(vec![track("x"), track("y"), track("z")], false), 1);
+        assert!(pb.is_full());
+        assert_eq!(pb.revision, before + 1);
+        assert_eq!(pb.add(vec![track("w")], true), 0);
+        assert_eq!(pb.revision, before + 1);
+        assert!(pb.jump(3));
+        assert_eq!(pb.revision, before + 1);
     }
 }

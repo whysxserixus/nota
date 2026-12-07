@@ -313,6 +313,10 @@ svg.solid {
   background: var(--primary-container);
   color: var(--on-primary-container);
 }
+.offline-card {
+  background: var(--surface-high);
+  color: var(--on-surface);
+}
 .update-card strong {
   display: block;
   font-size: 14px;

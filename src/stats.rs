@@ -4,7 +4,8 @@ use std::{
     collections::{HashMap, HashSet},
     fs::{self, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -76,7 +77,7 @@ impl Session {
     }
 }
 
-pub fn append(path: &Path, play: &Play) {
+fn append(path: &Path, play: &Play) {
     if let Some(dir) = path.parent() {
         let _ = fs::create_dir_all(dir);
     }
@@ -91,30 +92,71 @@ pub fn append(path: &Path, play: &Play) {
         writeln!(file, "{lead}{line}")
     });
     if let Err(err) = result {
-        eprintln!("[nota] не вдалося записати статистику: {err}");
+        log::error!("не вдалося записати статистику: {err}");
     }
 }
 
-pub fn load(path: &Path) -> Vec<Play> {
+fn load(path: &Path) -> Vec<Play> {
     fs::read_to_string(path)
         .map(|raw| raw.lines().filter_map(|line| serde_json::from_str(line).ok()).collect())
         .unwrap_or_default()
 }
 
-pub fn merge(path: &Path, incoming: Vec<Play>) -> Vec<Play> {
-    let mut plays = load(path);
-    let mut known: HashSet<(i64, String)> = plays.iter().map(|p| (p.at, p.track.video_id.clone())).collect();
-    let before = plays.len();
-    plays.extend(incoming.into_iter().filter(|p| known.insert((p.at, p.track.video_id.clone()))));
-    if plays.len() > before {
-        plays.sort_by_key(|p| p.at);
-        let text: String = plays.iter().filter_map(|p| serde_json::to_string(p).ok()).map(|line| line + "\n").collect();
-        let tmp = path.with_extension("jsonl.tmp");
-        if fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, path)).is_err() {
-            eprintln!("[nota] не вдалося злити статистику з телефона");
-        }
+/// `history.jsonl`, розібраний у пам'яті. Один замок і на дописування, і на злиття з телефоном,
+/// тож запис не загубиться між читанням і перезаписом файлу.
+pub struct History {
+    path: Option<PathBuf>,
+    plays: Mutex<Option<Vec<Play>>>,
+}
+
+impl History {
+    pub fn new(path: Option<PathBuf>) -> Self {
+        Self { path, plays: Mutex::new(None) }
     }
-    plays
+
+    pub fn available(&self) -> bool {
+        self.path.is_some()
+    }
+
+    fn locked(&self) -> MutexGuard<'_, Option<Vec<Play>>> {
+        self.plays.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn loaded<'a>(path: Option<&Path>, slot: &'a mut Option<Vec<Play>>) -> &'a mut Vec<Play> {
+        slot.get_or_insert_with(|| path.map(load).unwrap_or_default())
+    }
+
+    pub fn read<R>(&self, f: impl FnOnce(&[Play]) -> R) -> R {
+        let mut slot = self.locked();
+        f(Self::loaded(self.path.as_deref(), &mut slot))
+    }
+
+    pub fn append(&self, play: Play) {
+        let mut slot = self.locked();
+        let plays = Self::loaded(self.path.as_deref(), &mut slot);
+        if let Some(path) = &self.path {
+            append(path, &play);
+        }
+        plays.push(play);
+    }
+
+    pub fn merge(&self, incoming: Vec<Play>) -> Vec<Play> {
+        let mut slot = self.locked();
+        let plays = Self::loaded(self.path.as_deref(), &mut slot);
+        let mut known: HashSet<(i64, String)> = plays.iter().map(|p| (p.at, p.track.video_id.clone())).collect();
+        let before = plays.len();
+        plays.extend(incoming.into_iter().filter(|p| known.insert((p.at, p.track.video_id.clone()))));
+        if plays.len() > before {
+            plays.sort_by_key(|p| p.at);
+            if let Some(path) = &self.path {
+                let text: String = plays.iter().filter_map(|p| serde_json::to_string(p).ok()).map(|line| line + "\n").collect();
+                if let Err(err) = crate::files::write_atomic(path, text) {
+                    log::error!("не вдалося злити статистику з телефона: {err}");
+                }
+            }
+        }
+        plays.clone()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -238,14 +280,17 @@ pub fn summarize(plays: &[Play], from: i64, offset: i64) -> Summary {
         .collect();
     top_tracks.sort_by(|a, b| b.plays.cmp(&a.plays).then(b.minutes.cmp(&a.minutes)).then(a.track.title.cmp(&b.track.title)));
 
+    let mut covers: HashMap<&str, &str> = HashMap::new();
+    for top in &top_tracks {
+        let names = top.track.artists.iter().map(|a| a.name.as_str()).chain(std::iter::once(top.track.artist.as_str()));
+        for name in names {
+            covers.entry(name).or_insert(top.track.cover.as_str());
+        }
+    }
     let mut top_artists: Vec<TopArtist> = artists
         .into_values()
         .map(|(name, id, plays, seconds)| {
-            let cover = top_tracks
-                .iter()
-                .find(|t| t.track.artists.iter().any(|a| a.name == name) || t.track.artist == name)
-                .map(|t| t.track.cover.clone())
-                .unwrap_or_default();
+            let cover = covers.get(name.as_str()).map(|c| c.to_string()).unwrap_or_default();
             TopArtist {
                 name,
                 id,
@@ -450,5 +495,20 @@ mod tests {
         let loaded = load(&path);
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(loaded.iter().map(|p| p.track.video_id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+    }
+
+    #[test]
+    fn history_keeps_appends_and_merges() {
+        let dir = std::env::temp_dir().join(format!("nota-history-{}-{}", std::process::id(), now_unix()));
+        let path = dir.join("history.jsonl");
+        let history = History::new(Some(path.clone()));
+        history.append(play("a", &[("A", "")], 10, 40));
+        let merged = history.merge(vec![play("b", &[("B", "")], 5, 40), play("a", &[("A", "")], 10, 40)]);
+        history.append(play("c", &[("C", "")], 20, 40));
+        let ids = |plays: &[Play]| plays.iter().map(|p| p.track.video_id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&merged), ["b", "a"]);
+        assert_eq!(history.read(|plays| ids(plays)), ["b", "a", "c"]);
+        assert_eq!(ids(&load(&path)), ["b", "a", "c"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

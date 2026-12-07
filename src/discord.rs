@@ -102,7 +102,7 @@ impl Handle {
                             pending = None;
                             sent_at = Some(Instant::now());
                             if reply.get("evt").and_then(|e| e.as_str()) == Some("ERROR") {
-                                eprintln!("[nota] Discord відхилив статус: {}", reply.get("data").unwrap_or(&reply));
+                                log::warn!("Discord відхилив статус: {}", reply.get("data").unwrap_or(&reply));
                             }
                         }
                         Err(_) => {
@@ -121,7 +121,7 @@ impl Handle {
 
     pub fn update(&self, next: Option<Presence>) {
         let tx = &self.tx;
-        let mut last = self.last.lock().unwrap();
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         let same = match (&*last, &next) {
             (None, None) => true,
             (Some(a), Some(b)) => {
@@ -175,7 +175,7 @@ fn valid_buttons(buttons: &[DiscordButton]) -> Vec<DiscordButton> {
             let url = b.url.trim();
             let ok = !label.is_empty() && label.len() <= 32 && (url.starts_with("https://") || url.starts_with("http://")) && url.len() <= 500;
             if !ok {
-                eprintln!("[nota] кнопку Discord «{label}» пропущено: підпис 1–32 байти, посилання http(s)");
+                log::warn!("кнопку Discord «{label}» пропущено: підпис 1–32 байти, посилання http(s)");
             }
             ok.then(|| DiscordButton { label: label.to_string(), url: url.to_string() })
         })

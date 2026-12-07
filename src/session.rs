@@ -1,6 +1,9 @@
-use crate::playback::Track;
+use crate::{files, playback::Track};
 use serde::{Deserialize, Serialize};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -42,28 +45,52 @@ impl Saved {
     }
 }
 
-fn parse(raw: &str) -> Saved {
-    match serde_json::from_str::<Saved>(raw) {
-        Ok(saved) => saved.sanitized(),
-        Err(err) => {
-            eprintln!("[nota] session.json пошкоджений ({err}), починаю з порожньої черги");
-            Saved::default()
-        }
+/// Позиція поточного треку: пишеться часто й окремо від черги (`position.json` поруч із `session.json`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Spot {
+    pub video_id: String,
+    pub position: f64,
+    pub listen: Option<Listen>,
+}
+
+fn spot_path(path: &Path) -> PathBuf {
+    path.with_file_name("position.json")
+}
+
+fn overlay(mut saved: Saved, spot: Option<Spot>) -> Saved {
+    if let Some(spot) = spot.filter(|s| saved.current().is_some_and(|t| t.video_id == s.video_id)) {
+        saved.position = spot.position;
+        saved.listen = spot.listen;
     }
+    saved.sanitized()
 }
 
 pub fn load(path: &Path) -> Saved {
-    fs::read_to_string(path).map(|raw| parse(&raw)).unwrap_or_default()
+    let Ok(raw) = fs::read_to_string(path) else { return Saved::default() };
+    let saved = match serde_json::from_str::<Saved>(&raw) {
+        Ok(saved) => saved,
+        Err(err) => {
+            log::warn!("session.json пошкоджений ({err}), починаю з порожньої черги");
+            files::set_aside(path);
+            return Saved::default();
+        }
+    };
+    let spot = fs::read_to_string(spot_path(path)).ok().and_then(|raw| serde_json::from_str(&raw).ok());
+    overlay(saved, spot)
 }
 
 pub fn save(path: &Path, saved: &Saved) {
-    if let Some(dir) = path.parent() {
-        let _ = fs::create_dir_all(dir);
-    }
     let Ok(raw) = serde_json::to_string(saved) else { return };
-    let tmp = path.with_extension("json.tmp");
-    if let Err(err) = fs::write(&tmp, raw).and_then(|_| fs::rename(&tmp, path)) {
-        eprintln!("[nota] не вдалося зберегти session.json: {err}");
+    if let Err(err) = files::write_atomic(path, raw) {
+        log::error!("не вдалося зберегти session.json: {err}");
+    }
+}
+
+pub fn save_spot(path: &Path, spot: &Spot) {
+    let Ok(raw) = serde_json::to_string(spot) else { return };
+    if let Err(err) = files::write_atomic(&spot_path(path), raw) {
+        log::error!("не вдалося зберегти position.json: {err}");
     }
 }
 
@@ -78,6 +105,14 @@ mod tests {
             duration,
             ..Default::default()
         }
+    }
+
+    fn parse(raw: &str) -> Saved {
+        overlay(serde_json::from_str::<Saved>(raw).unwrap(), None)
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("nota-session-{name}-{}", std::process::id()))
     }
 
     #[test]
@@ -98,10 +133,16 @@ mod tests {
     }
 
     #[test]
-    fn broken_or_missing_file_is_empty() {
-        assert_eq!(parse("{\"queue\": [ обірвано"), Saved::default());
-        assert_eq!(parse(""), Saved::default());
+    fn broken_file_is_set_aside_and_missing_is_empty() {
+        let dir = temp("broken");
+        let path = dir.join("session.json");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&path, "{\"queue\": [ обірвано").unwrap();
+        assert_eq!(load(&path), Saved::default());
+        assert!(!path.exists());
+        assert!(dir.join("session.json.bad").exists());
         assert_eq!(load(Path::new("Z:/nota-немає/session.json")), Saved::default());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -124,19 +165,24 @@ mod tests {
     }
 
     #[test]
-    fn save_replaces_file() {
-        let dir = std::env::temp_dir().join(format!("nota-session-{}", std::process::id()));
+    fn position_file_overrides_matching_track_only() {
+        let dir = temp("spot");
         let path = dir.join("session.json");
         let mut saved = Saved {
-            queue: vec![track("a", 100.0)],
+            queue: vec![track("a", 100.0), track("b", 100.0)],
             index: Some(0),
             position: 10.0,
             listen: None,
         };
         save(&path, &saved);
-        saved.position = 20.0;
+        let listen = Some(Listen { video_id: "a".into(), at: 5, seconds: 30.0 });
+        save_spot(&path, &Spot { video_id: "a".into(), position: 42.0, listen: listen.clone() });
+        assert_eq!(load(&path), Saved { position: 42.0, listen, ..saved.clone() });
+        save_spot(&path, &Spot { video_id: "b".into(), position: 70.0, listen: None });
+        assert_eq!(load(&path).position, 10.0);
+        saved.index = Some(1);
         save(&path, &saved);
-        assert_eq!(load(&path), saved);
+        assert_eq!(load(&path).position, 70.0);
         assert!(!path.with_extension("json.tmp").exists());
         let _ = fs::remove_dir_all(dir);
     }

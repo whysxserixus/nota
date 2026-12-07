@@ -500,14 +500,14 @@ pub async fn fetch(http: &reqwest::Client, key: &str, q: &Query) -> Lyrics {
         titles.push(cleaned);
     }
 
+    let mut fallback = None;
     if q.duration > 0.0 {
         for title in &titles {
-            if let Some(rec) = get_exact(http, q, title, &artist).await {
-                if let Some(found) = from_record(key, &rec) {
-                    if found.status == "synced" {
-                        return found;
-                    }
+            if let Some(found) = get_exact(http, q, title, &artist).await.and_then(|rec| from_record(key, &rec)) {
+                if found.status == "synced" {
+                    return found;
                 }
+                fallback.get_or_insert(found);
             }
         }
     }
@@ -524,7 +524,7 @@ pub async fn fetch(http: &reqwest::Client, key: &str, q: &Query) -> Lyrics {
         }
     }
 
-    Lyrics::with_status(key, if failed { "error" } else { "none" })
+    fallback.unwrap_or_else(|| Lyrics::with_status(key, if failed { "error" } else { "none" }))
 }
 
 #[cfg(test)]

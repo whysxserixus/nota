@@ -100,8 +100,9 @@ pub fn load(app: &AppHandle) -> Config {
         Ok(raw) => match serde_json::from_str::<Config>(&raw) {
             Ok(cfg) => cfg,
             Err(err) => {
-                eprintln!("[nota] config.json пошкоджений ({err}), беру стандартні значення");
-                return Config::default();
+                log::warn!("config.json пошкоджений ({err}), беру стандартні значення");
+                crate::files::set_aside(&file);
+                Config::default()
             }
         },
         Err(_) => Config::default(),
@@ -131,12 +132,9 @@ pub(crate) fn random_token() -> String {
 
 pub fn save(app: &AppHandle, cfg: &Config) {
     let Some(file) = path(app) else { return };
-    if let Some(dir) = file.parent() {
-        let _ = fs::create_dir_all(dir);
-    }
     if let Ok(raw) = serde_json::to_string_pretty(cfg) {
-        if let Err(err) = fs::write(&file, raw) {
-            eprintln!("[nota] не вдалося зберегти config.json: {err}");
+        if let Err(err) = crate::files::write_atomic(&file, raw) {
+            log::error!("не вдалося зберегти config.json: {err}");
         }
     }
 }

@@ -1,13 +1,41 @@
 use crate::i18n::tr;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Mutex, MutexGuard},
+};
 
 const API: &str = "https://ws.audioscrobbler.com/2.0/";
 const KEY: &str = "f14c1ef64f998be138fb63b6d48b7cb2";
 const SECRET: &str = "d4074e46e7382c3b26f38773ac31edc0";
+/// Last.fm приймає до 50 скроблів за запит і не старші 14 днів.
+const BATCH: usize = 50;
+const MAX_AGE: i64 = 14 * 86_400;
+const MAX_PENDING: usize = 5000;
+const INVALID_SESSION: i64 = 9;
 
-fn signature(params: &[(&str, String)]) -> String {
-    let mut sorted: Vec<&(&str, String)> = params.iter().collect();
-    sorted.sort_by(|a, b| a.0.cmp(b.0));
+pub struct Error {
+    code: i64,
+    pub message: String,
+}
+
+impl Error {
+    pub fn invalid_session(&self) -> bool {
+        self.code == INVALID_SESSION
+    }
+}
+
+impl From<Error> for String {
+    fn from(error: Error) -> String {
+        error.message
+    }
+}
+
+fn signature(params: &[(String, String)]) -> String {
+    let mut sorted: Vec<&(String, String)> = params.iter().collect();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
     let mut text = String::new();
     for (name, value) in sorted {
         text.push_str(name);
@@ -17,17 +45,19 @@ fn signature(params: &[(&str, String)]) -> String {
     md5_hex(text.as_bytes())
 }
 
-async fn call(http: &reqwest::Client, method: &str, mut params: Vec<(&str, String)>, post: bool) -> Result<Value, String> {
-    params.push(("method", method.to_string()));
-    params.push(("api_key", KEY.to_string()));
+async fn call(http: &reqwest::Client, method: &str, mut params: Vec<(String, String)>, post: bool) -> Result<Value, Error> {
+    let fail = |code: i64, message: String| Error { code, message };
+    params.push(("method".into(), method.to_string()));
+    params.push(("api_key".into(), KEY.to_string()));
     let sig = signature(&params);
-    params.push(("api_sig", sig));
-    params.push(("format", "json".to_string()));
+    params.push(("api_sig".into(), sig));
+    params.push(("format".into(), "json".to_string()));
     let request = if post { http.post(API).form(&params) } else { http.get(API).query(&params) };
-    let response = request.send().await.map_err(|_| tr("Немає зв'язку з Last.fm").to_string())?;
-    let body: Value = response.json().await.map_err(|_| tr("Last.fm відповів незрозуміло").to_string())?;
+    let response = request.send().await.map_err(|_| fail(0, tr("Немає зв'язку з Last.fm").into()))?;
+    let body: Value = response.json().await.map_err(|_| fail(0, tr("Last.fm відповів незрозуміло").into()))?;
     if let Some(error) = body.get("error") {
-        return Err(format!("Last.fm: {} ({error})", body["message"].as_str().unwrap_or(tr("помилка"))));
+        let message = format!("Last.fm: {} ({error})", body["message"].as_str().unwrap_or(tr("помилка")));
+        return Err(fail(error.as_i64().unwrap_or(-1), message));
     }
     Ok(body)
 }
@@ -42,7 +72,7 @@ pub fn auth_url(token: &str) -> String {
 }
 
 pub async fn session(http: &reqwest::Client, token: &str) -> Result<(String, String), String> {
-    let body = call(http, "auth.getSession", vec![("token", token.to_string())], false).await?;
+    let body = call(http, "auth.getSession", vec![("token".into(), token.to_string())], false).await?;
     let name = body["session"]["name"].as_str().unwrap_or_default().to_string();
     let key = body["session"]["key"].as_str().unwrap_or_default().to_string();
     if key.is_empty() {
@@ -51,6 +81,7 @@ pub async fn session(http: &reqwest::Client, token: &str) -> Result<(String, Str
     Ok((name, key))
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Song {
     pub artist: String,
     pub title: String,
@@ -58,25 +89,110 @@ pub struct Song {
     pub duration: u32,
 }
 
-fn song_params(song: &Song, session: &str) -> Vec<(&'static str, String)> {
-    let mut params = vec![("artist", song.artist.clone()), ("track", song.title.clone()), ("sk", session.to_string())];
+fn song_params(params: &mut Vec<(String, String)>, song: &Song, suffix: &str) {
+    params.push((format!("artist{suffix}"), song.artist.clone()));
+    params.push((format!("track{suffix}"), song.title.clone()));
     if !song.album.is_empty() {
-        params.push(("album", song.album.clone()));
+        params.push((format!("album{suffix}"), song.album.clone()));
     }
     if song.duration > 0 {
-        params.push(("duration", song.duration.to_string()));
+        params.push((format!("duration{suffix}"), song.duration.to_string()));
     }
-    params
 }
 
-pub async fn now_playing(http: &reqwest::Client, session: &str, song: &Song) -> Result<(), String> {
-    call(http, "track.updateNowPlaying", song_params(song, session), true).await.map(|_| ())
+pub async fn now_playing(http: &reqwest::Client, session: &str, song: &Song) -> Result<(), Error> {
+    let mut params = vec![("sk".to_string(), session.to_string())];
+    song_params(&mut params, song, "");
+    call(http, "track.updateNowPlaying", params, true).await.map(|_| ())
 }
 
-pub async fn scrobble(http: &reqwest::Client, session: &str, song: &Song, started: i64) -> Result<(), String> {
-    let mut params = song_params(song, session);
-    params.push(("timestamp", started.to_string()));
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Scrobble {
+    pub song: Song,
+    pub at: i64,
+}
+
+async fn scrobble(http: &reqwest::Client, session: &str, batch: &[Scrobble]) -> Result<(), Error> {
+    let mut params = vec![("sk".to_string(), session.to_string())];
+    for (i, item) in batch.iter().enumerate() {
+        let suffix = format!("[{i}]");
+        song_params(&mut params, &item.song, &suffix);
+        params.push((format!("timestamp{suffix}"), item.at.to_string()));
+    }
     call(http, "track.scrobble", params, true).await.map(|_| ())
+}
+
+/// Невідправлені скробли (`scrobbles.json`): переживають обрив мережі й перезапуск.
+pub struct Pending {
+    path: Option<PathBuf>,
+    items: Mutex<Vec<Scrobble>>,
+    sending: tokio::sync::Mutex<()>,
+}
+
+impl Pending {
+    pub fn load(path: Option<PathBuf>) -> Self {
+        let items = path
+            .as_deref()
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        Self { path, items: Mutex::new(items), sending: tokio::sync::Mutex::new(()) }
+    }
+
+    fn locked(&self) -> MutexGuard<'_, Vec<Scrobble>> {
+        self.items.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn persist(&self, items: &[Scrobble]) {
+        let Some(path) = &self.path else { return };
+        let result = if items.is_empty() {
+            fs::remove_file(path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+        } else {
+            serde_json::to_string(items).map_err(std::io::Error::other).and_then(|raw| crate::files::write_atomic(path, raw))
+        };
+        if let Err(err) = result {
+            log::error!("не вдалося зберегти чергу скроблів: {err}");
+        }
+    }
+
+    pub fn push(&self, item: Scrobble) {
+        let mut items = self.locked();
+        items.push(item);
+        if items.len() > MAX_PENDING {
+            let extra = items.len() - MAX_PENDING;
+            items.drain(..extra);
+        }
+        self.persist(&items);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.locked().is_empty()
+    }
+
+    /// Шле чергу пачками від найстаріших. Помилка зупиняє відправку, решта чекає наступної спроби.
+    pub async fn flush(&self, http: &reqwest::Client, session: &str) -> Result<(), Error> {
+        let Ok(_sending) = self.sending.try_lock() else { return Ok(()) };
+        loop {
+            let batch: Vec<Scrobble> = {
+                let mut items = self.locked();
+                let oldest = crate::stats::now_unix() - MAX_AGE;
+                let before = items.len();
+                items.retain(|s| s.at > oldest);
+                if items.len() != before {
+                    self.persist(&items);
+                }
+                items.iter().take(BATCH).cloned().collect()
+            };
+            if batch.is_empty() {
+                return Ok(());
+            }
+            scrobble(http, session, &batch).await?;
+            let mut items = self.locked();
+            items.retain(|s| !batch.contains(s));
+            self.persist(&items);
+            drop(items);
+        }
+    }
 }
 
 pub fn counts(listened: u32, duration: f64) -> bool {

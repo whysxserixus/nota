@@ -2454,6 +2454,7 @@ dependencies = [
  "axum",
  "discord-rich-presence",
  "futures-util",
+ "log",
  "qrcode",
  "reqwest 0.12.28",
  "serde",

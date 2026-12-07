@@ -179,7 +179,11 @@ const playTracks = (tracks, start = 0) => {
 const control = (action, value) => invoke("control", { action, value: value ?? null }).catch(() => {});
 const addToQueue = (tracks, next) =>
   invoke("queue_add", { tracks, next })
-    .then(() => toast(next ? t("Зіграє наступним") : t("Додано в чергу")))
+    .then(({ added, full }) => {
+      if (!added) toast(t("Черга заповнена – більше не влізе"));
+      else if (full && added < tracks.length) toast(t("Черга заповнена – додано {n} з {total}", { n: added, total: tracks.length }));
+      else toast(next ? t("Зіграє наступним") : t("Додано в чергу"));
+    })
     .catch(() => {});
 async function playRadio(track) {
   if (currentId() === track.videoId) await invoke("queue_clear");
@@ -1402,6 +1406,11 @@ function applyPlayer(next) {
   player = next;
   receivedAt = performance.now();
   if (next.ready) applyAccount(Boolean(next.loggedIn));
+  $("offline").hidden = !next.offline;
+  if ((next.index ?? null) !== queue.index) {
+    queue.index = next.index ?? null;
+    markQueue();
+  }
 
   const track = next.track;
   $("pb-title").textContent = track ? track.title : t("Нічого не грає");
@@ -1452,7 +1461,6 @@ function applyPlayer(next) {
     $("now-artist").textContent = track ? track.artist : "";
     document.title = track ? `${track.title} – ${track.artist}` : "Nota";
     markCurrent();
-    renderQueue();
     loadStats();
   }
   frame();
@@ -1490,8 +1498,8 @@ function queueItems() {
         tabindex: "0",
         "data-index": String(index),
         title: t("Перетягни, щоб змінити порядок"),
-        onclick: () => !queueDragged && invoke("queue_play", { index }),
-        onkeydown: (event) => event.key === "Enter" && invoke("queue_play", { index }),
+        onclick: () => !queueDragged && invoke("queue_play", { index, videoId: track.videoId }).catch(() => {}),
+        onkeydown: (event) => event.key === "Enter" && invoke("queue_play", { index, videoId: track.videoId }).catch(() => {}),
       },
       h("div", { class: "q-art" }, image(track.cover, 96)),
       h("div", null, h("div", { class: "q-title", text: track.title }), h("div", { class: "q-artist", text: track.artist })),
@@ -1503,7 +1511,7 @@ function queueItems() {
           "aria-label": t("Прибрати з черги"),
           onclick: (event) => {
             event.stopPropagation();
-            invoke("queue_remove", { index });
+            invoke("queue_remove", { index, videoId: track.videoId }).catch(() => {});
           },
         },
         icon("close"),
@@ -1582,6 +1590,19 @@ function renderQueue() {
       continue;
     }
     list.replaceChildren(...queueItems());
+    const current = list.querySelector(".q-item.current");
+    if (current) list.scrollTop = Math.max(0, current.offsetTop - list.clientHeight / 3);
+  }
+}
+
+// Зміна поточного треку не перебудовує список – лише переставляє позначки.
+function markQueue() {
+  for (const list of [$("queue-list"), $("now-queue-list")]) {
+    for (const item of list.querySelectorAll(".q-item")) {
+      const index = Number(item.dataset.index);
+      item.classList.toggle("current", index === queue.index);
+      item.classList.toggle("played", queue.index !== null && index < queue.index);
+    }
     const current = list.querySelector(".q-item.current");
     if (current) list.scrollTop = Math.max(0, current.offsetTop - list.clientHeight / 3);
   }
@@ -1885,6 +1906,9 @@ let shownLevels = new Array(24).fill(0);
 listen("levels", (event) => {
   levels = event.payload;
 });
+// Колір смуг читаємо зі стилів лише після зміни теми, а не в кожному кадрі.
+let visualizerColor = "";
+new MutationObserver(() => (visualizerColor = "")).observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
 function drawVisualizer() {
   if (!fullscreen) return;
   const canvas = $("now-visualizer");
@@ -1902,7 +1926,8 @@ function drawVisualizer() {
     const want = target ? target[i] || 0 : 0;
     return want > v ? v + (want - v) * 0.5 : v + (want - v) * 0.12;
   });
-  const color = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() || "#d0bcff";
+  if (!visualizerColor) visualizerColor = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() || "#d0bcff";
+  const color = visualizerColor;
   const count = shownLevels.length;
   const gap = width / count;
   const bar = gap * 0.55;
@@ -1916,7 +1941,7 @@ function drawVisualizer() {
     ctx.fill();
   });
   const bass = (shownLevels[0] + shownLevels[1] + shownLevels[2] + shownLevels[3]) / 4;
-  document.documentElement.style.setProperty("--pulse", (1 + bass * 0.08).toFixed(3));
+  $("now-bg").style.setProperty("--pulse", (1 + bass * 0.08).toFixed(3));
   requestAnimationFrame(drawVisualizer);
 }
 
@@ -2544,6 +2569,13 @@ listen("queue", (event) => {
   renderQueue();
 });
 listen("account", () => applyAccount(true));
+listen("playback-error", (event) =>
+  toast(event.payload === "skip" ? t("Трек недоступний – пропускаю") : t("Не вдалося відтворити – перевір мережу")),
+);
+listen("lastfm-expired", () => {
+  renderLastfm("");
+  toast(t("Сесія Last.fm більше не дійсна – підключи Last.fm знову"));
+});
 listen("history", loadRecent);
 loadRecent();
 

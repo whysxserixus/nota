@@ -105,7 +105,7 @@ pub fn init(window: &WebviewWindow) {
     let hwnd = match window.hwnd() {
         Ok(h) => HWND(h.0),
         Err(e) => {
-            eprintln!("панель задач: немає HWND головного вікна: {e}");
+            log::warn!("панель задач: немає HWND головного вікна: {e}");
             return;
         }
     };
@@ -114,12 +114,12 @@ pub fn init(window: &WebviewWindow) {
         match unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER) } {
             Ok(t) => t,
             Err(e) => {
-                eprintln!("панель задач: ITaskbarList3 недоступний: {e}");
+                log::warn!("панель задач: ITaskbarList3 недоступний: {e}");
                 return;
             }
         };
     if let Err(e) = unsafe { taskbar.HrInit() } {
-        eprintln!("панель задач: HrInit: {e}");
+        log::warn!("панель задач: HrInit: {e}");
         return;
     }
     CREATED_MSG.store(unsafe { RegisterWindowMessageW(w!("TaskbarButtonCreated")) }, Ordering::Relaxed);
@@ -127,7 +127,7 @@ pub fn init(window: &WebviewWindow) {
         *ui.borrow_mut() = Some(Ui { hwnd, taskbar, icons: None, added: false });
     });
     if !unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, 0) }.as_bool() {
-        eprintln!("панель задач: не вдалося підкласувати вікно");
+        log::warn!("панель задач: не вдалося підкласувати вікно");
         return;
     }
     sync_buttons(Sync::Init);
@@ -167,7 +167,7 @@ pub fn update(app: &AppHandle, has_track: bool, paused: bool, status_name: &str,
     };
     if buttons_changed {
         if let Err(e) = app.run_on_main_thread(|| sync_buttons(Sync::Update)) {
-            eprintln!("панель задач: {e}");
+            log::warn!("панель задач: {e}");
         }
     }
     if progress_changed {
@@ -178,14 +178,14 @@ pub fn update(app: &AppHandle, has_track: bool, paused: bool, status_name: &str,
 fn apply_progress(app: &AppHandle, progress: Progress) {
     if let Some(window) = app.get_webview_window("main") {
         if let Err(e) = window.set_progress_bar(progress.state()) {
-            eprintln!("панель задач: прогрес: {e}");
+            log::warn!("панель задач: прогрес: {e}");
         }
     }
 }
 
 pub fn refresh(app: &AppHandle) {
     if let Err(e) = app.run_on_main_thread(|| sync_buttons(Sync::Update)) {
-        eprintln!("панель задач: {e}");
+        log::warn!("панель задач: {e}");
     }
 }
 
@@ -209,7 +209,7 @@ fn sync_buttons(mode: Sync) {
             if stale {
                 match Icons::new(size, light) {
                     Some(icons) => old_icons = ui.icons.replace(icons),
-                    None => eprintln!("панель задач: не вдалося створити іконки"),
+                    None => log::warn!("панель задач: не вдалося створити іконки"),
                 }
             }
         }
@@ -229,7 +229,7 @@ fn sync_buttons(mode: Sync) {
             Sync::Update => Ok(()),
         };
         if let Err(e) = result {
-            eprintln!("панель задач: кнопки: {e}");
+            log::warn!("панель задач: кнопки: {e}");
         }
         drop(old_icons);
     });
