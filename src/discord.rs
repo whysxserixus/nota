@@ -28,20 +28,33 @@ enum Msg {
 }
 
 pub struct Handle {
-    tx: Option<Sender<Msg>>,
+    tx: Sender<Msg>,
     last: std::sync::Mutex<Option<Presence>>,
 }
 
+/// Застосунок Discord «Nota» – статус працює без власного Application ID.
+pub const DEFAULT_CLIENT_ID: &str = "1571974623984230622";
+
+/// `discord_client_id` з конфігу – лише перевизначення; порожній → вбудований.
+fn client_id(configured: &str) -> String {
+    match configured.trim() {
+        "" => DEFAULT_CLIENT_ID.to_string(),
+        id => id.to_string(),
+    }
+}
+
+/// Порожній `discord_buttons` → одна кнопка на трек у YouTube Music (підпис бачать інші, тож англійською).
+fn default_buttons() -> Vec<DiscordButton> {
+    vec![DiscordButton {
+        label: "Listen on YouTube Music".into(),
+        url: "https://music.youtube.com/watch?v={videoId}".into(),
+    }]
+}
+
 impl Handle {
-    pub fn start(client_id: &str, buttons: &[DiscordButton]) -> Self {
-        let client_id = client_id.trim().to_string();
-        let buttons = valid_buttons(buttons);
-        if client_id.is_empty() {
-            return Self {
-                tx: None,
-                last: Default::default(),
-            };
-        }
+    pub fn start(client_id_override: &str, buttons: &[DiscordButton]) -> Self {
+        let client_id = client_id(client_id_override);
+        let buttons = if buttons.is_empty() { default_buttons() } else { valid_buttons(buttons) };
         let (tx, rx) = mpsc::channel::<Msg>();
         thread::Builder::new()
             .name("nota-discord".into())
@@ -101,13 +114,13 @@ impl Handle {
             })
             .ok();
         Self {
-            tx: Some(tx),
+            tx,
             last: Default::default(),
         }
     }
 
     pub fn update(&self, next: Option<Presence>) {
-        let Some(tx) = &self.tx else { return };
+        let tx = &self.tx;
         let mut last = self.last.lock().unwrap();
         let same = match (&*last, &next) {
             (None, None) => true,
@@ -242,5 +255,17 @@ mod tests {
         ]);
         let labels: Vec<_> = kept.iter().map(|b| b.label.as_str()).collect();
         assert_eq!(labels, ["me", "a"]);
+    }
+
+    #[test]
+    fn empty_client_id_falls_back_to_builtin() {
+        assert_eq!(client_id(""), DEFAULT_CLIENT_ID);
+        assert_eq!(client_id("   "), DEFAULT_CLIENT_ID);
+        assert_eq!(client_id(" 123 "), "123");
+    }
+
+    #[test]
+    fn default_button_is_valid() {
+        assert_eq!(valid_buttons(&default_buttons()), default_buttons());
     }
 }

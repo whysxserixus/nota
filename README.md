@@ -220,7 +220,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 | --- | --- |
 | `language` | `""` – follow the system, or `en`, `uk`, `ru`. Unsupported system languages fall back to English. |
 | `check_updates` | Look for new releases on GitHub; `false` – never. |
-| `discord_client_id` | Your Discord Application ID; empty – no Discord status. |
+| `discord_client_id` | Optional: your own Discord Application ID, if you want a different app name in your status. Empty – the built-in "Nota" app. |
 | `discord_enabled`, `discord_lyrics` | Discord status on / off and whether it shows the current lyric line. |
 | `private_mode` | No Discord status and no Last.fm while `true`. |
 | `autoplay_radio` | Add similar tracks when the queue ends. |
@@ -241,10 +241,9 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 
 ### Discord status
 
-Discord shows activity only for a registered application, so you need your own Application ID (free, two minutes):
+Works out of the box: Nota uses its built-in Discord application "Nota", so the settings toggle is all you need. "Display current activity" must be on in Discord. The status has a "Listen on YouTube Music" button that opens the current track.
 
-1. <https://discord.com/developers/applications> → **New Application**, name it `Nota` (the name shows in your status).
-2. Copy the **Application ID** into `discord_client_id` and restart Nota. "Display current activity" must be on in Discord.
+Want a different app name in your status? Create an application at <https://discord.com/developers/applications>, put its **Application ID** into `discord_client_id` and restart Nota.
 
 If friends don't see your status, check **User Settings → Activity Privacy → Share my activity**, the per-server activity privacy setting, and that you are not **Invisible**.
 
@@ -260,7 +259,7 @@ Nota has no servers of its own and no telemetry. It talks only to:
 - BetterLyrics and LRCLIB – track title, artist and duration are sent to find lyrics;
 - Google Translate – only when lyrics translation is on;
 - Last.fm – only if you connect it;
-- the local Discord client – only if `discord_client_id` is set.
+- the local Discord client – only while the Discord status is on and private mode is off.
 
 The phone remote listens on your home network only and requires an access key. Listening stats are a local file.
 
@@ -270,6 +269,10 @@ The phone remote listens on your home network only and requires an access key. L
 - After changing the Windows theme or scale, the taskbar thumbnail icons update once the window is hidden to the tray and shown again.
 
 ### Changelog
+
+**Unreleased**
+
+- Discord status works out of the box – no need to create your own Discord application; `discord_client_id` is now an optional override. The status gets a "Listen on YouTube Music" button.
 
 **v0.4.1**
 
