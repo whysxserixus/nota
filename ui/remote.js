@@ -31,6 +31,10 @@
       dispatch(event, payload);
     } catch (_) {}
   };
+  // CLOSED означає відповідь не 200 (найчастіше 401: ПК відключив пристрій) – перезавантаження покаже сторінку пейрингу.
+  source.onerror = () => {
+    if (source.readyState === EventSource.CLOSED) location.reload();
+  };
   source.onopen = () => {
     if (!connectedOnce) {
       connectedOnce = true;

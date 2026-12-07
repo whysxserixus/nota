@@ -2174,11 +2174,13 @@ $("pb-queue").addEventListener("click", () => {
 });
 $("queue-clear").addEventListener("click", () => invoke("queue_clear"));
 
-async function openRemote() {
+let remoteAddress = null;
+async function openRemote(address = remoteAddress) {
   const dialog = $("remote-dialog");
-  showAnimated(dialog);
+  if (!isOpen(dialog)) showAnimated(dialog);
+  remoteAddress = address;
   try {
-    const info = await invoke("remote_info");
+    const info = await invoke("remote_info", { address });
     $("remote-qr").hidden = !info.enabled;
     if (info.enabled) {
       $("remote-qr").src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(info.qrSvg)}`;
@@ -2187,10 +2189,54 @@ async function openRemote() {
       $("remote-text").textContent = t("Пульт вимкнено (remote_port = 0 у config.json) або ПК не в мережі.");
     }
     $("remote-url").textContent = info.url;
+    const addresses = $("remote-addresses");
+    addresses.hidden = info.addresses.length < 2;
+    addresses.replaceChildren(
+      ...info.addresses.map((option) => {
+        const chip = document.createElement("button");
+        chip.className = "chip";
+        chip.textContent = option;
+        chip.title = t("Адреса ПК у мережі – вибери ту, що в одній мережі з телефоном");
+        chip.setAttribute("aria-selected", String(info.url.includes(`//${option}:`)));
+        chip.addEventListener("click", () => openRemote(option));
+        return chip;
+      }),
+    );
   } catch (error) {
     $("remote-text").textContent = String(error);
   }
+  renderRemoteDevices();
 }
+async function renderRemoteDevices() {
+  const devices = await invoke("remote_devices").catch(() => []);
+  $("remote-devices-title").hidden = !devices.length;
+  $("remote-forget-all").hidden = devices.length < 2;
+  $("remote-devices").replaceChildren(
+    ...devices.map((device) => {
+      const name = document.createElement("div");
+      name.className = "remote-device-name";
+      name.textContent = device.name || t("Спарений раніше");
+      const added = document.createElement("div");
+      added.className = "remote-device-added";
+      const date = new Date(device.added * 1000).toLocaleDateString(i18n.locale, { day: "numeric", month: "long", year: "numeric" });
+      added.textContent = t("Спарено {date}", { date });
+      const text = document.createElement("div");
+      text.append(name, added);
+      const forget = document.createElement("button");
+      forget.className = "text-btn";
+      forget.textContent = t("Відключити");
+      forget.addEventListener("click", () => invoke("remote_forget", { id: device.id }));
+      const row = document.createElement("div");
+      row.className = "remote-device";
+      row.append(text, forget);
+      return row;
+    }),
+  );
+}
+listen("remote-devices", () => {
+  if (isOpen($("remote-dialog"))) openRemote();
+});
+$("remote-forget-all").addEventListener("click", () => invoke("remote_forget", { id: null }));
 let pairId = 0;
 const answerPair = (allow) => {
   if (pairId) invoke("pair_answer", { id: pairId, allow });
@@ -2200,6 +2246,7 @@ const answerPair = (allow) => {
 listen("pair-request", (event) => {
   pairId = event.payload.id;
   $("pair-text").textContent = t("«{name}» хоче грати й керувати музикою Nota на цьому ПК і взяти вхід у Google для відтворення на телефоні. Дозволяй лише своєму телефону.", { name: event.payload.name });
+  $("pair-code").textContent = event.payload.code;
   showAnimated($("pair-dialog"));
 });
 listen("pair-done", (event) => {
@@ -2209,7 +2256,7 @@ $("pair-allow").addEventListener("click", () => answerPair(true));
 $("pair-deny").addEventListener("click", () => answerPair(false));
 
 const closeRemote = () => hideAnimated($("remote-dialog"));
-$("remote-open").addEventListener("click", openRemote);
+$("remote-open").addEventListener("click", () => openRemote(null));
 $("remote-close").addEventListener("click", closeRemote);
 $("remote-dialog").addEventListener("click", (event) => {
   if (event.target === event.currentTarget) closeRemote();

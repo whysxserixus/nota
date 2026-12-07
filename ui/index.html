@@ -142,6 +142,8 @@
         <span data-icon="phone" class="dialog-icon"></span>
         <h2 id="pair-title" data-i18n>Підключити телефон?</h2>
         <p id="pair-text"></p>
+        <p class="pair-code-hint" data-i18n>Дозволяй, лише якщо на телефоні той самий код:</p>
+        <p id="pair-code" class="pair-code"></p>
         <div class="dialog-actions"><button id="pair-deny" class="text-btn" data-i18n>Ні</button><button id="pair-allow" class="text-btn" data-i18n>Дозволити</button></div>
       </div>
     </div>
@@ -153,7 +155,10 @@
         <p id="remote-text"></p>
         <img id="remote-qr" class="qr" alt="QR-код для підключення телефона" data-i18n-alt hidden />
         <div id="remote-url" class="remote-url"></div>
-        <div class="dialog-actions"><button id="remote-close" class="text-btn" data-i18n>Готово</button></div>
+        <div id="remote-addresses" class="chips remote-addresses" hidden></div>
+        <h3 id="remote-devices-title" class="remote-devices-title" data-i18n hidden>Спарені пристрої</h3>
+        <div id="remote-devices" class="remote-devices"></div>
+        <div class="dialog-actions"><button id="remote-forget-all" class="text-btn" data-i18n hidden>Відключити всі</button><button id="remote-close" class="text-btn" data-i18n>Готово</button></div>
       </div>
     </div>
 

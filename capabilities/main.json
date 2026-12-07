@@ -20,6 +20,8 @@
     "allow-open-login",
     "allow-toggle-mini-player",
     "allow-remote-info",
+    "allow-remote-devices",
+    "allow-remote-forget",
     "allow-rate",
     "allow-listening-stats",
     "allow-autostart-get",

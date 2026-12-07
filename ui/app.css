@@ -2071,6 +2071,45 @@ body.fullscreen.idle .now-fullscreen {
   user-select: text;
   -webkit-user-select: text;
 }
+.remote-addresses {
+  justify-content: center;
+  margin: 12px 0 0;
+}
+.remote-devices-title {
+  margin: 24px 0 8px;
+  font-size: 14px;
+  font-weight: 650;
+  text-align: left;
+}
+.remote-device {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  text-align: left;
+}
+.remote-device > div {
+  flex: 1;
+  min-width: 0;
+}
+.remote-device-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.remote-device-added {
+  color: var(--on-surface-variant);
+  font-size: 12px;
+}
+.dialog p.pair-code-hint {
+  margin-bottom: 4px;
+}
+.dialog p.pair-code {
+  color: var(--on-surface);
+  font-size: 40px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+}
 .dialog-actions {
   display: flex;
   justify-content: flex-end;

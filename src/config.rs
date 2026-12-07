@@ -30,6 +30,21 @@ pub struct DiscordButton {
     pub url: String,
 }
 
+/// Спарений пульт. Ключ знає лише пристрій, тут – його SHA-256.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RemoteDevice {
+    pub id: String,
+    pub name: String,
+    pub hash: String,
+    pub added: i64,
+}
+
+impl RemoteDevice {
+    pub fn new(name: String, key: &str) -> Self {
+        Self { id: random_token()[..12].to_string(), name, hash: key_hash(key), added: crate::stats::now_unix() }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -48,7 +63,10 @@ pub struct Config {
     pub user_agent: String,
     pub hotkeys: Hotkeys,
     pub remote_port: u16,
+    /// Старий спільний ключ пульта: лише читається, щоб перенести в `remote_devices`.
+    #[serde(skip_serializing)]
     pub remote_token: String,
+    pub remote_devices: Vec<RemoteDevice>,
     pub resume: String,
     pub window_monitor: String,
     pub compressor: bool,
@@ -77,6 +95,7 @@ impl Default for Config {
             hotkeys: Hotkeys::default(),
             remote_port: 7710,
             remote_token: String::new(),
+            remote_devices: Vec::new(),
             resume: "paused".into(),
             window_monitor: String::new(),
             compressor: false,
@@ -113,21 +132,35 @@ pub fn load(app: &AppHandle) -> Config {
     if !crate::i18n::valid(&cfg.language) {
         cfg.language.clear();
     }
-    let missing_token = cfg.remote_token.len() < 16;
-    if missing_token {
-        cfg.remote_token = random_token();
+    let legacy = std::mem::take(&mut cfg.remote_token);
+    let migrated = legacy.len() >= 16;
+    if migrated {
+        cfg.remote_devices.push(RemoteDevice::new(String::new(), &legacy));
     }
-    if missing_token || !file.exists() {
+    if migrated || !file.exists() {
         save(app, &cfg);
     }
     cfg
 }
 
+pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut bytes = [0u8; N];
+    getrandom::fill(&mut bytes).expect("ОС не дала випадкових байтів");
+    bytes
+}
+
+/// 128 випадкових біт з ОС, 32 hex-символи.
 pub(crate) fn random_token() -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::BuildHasher;
-    let part = || RandomState::new().hash_one(std::time::SystemTime::now());
-    format!("{:016x}{:016x}", part(), part())
+    hex(&random_bytes::<16>())
+}
+
+pub fn key_hash(key: &str) -> String {
+    use sha2::Digest;
+    hex(&sha2::Sha256::digest(key.as_bytes()))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub fn save(app: &AppHandle, cfg: &Config) {

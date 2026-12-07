@@ -83,13 +83,13 @@
     button.disabled = true;
     try {
       const response = await fetch(api("add"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(track) });
-      if (!response.ok) throw new Error();
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || t("Не вдалося додати"));
       button.textContent = t("Додано");
       toast(t("«{title}» – у черзі", { title: track.title }));
       refresh();
-    } catch (_) {
+    } catch (error) {
       button.disabled = false;
-      toast(t("Не вдалося додати"));
+      toast(error.message || t("Не вдалося додати"));
     }
   };
 
@@ -101,7 +101,12 @@
     const results = $("results");
     results.replaceChildren(el("div", { class: "empty", text: t("Шукаю…") }));
     try {
-      const data = await (await fetch(api("search", { q }))).json();
+      const response = await fetch(api("search", { q }));
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        results.replaceChildren(el("div", { class: "empty", text: data.error || t("Пошук не вдався – спробуй ще") }));
+        return;
+      }
       const tracks = data.tracks || [];
       if (!tracks.length) {
         results.replaceChildren(el("div", { class: "empty", text: t("Нічого не знайшлося") }));

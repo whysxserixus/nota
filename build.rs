@@ -22,6 +22,8 @@ fn main() {
             "mini_hide",
             "show_main",
             "remote_info",
+            "remote_devices",
+            "remote_forget",
             "rate",
             "listening_stats",
             "autostart_get",

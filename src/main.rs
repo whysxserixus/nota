@@ -1323,7 +1323,7 @@ fn party_start(shared: State<'_, Shared>) -> Result<RemoteInfo, String> {
     let address = remote::lan_address().ok_or(tr("ПК не в мережі"))?;
     let key = remote::party_start();
     let url = format!("http://{address}:{port}/party?k={key}");
-    Ok(RemoteInfo { enabled: true, qr_svg: remote::qr_svg(&url).unwrap_or_default(), url })
+    Ok(RemoteInfo { enabled: true, qr_svg: remote::qr_svg(&url).unwrap_or_default(), url, addresses: Vec::new() })
 }
 
 #[tauri::command]
@@ -1536,6 +1536,17 @@ fn pair_answer(id: u64, allow: bool) {
 }
 
 #[tauri::command]
+fn remote_devices(app: AppHandle) -> Value {
+    remote::devices(&app)
+}
+
+/// Без `id` – відключити всі спарені пристрої.
+#[tauri::command]
+fn remote_forget(app: AppHandle, id: Option<String>) {
+    remote::forget(&app, id.as_deref());
+}
+
+#[tauri::command]
 fn show_main(app: AppHandle) {
     show_main_window(&app);
 }
@@ -1546,30 +1557,28 @@ struct RemoteInfo {
     enabled: bool,
     url: String,
     qr_svg: String,
+    /// Усі приватні адреси ПК у LAN, найкраща першою.
+    addresses: Vec<String>,
 }
 
+/// QR-код з одноразовим ключем запрошення; `address` – вибрана користувачем адреса з `addresses`.
 #[tauri::command]
-fn remote_info(shared: State<'_, Shared>) -> RemoteInfo {
-    let (port, token) = {
-        let cfg = shared.config.lock().unwrap();
-        (cfg.remote_port, cfg.remote_token.clone())
+fn remote_info(shared: State<'_, Shared>, address: Option<String>) -> RemoteInfo {
+    let port = shared.config.locked().remote_port;
+    let addresses = remote::lan_addresses();
+    let chosen = address
+        .and_then(|a| a.parse().ok())
+        .filter(|a| addresses.contains(a))
+        .or_else(|| addresses.first().copied());
+    let (true, Some(address)) = (port != 0, chosen) else {
+        return RemoteInfo { enabled: false, url: String::new(), qr_svg: String::new(), addresses: Vec::new() };
     };
-    let off = RemoteInfo {
-        enabled: false,
-        url: String::new(),
-        qr_svg: String::new(),
-    };
-    if port == 0 || token.len() < 16 {
-        return off;
-    }
-    let Some(address) = remote::lan_address() else {
-        return off;
-    };
-    let url = format!("http://{address}:{port}/?t={token}");
+    let url = format!("http://{address}:{port}/?t={}", remote::invite());
     RemoteInfo {
         enabled: true,
         qr_svg: remote::qr_svg(&url).unwrap_or_default(),
         url,
+        addresses: addresses.iter().map(ToString::to_string).collect(),
     }
 }
 
@@ -2119,6 +2128,8 @@ fn main() {
             mini_hide,
             show_main,
             remote_info,
+            remote_devices,
+            remote_forget,
             rate,
             listening_stats,
             recent_tracks,
@@ -2205,7 +2216,7 @@ fn main() {
             build_mini_window(&handle, &cfg)?;
             build_tray(&handle)?;
             register_hotkeys(&handle, &cfg.hotkeys);
-            remote::start(&handle, cfg.remote_port, &cfg.remote_token);
+            remote::start(&handle, cfg.remote_port);
             update::start(&handle, cfg.check_updates);
             watch_engine(&handle);
             retry_scrobbles(&handle);
