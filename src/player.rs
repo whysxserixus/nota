@@ -1,0 +1,731 @@
+//! Відтворення: стан для інтерфейсу, черга, перехід між треками, сесія, статистика прослуховувань, Last.fm, тексти.
+
+use crate::*;
+
+const LYRICS_CACHE_LIMIT: usize = 200;
+/// Пауза перед повтором тексту після помилки: 30 с → 2 хв → 10 хв.
+const LYRICS_RETRY: [u64; 3] = [30, 120, 600];
+const SESSION_EVERY: Duration = Duration::from_secs(10);
+const LASTFM_RETRY: Duration = Duration::from_secs(10 * 60);
+
+pub(crate) fn now_playing(shared: &Shared) -> NowPlaying {
+    let engine = shared.engine.locked().clone();
+    let pb = shared.playback.locked();
+    let track = pb.current().cloned();
+    let mut out = NowPlaying {
+        index: pb.index,
+        queue_len: pb.queue.len(),
+        shuffle: pb.shuffle,
+        repeat: pb.repeat.clone(),
+        volume: pb.volume,
+        logged_in: engine.logged_in,
+        ready: engine.ready,
+        offline: shared.engine_down.load(Ordering::Relaxed),
+        paused: true,
+        status: "idle".into(),
+        ..Default::default()
+    };
+    if let Some(track) = track {
+        let same = engine.video_id == track.video_id;
+        out.duration = track.duration;
+        if engine.ad {
+            out.status = "ad".into();
+            out.paused = false;
+        } else if same && pb.started {
+            out.position = engine.position;
+            if engine.duration > 0.0 {
+                out.duration = engine.duration;
+            }
+            out.status = match engine.status.as_str() {
+                "playing" | "buffering" | "paused" => engine.status.clone(),
+                _ => "paused".into(),
+            };
+            out.paused = !matches!(engine.status.as_str(), "playing" | "buffering");
+        } else if pb.loading {
+            out.status = "loading".into();
+            out.paused = false;
+        } else {
+            out.status = "paused".into();
+            if let Some(resume) = shared.resume.locked().as_ref().filter(|r| r.video_id == track.video_id) {
+                out.position = resume.start;
+            }
+        }
+        let rating = shared.rating.locked();
+        if rating.0 == track.video_id {
+            out.rating = rating.1.clone();
+        }
+        out.track = Some(track);
+    }
+    out
+}
+
+pub(crate) fn emit_player(app: &AppHandle) {
+    let shared = app.state::<Shared>();
+    let np = now_playing(&shared);
+
+    let (show_status, show_line) = {
+        let cfg = shared.config.locked();
+        let show = cfg.discord_enabled && !cfg.private_mode;
+        (show, show && cfg.discord_lyrics)
+    };
+    let line = if show_line {
+        let lyrics = shared.lyrics.locked();
+        let key = np.track.as_ref().map(|t| t.video_id.as_str()).unwrap_or_default();
+        if lyrics.status == "synced" && lyrics.key == key {
+            lyrics.lines.iter().rev().find(|l| l.t <= np.position + 0.3).map(|l| l.text.trim().to_string()).unwrap_or_default()
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
+    let presence = match (&np.track, np.paused, np.status.as_str()) {
+        _ if !show_status => None,
+        (Some(track), false, "playing" | "buffering") => Some(discord::Presence {
+            title: track.title.clone(),
+            artist: lyrics::first_artist(&track.artist),
+            album: track.album_name(),
+            cover: track.cover.clone(),
+            video_id: track.video_id.clone(),
+            started_at: discord::now_unix() - np.position.round() as i64,
+            duration: np.duration.round() as i64,
+            line,
+        }),
+        _ => None,
+    };
+    shared.discord.update(presence);
+    #[cfg(windows)]
+    taskbar::update(app, np.track.is_some(), np.paused, &np.status, np.position, np.duration);
+    let _ = app.emit("player-state", &np);
+}
+
+/// Повна черга йде в інтерфейс лише тоді, коли змінився її склад. Зміну поточного треку
+/// інтерфейс бачить з `player-state` (поле `index`).
+pub(crate) fn emit_queue(app: &AppHandle) {
+    let shared = app.state::<Shared>();
+    let view = {
+        let pb = shared.playback.locked();
+        (shared.queue_sent.swap(pb.revision, Ordering::Relaxed) != pb.revision).then(|| QueueView {
+            tracks: pb.queue.clone(),
+            index: pb.index,
+        })
+    };
+    if let Some(view) = view {
+        let _ = app.emit("queue", &view);
+    }
+    save_session(app, true);
+}
+
+pub(crate) fn resend_queue(app: &AppHandle) {
+    app.state::<Shared>().queue_sent.store(u64::MAX, Ordering::Relaxed);
+    emit_queue(app);
+}
+
+pub(crate) fn load_current(app: &AppHandle) {
+    app.state::<Shared>().resume.locked().take();
+    load_track(app, None);
+}
+
+pub(crate) fn load_track(app: &AppHandle, from: Option<(f64, bool)>) {
+    let shared = app.state::<Shared>();
+    let generation = shared.load_generation.fetch_add(1, Ordering::Relaxed) + 1;
+    let id = {
+        let mut pb = shared.playback.locked();
+        pb.started = false;
+        pb.loading = false;
+        pb.current().map(|t| t.video_id.clone())
+    };
+    let Some(id) = id else { return };
+    let cached = shared.audio.locked().get(&id).cloned();
+    if let Some(song) = cached {
+        start_track(app, from, song);
+        return;
+    }
+    emit_player(app);
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let song = audio_version(&handle, &id).await;
+        let shared = handle.state::<Shared>();
+        let current = shared.playback.locked().current().map(|t| t.video_id.clone());
+        if shared.load_generation.load(Ordering::Relaxed) != generation || current.as_deref() != Some(id.as_str()) {
+            return;
+        }
+        start_track(&handle, from, song);
+    });
+}
+
+async fn audio_version(app: &AppHandle, video_id: &str) -> Option<Track> {
+    let shared = app.state::<Shared>();
+    if let Some(hit) = shared.audio.locked().get(video_id) {
+        return hit.clone();
+    }
+    let call = engine_call(app, "audioVersion", vec![Value::from(video_id)]);
+    let value = tokio::time::timeout(Duration::from_secs(8), call).await.ok()?.ok()?;
+    let song = serde_json::from_value::<Option<Track>>(value).ok()?.filter(|s| s.video_id != video_id);
+    let mut cache = shared.audio.locked();
+    if cache.len() > 2000 {
+        cache.clear();
+    }
+    if let Some(song) = &song {
+        cache.insert(song.video_id.clone(), None);
+    }
+    cache.insert(video_id.to_string(), song.clone());
+    song
+}
+
+fn prefetch_audio_version(app: &AppHandle) {
+    let shared = app.state::<Shared>();
+    let Some(id) = shared.playback.locked().upcoming().map(|t| t.video_id.clone()) else { return };
+    if shared.audio.locked().contains_key(&id) {
+        return;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        audio_version(&handle, &id).await;
+    });
+}
+
+fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Track>) {
+    let shared = app.state::<Shared>();
+    if let Some(song) = song {
+        let new = song.video_id.clone();
+        let old = {
+            let mut pb = shared.playback.locked();
+            let old = pb.current().map(|t| t.video_id.clone()).unwrap_or_default();
+            pb.replace_current(song).then_some(old)
+        };
+        if let Some(old) = old {
+            from = from.map(|(_, paused)| (0.0, paused));
+            if let Some(resume) = shared.resume.locked().as_mut().filter(|r| r.video_id == old) {
+                resume.video_id = new;
+                resume.start = 0.0;
+            }
+        }
+    }
+    let (track, volume) = {
+        let mut pb = shared.playback.locked();
+        pb.loading = true;
+        pb.failed.clear();
+        (pb.current().cloned(), pb.volume)
+    };
+    let Some(track) = track else { return };
+    let continued = from.is_some()
+        && shared.listening.locked().progress().is_some_and(|(id, _, _)| id == track.video_id);
+    if !continued {
+        record_listen(app, Some(track.clone()));
+    }
+    fetch_rating(app, track.video_id.clone());
+    engine_cmd(app, "volume", &Value::from(volume));
+    engine_cmd(app, "compressor", &Value::from(shared.config.locked().compressor));
+    engine_cmd(app, "eq", &Value::from(shared.config.locked().eq.clone()));
+    engine_cmd(app, "crossfade", &Value::from(shared.config.locked().crossfade));
+    engine_cmd(app, "levels", &Value::from(VISUALIZER.load(std::sync::atomic::Ordering::Relaxed)));
+    engine_cmd(app, "lang", &Value::from(i18n::current()));
+    let mut load = serde_json::json!({ "id": track.video_id, "title": track.title, "duration": track.duration });
+    if let Some((start, paused)) = from {
+        load["start"] = Value::from(start);
+        load["paused"] = Value::from(paused);
+    }
+    engine_cmd(app, "load", &load);
+
+    let fresh = lyrics::Lyrics::with_status(&track.video_id, "loading");
+    *shared.lyrics.locked() = fresh.clone();
+    let _ = app.emit("lyrics", &fresh);
+    request_lyrics(app, &track, track.duration);
+
+    emit_player(app);
+    emit_queue(app);
+    prefetch_audio_version(app);
+}
+
+pub(crate) fn stop_playback(app: &AppHandle) {
+    let shared = app.state::<Shared>();
+    {
+        let mut pb = shared.playback.locked();
+        pb.started = false;
+        pb.loading = false;
+    }
+    engine_cmd(app, "pause", &Value::Null);
+    record_listen(app, None);
+    emit_player(app);
+}
+
+fn record_listen(app: &AppHandle, next: Option<Track>) {
+    let shared = app.state::<Shared>();
+    let started = next.clone();
+    let done = {
+        let mut session = shared.listening.locked();
+        match next {
+            Some(track) => session.begin(track, stats::now_unix()),
+            None => session.finish(),
+        }
+    };
+    let lastfm_session = {
+        let cfg = shared.config.locked();
+        if cfg.private_mode { String::new() } else { cfg.lastfm_session.clone() }
+    };
+    if !lastfm_session.is_empty() {
+        if let Some(p) = done.as_ref().filter(|p| lastfm::counts(p.seconds, p.track.duration)) {
+            shared.scrobbles.push(lastfm::Scrobble { song: lastfm_song(&p.track), at: p.at });
+        }
+        let playing = started.as_ref().map(lastfm_song);
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            lastfm_sync(&handle, &lastfm_session, playing).await;
+        });
+    }
+    if let Some(play) = done {
+        shared.history.append(play);
+        let _ = app.emit("history", ());
+    }
+}
+
+/// Шле невідправлені скробли й «Зараз слухає». Недійсну сесію (код 9) скидає й каже інтерфейсу.
+pub(crate) async fn lastfm_sync(app: &AppHandle, session: &str, playing: Option<lastfm::Song>) {
+    let shared = app.state::<Shared>();
+    let http = shared.http.clone();
+    let mut result = shared.scrobbles.flush(&http, session).await;
+    if let (Ok(()), Some(song)) = (&result, playing) {
+        result = lastfm::now_playing(&http, session, &song).await;
+    }
+    let Err(error) = result else { return };
+    log::warn!("{}", error.message);
+    if !error.invalid_session() {
+        return;
+    }
+    let expired = {
+        let mut cfg = shared.config.locked();
+        let same = cfg.lastfm_session == session;
+        if same {
+            cfg.lastfm_user.clear();
+            cfg.lastfm_session.clear();
+            config::save(app, &cfg);
+        }
+        same
+    };
+    if expired {
+        let _ = app.emit("lastfm-expired", ());
+    }
+}
+
+/// Повторює відправку черги скроблів, якщо мережа зникала.
+pub(crate) fn retry_scrobbles(app: &AppHandle) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(LASTFM_RETRY).await;
+            let shared = handle.state::<Shared>();
+            let session = shared.config.locked().lastfm_session.clone();
+            if !session.is_empty() && !shared.scrobbles.is_empty() {
+                lastfm_sync(&handle, &session, None).await;
+            }
+        }
+    });
+}
+
+pub(crate) fn lastfm_song(track: &Track) -> lastfm::Song {
+    lastfm::Song {
+        artist: lyrics::first_artist(&track.artist),
+        title: track.title.clone(),
+        album: track.album_name(),
+        duration: track.duration.round() as u32,
+    }
+}
+
+fn fetch_rating(app: &AppHandle, video_id: String) {
+    let shared = app.state::<Shared>();
+    if !shared.engine.locked().logged_in || shared.rating.locked().0 == video_id {
+        return;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Ok(value) = engine_call(&handle, "rating", vec![Value::from(video_id.as_str())]).await else {
+            return;
+        };
+        let status = value.get("status").and_then(Value::as_str).unwrap_or("INDIFFERENT").to_string();
+        *handle.state::<Shared>().rating.locked() = (video_id, status);
+        emit_player(&handle);
+    });
+}
+
+pub(crate) fn advance(app: &AppHandle, auto: bool) {
+    let shared = app.state::<Shared>();
+    let (moved, last_id) = {
+        let mut pb = shared.playback.locked();
+        let last = pb.current().map(|t| t.video_id.clone()).unwrap_or_default();
+        (pb.go_next(auto), last)
+    };
+    if moved {
+        load_current(app);
+        return;
+    }
+    let radio = shared.config.locked().autoplay_radio;
+    if !radio || last_id.is_empty() {
+        stop_playback(app);
+        return;
+    }
+    {
+        let mut pb = shared.playback.locked();
+        if pb.radio_pending {
+            return;
+        }
+        pb.radio_pending = true;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let result = engine_call(&handle, "radio", vec![Value::from(last_id)]).await;
+        let shared = handle.state::<Shared>();
+        let tracks: Vec<Track> = result
+            .ok()
+            .and_then(|v| v.get("tracks").cloned())
+            .and_then(|v| serde_json::from_value::<Vec<Track>>(v).ok())
+            .unwrap_or_default();
+        let started = {
+            let mut pb = shared.playback.locked();
+            pb.radio_pending = false;
+            pb.append_and_jump(without_recent(&shared, tracks))
+        };
+        if started {
+            load_current(&handle);
+        } else {
+            stop_playback(&handle);
+        }
+    });
+}
+
+pub(crate) fn go_previous(app: &AppHandle) {
+    let shared = app.state::<Shared>();
+    let position = now_playing(&shared).position;
+    if position > 4.0 {
+        engine_cmd(app, "seek", &Value::from(0.0));
+        return;
+    }
+    let moved = shared.playback.locked().go_previous();
+    if moved {
+        load_current(app);
+    } else {
+        engine_cmd(app, "seek", &Value::from(0.0));
+    }
+}
+
+fn toggle_play(app: &AppHandle) {
+    let shared = app.state::<Shared>();
+    let (has_track, started) = {
+        let pb = shared.playback.locked();
+        (pb.current().is_some(), pb.started)
+    };
+    if !has_track {
+        return;
+    }
+    if started {
+        engine_cmd(app, "toggle", &Value::Null);
+    } else if !resume_session(app, true) {
+        load_current(app);
+    }
+}
+
+pub(crate) fn resume_session(app: &AppHandle, play: bool) -> bool {
+    let shared = app.state::<Shared>();
+    let current = shared.playback.locked().current().map(|t| t.video_id.clone());
+    let ready = shared.engine.locked().ready;
+    let from = {
+        let mut slot = shared.resume.locked();
+        let Some(resume) = slot.as_mut().filter(|r| Some(&r.video_id) == current.as_ref()) else {
+            return false;
+        };
+        if play {
+            resume.paused = false;
+        }
+        if !ready || (resume.sent && !play) {
+            return true;
+        }
+        resume.sent = true;
+        (resume.start, resume.paused)
+    };
+    load_track(app, Some(from));
+    true
+}
+
+pub(crate) fn save_session(app: &AppHandle, force: bool) {
+    write_session(app, force, false);
+}
+
+/// Черга й індекс ідуть у session.json лише після зміни; позиція – у маленький position.json.
+/// Пише фоновий потік; `now` – на виході, коли чекати нема коли.
+fn write_session(app: &AppHandle, force: bool, now: bool) {
+    let shared = app.state::<Shared>();
+    let Some(path) = shared.session.clone() else { return };
+    let pending = shared.resume.locked().as_ref().map(|r| (r.video_id.clone(), r.start));
+    let np = now_playing(&shared);
+    let current = np.track.as_ref().map(|t| t.video_id.clone()).unwrap_or_default();
+    let position = match pending {
+        Some((id, start)) if id == current => start,
+        _ => np.position,
+    };
+    let listen = shared.listening.locked().progress().and_then(|(id, at, seconds)| {
+        (id == current).then(|| session::Listen { video_id: id.to_string(), at, seconds })
+    });
+    let spot = session::Spot { video_id: current, position, listen };
+    let mut mark = shared.session_mark.locked();
+    if !force && mark.at.is_some_and(|at| at.elapsed() < SESSION_EVERY) {
+        return;
+    }
+    let saved = {
+        let pb = shared.playback.locked();
+        let key = (pb.revision, pb.index);
+        (now || mark.queue != Some(key)).then(|| {
+            mark.queue = Some(key);
+            session::Saved { queue: pb.queue.clone(), index: pb.index, position, listen: spot.listen.clone() }
+        })
+    };
+    if !now && saved.is_none() && mark.spot == spot {
+        return;
+    }
+    mark.at = Some(Instant::now());
+    mark.spot = spot.clone();
+    drop(mark);
+    let seq = shared.session_seq.fetch_add(1, Ordering::Relaxed) + 1;
+    let handle = app.clone();
+    let job = move || {
+        let shared = handle.state::<Shared>();
+        let mut written = shared.session_written.locked();
+        if let Some(saved) = saved.filter(|_| seq > written.0) {
+            session::save(&path, &saved);
+            written.0 = seq;
+        }
+        if seq > written.1 {
+            session::save_spot(&path, &spot);
+            written.1 = seq;
+        }
+    };
+    if now {
+        job();
+    } else {
+        tauri::async_runtime::spawn_blocking(job);
+    }
+}
+
+pub(crate) fn quit_app(app: &AppHandle) {
+    let shared = app.state::<Shared>();
+    let resume = shared.config.locked().resume != "off";
+    if !resume {
+        record_listen(app, None);
+    }
+    write_session(app, true, true);
+    save_playback_prefs(app);
+    save_window(app);
+    app.exit(0);
+}
+
+pub(crate) fn restore_session(
+    cfg: &config::Config,
+    path: Option<&std::path::Path>,
+    history: &stats::History,
+) -> (Playback, stats::Session, Option<Resume>) {
+    let mut playback = Playback::new(cfg.volume, cfg.shuffle, &cfg.repeat);
+    let mut listening = stats::Session::default();
+    let saved = path.map(session::load).unwrap_or_default();
+    if let (Some(track), Some(listen)) = (saved.current(), saved.listen.as_ref()) {
+        if listen.video_id == track.video_id {
+            listening.resume(track.clone(), listen.at, listen.seconds);
+        }
+    }
+    let start = saved.position;
+    let index = saved.index.unwrap_or(0);
+    let restored = cfg.resume != "off" && playback.replace(saved.queue, index);
+    let resume = restored.then(|| playback.current()).flatten().map(|track| Resume {
+        video_id: track.video_id.clone(),
+        start,
+        paused: cfg.resume != "play",
+        sent: false,
+    });
+    if resume.is_none() {
+        if let Some(play) = listening.finish() {
+            history.append(play);
+        }
+    }
+    (playback, listening, resume)
+}
+
+fn save_playback_prefs(app: &AppHandle) {
+    let shared = app.state::<Shared>();
+    let (volume, shuffle, repeat) = {
+        let pb = shared.playback.locked();
+        (pb.volume, pb.shuffle, pb.repeat.clone())
+    };
+    let mut cfg = shared.config.locked();
+    cfg.volume = volume;
+    cfg.shuffle = shuffle;
+    cfg.repeat = repeat;
+    config::save(app, &cfg);
+}
+
+/// Повзунок гучності шле значення на кожен рух: конфіг пишемо через секунду тиші.
+fn save_prefs_later(app: &AppHandle) {
+    let generation = app.state::<Shared>().prefs_moves.fetch_add(1, Ordering::Relaxed) + 1;
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if handle.state::<Shared>().prefs_moves.load(Ordering::Relaxed) == generation {
+            save_playback_prefs(&handle);
+        }
+    });
+}
+
+pub(crate) fn do_control(app: &AppHandle, action: &str, value: Option<f64>) {
+    let shared = app.state::<Shared>();
+    let value = value.filter(|v| v.is_finite());
+    match action {
+        "toggle" => toggle_play(app),
+        "pause" => engine_cmd(app, "pause", &Value::Null),
+        "next" => advance(app, false),
+        "previous" => go_previous(app),
+        "seek" => {
+            if let Some(v) = value {
+                engine_cmd(app, "seek", &Value::from(v.max(0.0)));
+            }
+        }
+        "volume" => {
+            let volume = value.unwrap_or(100.0).clamp(0.0, 100.0).round() as u32;
+            shared.playback.locked().volume = volume;
+            engine_cmd(app, "volume", &Value::from(volume));
+            save_prefs_later(app);
+            emit_player(app);
+        }
+        "shuffle" => {
+            {
+                let mut pb = shared.playback.locked();
+                pb.shuffle = !pb.shuffle;
+                pb.history.clear();
+            }
+            save_playback_prefs(app);
+            emit_player(app);
+        }
+        "repeat" => {
+            {
+                let mut pb = shared.playback.locked();
+                pb.repeat = match pb.repeat.as_str() {
+                    "off" => "all",
+                    "all" => "one",
+                    _ => "off",
+                }
+                .to_string();
+            }
+            save_playback_prefs(app);
+            emit_player(app);
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn request_lyrics(app: &AppHandle, track: &Track, duration: f64) {
+    if duration < 1.0 {
+        return;
+    }
+    let shared = app.state::<Shared>();
+    let key = track.video_id.as_str();
+    if let Some(hit) = shared.cache.locked().get(key) {
+        let mut current = shared.lyrics.locked();
+        if current.key != key || current.status == "loading" {
+            *current = hit.clone();
+            drop(current);
+            let _ = app.emit("lyrics", hit);
+        }
+        return;
+    }
+    {
+        let mut request = shared.lyrics_request.locked();
+        if request.key != key {
+            *request = LyricsRequest { key: key.to_string(), ..Default::default() };
+        } else if request.busy || request.retry_at.is_some_and(|at| Instant::now() < at) {
+            return;
+        }
+        request.busy = true;
+    }
+    let key = key.to_string();
+    let query = lyrics::Query {
+        title: track.title.clone(),
+        artist: track.artist.clone(),
+        album: track.album_name(),
+        duration,
+    };
+    let http = shared.http.clone();
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let found = fetch_lyrics(&handle, &http, &key, &query).await;
+        let shared = handle.state::<Shared>();
+        {
+            let mut request = shared.lyrics_request.locked();
+            if request.key == key {
+                request.busy = false;
+                if found.status == "error" {
+                    let wait = LYRICS_RETRY[request.failures.min(LYRICS_RETRY.len() - 1)];
+                    request.failures += 1;
+                    request.retry_at = Some(Instant::now() + Duration::from_secs(wait));
+                }
+            }
+        }
+        if found.status != "error" {
+            let mut cache = shared.cache.locked();
+            if cache.len() >= LYRICS_CACHE_LIMIT {
+                cache.clear();
+            }
+            cache.insert(key, found.clone());
+        }
+        publish_lyrics(&handle, found);
+    });
+}
+
+fn publish_lyrics(app: &AppHandle, found: lyrics::Lyrics) {
+    let shared = app.state::<Shared>();
+    let mut current = shared.lyrics.locked();
+    if current.key == found.key {
+        *current = found;
+        let _ = app.emit("lyrics", &*current);
+    }
+}
+
+/// Рядковий текст (YouTube Music / LRCLIB) показуємо, щойно він є; пословний з BetterLyrics
+/// приходить окремим оновленням і заміняє його.
+async fn fetch_lyrics(app: &AppHandle, http: &reqwest::Client, key: &str, query: &lyrics::Query) -> lyrics::Lyrics {
+    use futures_util::future::{select, Either};
+    let ytm = Box::pin(async {
+        let call = engine_call(app, "lyrics", vec![Value::from(key)]);
+        match tokio::time::timeout(Duration::from_secs(15), call).await {
+            Ok(Ok(value)) => lyrics::parse_ytm(value),
+            _ => None,
+        }
+    });
+    let lrclib = Box::pin(lyrics::fetch(http, key, query));
+    let lines = Box::pin(async move {
+        match select(ytm, lrclib).await {
+            Either::Left((ytm, lrclib)) => match ytm.as_ref().and_then(|y| y.synced(key)) {
+                Some(found) => found,
+                None => lyrics::combine(key, ytm.as_ref(), lrclib.await),
+            },
+            Either::Right((lrclib, ytm)) => lyrics::combine(key, ytm.await.as_ref(), lrclib),
+        }
+    });
+    let words = Box::pin(lyrics::better(http, key, query));
+    match select(words, lines).await {
+        Either::Left((Some(words), _)) => words,
+        Either::Left((None, lines)) => lines.await,
+        Either::Right((lines, words)) => {
+            if !lines.lines.is_empty() || !lines.plain.is_empty() {
+                publish_lyrics(app, lines.clone());
+            }
+            words.await.unwrap_or(lines)
+        }
+    }
+}
+
+pub(crate) fn recent_set(plays: &[stats::Play], hours: u32) -> std::collections::HashSet<String> {
+    let since = stats::now_unix() - i64::from(hours) * 3600;
+    plays.iter().filter(|p| p.at >= since).map(|p| p.track.video_id.clone()).collect()
+}
+
+fn without_recent(shared: &Shared, tracks: Vec<Track>) -> Vec<Track> {
+    let recent = shared.history.read(|plays| recent_set(plays, 3));
+    let fresh: Vec<Track> = tracks.iter().filter(|t| !recent.contains(&t.video_id)).cloned().collect();
+    if fresh.len() >= 5 { fresh } else { tracks }
+}
