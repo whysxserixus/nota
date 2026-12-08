@@ -63,9 +63,10 @@ pub fn choose(saved: Option<Rect>, screens: &[Screen], wanted: &str, sizes: Size
     Some(centered(saved, screen, sizes))
 }
 
-/// Розмір вікна, обмежений робочою областю `screen`, по центру цієї області.
+/// Вікно по центру робочої області `screen`. Збережений розмір, що разом з рамкою не влазить у область
+/// (зазвичай це записана геометрія розгорнутого вікна), не беремо – тоді стандартний.
 fn centered(saved: Option<Rect>, screen: &Screen, sizes: Sizes) -> Rect {
-    let (w, h) = match saved {
+    let (w, h) = match saved.filter(|rect| fits(rect, screen, sizes)) {
         Some(rect) => (rect.w, rect.h),
         None => physical(sizes.default, screen.scale),
     };
@@ -81,13 +82,23 @@ fn centered(saved: Option<Rect>, screen: &Screen, sizes: Sizes) -> Rect {
 }
 
 /// Вікно, що разом з рамкою влазить у робочу область, лише посуваємо всередину; більше за неї –
-/// обрізаємо до області й ставимо по центру.
+/// ставимо по центру стандартного розміру.
 fn fit(rect: Rect, screen: &Screen, sizes: Sizes) -> Rect {
+    if !fits(&rect, screen, sizes) {
+        return centered(None, screen, sizes);
+    }
+    pull_inside(rect, screen, sizes)
+}
+
+fn fits(rect: &Rect, screen: &Screen, sizes: Sizes) -> bool {
+    let (frame_w, frame_h) = physical(sizes.frame, screen.scale);
+    rect.w + frame_w <= screen.area.w && rect.h + frame_h <= screen.area.h
+}
+
+/// Обрізає розмір до робочої області й посуває вікно всередину.
+fn pull_inside(rect: Rect, screen: &Screen, sizes: Sizes) -> Rect {
     let area = screen.area;
     let (frame_w, frame_h) = physical(sizes.frame, screen.scale);
-    if rect.w + frame_w > area.w || rect.h + frame_h > area.h {
-        return centered(Some(rect), screen, sizes);
-    }
     let (w, h) = clip((rect.w, rect.h), screen, sizes);
     let x = (rect.x as i64).clamp(area.x as i64, area.x as i64 + area.w.saturating_sub(w + frame_w) as i64) as i32;
     let y = (rect.y as i64).clamp(area.y as i64, area.y as i64 + area.h.saturating_sub(h + frame_h) as i64) as i32;
@@ -116,9 +127,9 @@ pub fn screen_at(rect: Rect, screens: &[Screen]) -> Option<&Screen> {
         .or_else(|| screens.first())
 }
 
-/// Посуває `rect` у робочу область `screen`; якщо не влазить – зменшує й ставить по центру.
+/// Посуває `rect` у робочу область `screen` (і зменшує, якщо не влазить).
 pub fn keep_inside(rect: Rect, screen: &Screen) -> Rect {
-    fit(rect, screen, Sizes { default: (0.0, 0.0), min: (0.0, 0.0), frame: (0.0, 0.0) })
+    pull_inside(rect, screen, Sizes { default: (0.0, 0.0), min: (0.0, 0.0), frame: (0.0, 0.0) })
 }
 
 /// Де відкрити міні-плеєр. `wanted`: `"same"` – монітор головного вікна `main`,
@@ -206,16 +217,16 @@ mod tests {
     }
 
     #[test]
-    fn larger_than_monitor_is_clipped_and_centered() {
+    fn larger_than_monitor_opens_at_default_size_centered() {
         let saved = Rect { x: 1200, y: -50, w: 1240, h: 1200 };
-        assert_eq!(choose(Some(saved), &screens(), "", SIZES), Some(Rect { x: 340, y: 0, w: 1240, h: 1040 }));
+        assert_eq!(choose(Some(saved), &screens(), "", SIZES), Some(Rect { x: 340, y: 120, w: 1240, h: 800 }));
     }
 
     #[test]
     fn frame_counts_toward_the_work_area() {
-        // Геометрія розгорнутого вікна, записана як звичайна: разом з рамкою – рівно робоча область.
+        // Геометрія розгорнутого вікна, записана як звичайна: відкриваємо стандартний розмір по центру.
         let maximized = Rect { x: -8, y: -8, w: 1920, h: 1009 };
-        assert_eq!(choose(Some(maximized), &screens(), "", FRAMED), Some(Rect { x: 0, y: 0, w: 1904, h: 1001 }));
+        assert_eq!(choose(Some(maximized), &screens(), "", FRAMED), Some(Rect { x: 332, y: 100, w: 1240, h: 800 }));
         // Ноутбук 1366×768 з панеллю задач: стандартний розмір нижчий, по центру.
         let laptop = vec![Screen { name: "a".into(), area: Rect { x: 0, y: 0, w: 1366, h: 728 }, scale: 1.0, primary: true }];
         assert_eq!(choose(None, &laptop, "", FRAMED), Some(Rect { x: 55, y: 0, w: 1240, h: 689 }));
