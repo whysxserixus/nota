@@ -43,6 +43,7 @@ Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The inte
 - **Discord Rich Presence** with an optional current lyric line; **Last.fm** "now playing" and scrobbling; **private mode** turns both off.
 - **Local stats and Wrapped** – minutes, plays, top artists and tracks, monthly / yearly summaries with a shareable story image.
 - **Phone remote** in the browser and **party mode** – guests on the same Wi-Fi add tracks to the queue by scanning a QR code.
+- **Listen along** – share a link and friends with Nota hear the same track at the same second (pause and seek follow you); a "Listen along" button appears in your Discord status, and people without Nota land on the download page. Free: a tiny Cloudflare relay, no accounts.
 - **Android app** – background playback, lock screen controls, widget, offline lyrics cache, "Where to play" switching between phone and PC.
 - **Session restore**, start with Windows, tray, remembered window position and monitor, single instance.
 
@@ -226,7 +227,9 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
   "window_monitor": "",
   "compressor": false,
   "eq": "off",
-  "crossfade": 3
+  "crossfade": 3,
+  "listen_relay": "",
+  "listen_name": ""
 }
 ```
 
@@ -248,6 +251,8 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 | `compressor` | Volume levelling. |
 | `eq` | Equalizer preset: `off`, `bass`, `vocal`. |
 | `crossfade` | Crossfade in seconds, 0–8 (`0` – off). |
+| `listen_relay` | Listen along relay URL (`https://…`); empty – the built-in one. Use it for a self-hosted copy of `relay/`. |
+| `listen_name` | Your name in guests' "Listening along with …"; empty – your Windows user name. |
 
 ---
 
@@ -255,11 +260,17 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 
 ### Discord status
 
-Works out of the box: Nota uses its built-in Discord application "Nota", so the settings toggle is all you need. "Display current activity" must be on in Discord. The status has a "Listen on YouTube Music" button that opens the current track.
+Works out of the box: Nota uses its built-in Discord application "Nota", so the settings toggle is all you need. "Display current activity" must be on in Discord. The status has a "Listen on YouTube Music" button that opens the current track. While you host **Listen along**, a "Listen along" button comes first and the second slot goes to your first `discord_buttons` entry (or the YouTube Music button) – Discord shows at most two buttons. Discord's own "Join" party button needs party secrets, which Discord does not allow together with buttons, so Nota doesn't use it.
 
 Want a different app name in your status? Create an application at <https://discord.com/developers/applications>, put its **Application ID** into `discord_client_id` and restart Nota.
 
 If friends don't see your status, check **User Settings → Activity Privacy → Share my activity**, the per-server activity privacy setting, and that you are not **Invisible**.
+
+### Listen along
+
+The top-bar headphones button → **Start** creates a room on a small relay (Cloudflare Worker + Durable Object, source in [`relay/`](relay/README.md)) and copies a link `https://whysxserixus.github.io/nota/listen/#<code>`. The page tries `nota://listen/<code>`; if Nota doesn't open within ~2 s it offers the download. Nota registers the `nota://` scheme for the current user (`HKCU\Software\Classes\nota`) on every start, so the portable exe works too; a link opened while Nota runs is handed to the running copy.
+
+The host sends `{videoId, title, artist, cover, positionMs, playing, sentAt}` on every track change, pause and seek, plus every 30 s (more often would keep the relay awake and exhaust the free plan). Guests play the same video through their own YouTube Music, aim at `positionMs + (now − sentAt)` with the clock offset measured by ping/pong against the relay, and seek when off by more than 2 s. A guest controls only the volume; playing something of their own leaves the room. If the host disappears, guests are told and leave after 3 minutes; the room itself is deleted 10 minutes after the host is gone. The room code is 128 random bits; only the host holds the publishing secret.
 
 ### Last.fm
 
@@ -267,13 +278,14 @@ Settings → **Last.fm → Connect** opens the Last.fm authorization page in you
 
 ### Privacy
 
-Nota has no servers of its own and no telemetry. It talks only to:
+Nota has no telemetry, and its only server is the optional Listen along relay, which keeps nothing but the current room. It talks only to:
 
 - music.youtube.com and youtube.com – playback, library, lyrics, track details;
 - BetterLyrics and LRCLIB – track title, artist and duration are sent to find lyrics;
 - Google Translate – only when lyrics translation is on;
 - Last.fm – only if you connect it;
-- the local Discord client – only while the Discord status is on and private mode is off.
+- the local Discord client – only while the Discord status is on and private mode is off;
+- the Listen along relay (Cloudflare) – only while you host or join a room: the current track, position and your `listen_name` / Windows user name.
 
 The phone remote listens on your home network only and requires a per-device access key. Listening stats are a local file.
 
@@ -298,6 +310,10 @@ Release files are signed with Ed25519 (`<file>.sig`, raw 64-byte signature made 
 - After changing the Windows theme or scale, the taskbar thumbnail icons update once the window is hidden to the tray and shown again.
 
 ### Changelog
+
+**Unreleased**
+
+- Listen along: share a link, friends with Nota play the same track in sync; host controls play, pause and seek, guests keep their own volume. `nota://listen/…` deep links, a landing page for people without Nota, a "Listen along" button in the Discord status. Relay in `relay/` (Cloudflare Worker, free plan).
 
 **v0.5.0**
 

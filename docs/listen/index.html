@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <title>Nota – Listen along</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #121116;
+        --surface: #1e1c24;
+        --on: #e6e1e9;
+        --muted: #a9a3b1;
+        --primary: #cfbcff;
+        --on-primary: #381e72;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        min-height: 100dvh;
+        margin: 0;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: radial-gradient(circle at 50% 0%, #2b2140 0%, var(--bg) 60%);
+        color: var(--on);
+        font: 15px/1.5 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+      }
+      main {
+        width: min(420px, 100%);
+        padding: 32px 28px;
+        border-radius: 28px;
+        background: var(--surface);
+        box-shadow: 0 8px 32px rgb(0 0 0 / 0.35);
+        text-align: center;
+      }
+      .mark {
+        width: 56px;
+        height: 56px;
+        margin: 0 auto 16px;
+        display: grid;
+        place-items: center;
+        border-radius: 18px;
+        background: var(--primary);
+        color: var(--on-primary);
+      }
+      .mark svg {
+        width: 30px;
+        height: 30px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 22px;
+        font-weight: 650;
+      }
+      p {
+        margin: 0 0 24px;
+        color: var(--muted);
+      }
+      .actions {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      a.button {
+        display: block;
+        padding: 12px 20px;
+        border-radius: 999px;
+        background: var(--primary);
+        color: var(--on-primary);
+        font-weight: 600;
+        text-decoration: none;
+      }
+      a.button.secondary {
+        background: transparent;
+        color: var(--primary);
+      }
+      a.button:hover {
+        filter: brightness(1.08);
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M4 15v-3a8 8 0 0 1 16 0v3" /><rect x="3" y="14" width="5" height="7" rx="2" /><rect x="16" y="14" width="5" height="7" rx="2" /></svg>
+      </div>
+      <h1 id="title"></h1>
+      <p id="text"></p>
+      <div class="actions">
+        <a id="download" class="button" href="https://github.com/whysxserixus/nota/releases/latest" hidden></a>
+        <a id="open" class="button secondary" href="#" hidden></a>
+      </div>
+    </main>
+    <script>
+      "use strict";
+      const RELEASES = "https://github.com/whysxserixus/nota/releases/latest";
+      const T = {
+        uk: {
+          opening: "Відкриваю Nota…",
+          openingText: "Друг кличе слухати разом. Якщо браузер спитає дозволу – дозволь відкрити Nota.",
+          missing: "Nota не встановлена",
+          missingText: "Слухати разом можна в Nota – безкоштовному плеєрі YouTube Music для Windows. Завантаж, запусти й відкрий посилання ще раз.",
+          broken: "Посилання пошкоджене",
+          brokenText: "Попроси друга надіслати посилання ще раз.",
+          download: "Завантажити Nota",
+          retry: "Відкрити в Nota",
+        },
+        en: {
+          opening: "Opening Nota…",
+          openingText: "A friend invites you to listen along. If your browser asks, allow it to open Nota.",
+          missing: "Nota isn't installed",
+          missingText: "Listen along works in Nota – a free YouTube Music player for Windows. Download it, run it and open the link again.",
+          broken: "This link is broken",
+          brokenText: "Ask your friend to send the link again.",
+          download: "Download Nota",
+          retry: "Open in Nota",
+        },
+        ru: {
+          opening: "Открываю Nota…",
+          openingText: "Друг зовёт слушать вместе. Если браузер спросит – разреши открыть Nota.",
+          missing: "Nota не установлена",
+          missingText: "Слушать вместе можно в Nota – бесплатном плеере YouTube Music для Windows. Скачай, запусти и открой ссылку ещё раз.",
+          broken: "Ссылка повреждена",
+          brokenText: "Попроси друга отправить ссылку ещё раз.",
+          download: "Скачать Nota",
+          retry: "Открыть в Nota",
+        },
+      };
+      const lang = (navigator.languages || [navigator.language || "en"]).map((l) => String(l).toLowerCase().split("-")[0]).find((l) => T[l]) || "en";
+      const s = T[lang];
+      document.documentElement.lang = lang;
+      const $ = (id) => document.getElementById(id);
+      const show = (title, text, download, retry) => {
+        $("title").textContent = title;
+        $("text").textContent = text;
+        $("download").hidden = !download;
+        $("open").hidden = !retry;
+      };
+      $("download").textContent = s.download;
+      $("open").textContent = s.retry;
+      $("download").href = RELEASES;
+
+      const code = decodeURIComponent(location.hash.slice(1));
+      if (!/^[A-Za-z0-9_-]{22,64}$/.test(code)) {
+        show(s.broken, s.brokenText, true, false);
+      } else {
+        const link = `nota://listen/${code}`;
+        $("open").href = link;
+        let left = false;
+        const away = () => (left = true);
+        window.addEventListener("blur", away);
+        window.addEventListener("pagehide", away);
+        document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && away());
+        show(s.opening, s.openingText, false, false);
+        // Chrome і Edge лишаються на сторінці, якщо схеми нема; Firefox і Safari показали б помилку
+        // замість сторінки, тож їм – через невидимий iframe.
+        if (/Chrome\//.test(navigator.userAgent)) {
+          location.href = link;
+        } else {
+          const frame = document.createElement("iframe");
+          frame.hidden = true;
+          frame.src = link;
+          document.body.append(frame);
+        }
+        // Nota відкрилась – вкладка втратила фокус. Ні – схеми nota:// нема, пропонуємо завантажити.
+        setTimeout(() => {
+          if (left) show(s.opening, s.openingText, false, true);
+          else show(s.missing, s.missingText, true, true);
+        }, 2000);
+      }
+    </script>
+  </body>
+</html>
