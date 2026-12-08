@@ -19,6 +19,8 @@ mod stats;
 mod update;
 mod windows;
 #[cfg(windows)]
+mod media;
+#[cfg(windows)]
 mod taskbar;
 
 use i18n::{tr, trf};

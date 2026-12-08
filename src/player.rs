@@ -222,18 +222,26 @@ fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Trac
         record_listen(app, Some(track.clone()));
     }
     fetch_rating(app, track.video_id.clone());
-    engine_cmd(app, "volume", &Value::from(volume));
-    engine_cmd(app, "compressor", &Value::from(shared.config.locked().compressor));
-    engine_cmd(app, "eq", &Value::from(shared.config.locked().eq.clone()));
-    engine_cmd(app, "crossfade", &Value::from(shared.config.locked().crossfade));
-    engine_cmd(app, "levels", &Value::from(VISUALIZER.load(std::sync::atomic::Ordering::Relaxed)));
-    engine_cmd(app, "lang", &Value::from(i18n::current()));
-    let mut load = serde_json::json!({ "id": track.video_id, "title": track.title, "duration": track.duration });
-    if let Some((start, paused)) = from {
-        load["start"] = Value::from(start);
-        load["paused"] = Value::from(paused);
+    if engine_dormant() {
+        // Сторінка двигуна спить чи ще вантажиться: команда «load» їй не дійде. Трек чекає в `Resume`,
+        // і `resume_session` увімкне його, щойно двигун звітує «готовий».
+        let (start, paused) = from.unwrap_or((0.0, false));
+        *shared.resume.locked() = Some(Resume { video_id: track.video_id.clone(), start, paused, sent: false });
+        wake_engine(app);
+    } else {
+        engine_cmd(app, "volume", &Value::from(volume));
+        engine_cmd(app, "compressor", &Value::from(shared.config.locked().compressor));
+        engine_cmd(app, "eq", &Value::from(shared.config.locked().eq.clone()));
+        engine_cmd(app, "crossfade", &Value::from(shared.config.locked().crossfade));
+        engine_cmd(app, "levels", &Value::from(VISUALIZER.load(std::sync::atomic::Ordering::Relaxed)));
+        engine_cmd(app, "lang", &Value::from(i18n::current()));
+        let mut load = serde_json::json!({ "id": track.video_id, "title": track.title, "duration": track.duration });
+        if let Some((start, paused)) = from {
+            load["start"] = Value::from(start);
+            load["paused"] = Value::from(paused);
+        }
+        engine_cmd(app, "load", &load);
     }
-    engine_cmd(app, "load", &load);
 
     let fresh = lyrics::Lyrics::with_status(&track.video_id, "loading");
     *shared.lyrics.locked() = fresh.clone();
@@ -404,15 +412,27 @@ pub(crate) fn go_previous(app: &AppHandle) {
     let shared = app.state::<Shared>();
     let position = now_playing(&shared).position;
     if position > 4.0 {
-        engine_cmd(app, "seek", &Value::from(0.0));
+        seek_to(app, 0.0);
         return;
     }
     let moved = shared.playback.locked().go_previous();
     if moved {
         load_current(app);
     } else {
-        engine_cmd(app, "seek", &Value::from(0.0));
+        seek_to(app, 0.0);
     }
+}
+
+/// Поки двигун спить, перемотування запам'ятовує позицію, з якої трек увімкнеться.
+fn seek_to(app: &AppHandle, position: f64) {
+    if !engine_dormant() {
+        engine_cmd(app, "seek", &Value::from(position));
+        return;
+    }
+    if let Some(resume) = app.state::<Shared>().resume.locked().as_mut().filter(|r| !r.sent) {
+        resume.start = position;
+    }
+    emit_player(app);
 }
 
 fn toggle_play(app: &AppHandle) {
@@ -434,7 +454,7 @@ fn toggle_play(app: &AppHandle) {
 pub(crate) fn resume_session(app: &AppHandle, play: bool) -> bool {
     let shared = app.state::<Shared>();
     let current = shared.playback.locked().current().map(|t| t.video_id.clone());
-    let ready = shared.engine.locked().ready;
+    let ready = shared.engine.locked().ready && !engine_dormant();
     let from = {
         let mut slot = shared.resume.locked();
         let Some(resume) = slot.as_mut().filter(|r| Some(&r.video_id) == current.as_ref()) else {
@@ -444,12 +464,18 @@ pub(crate) fn resume_session(app: &AppHandle, play: bool) -> bool {
             resume.paused = false;
         }
         if !ready || (resume.sent && !play) {
-            return true;
+            None
+        } else {
+            resume.sent = true;
+            Some((resume.start, resume.paused))
         }
-        resume.sent = true;
-        (resume.start, resume.paused)
     };
-    load_track(app, Some(from));
+    match from {
+        Some(from) => load_track(app, Some(from)),
+        // Двигун не готовий: на старті він і так вантажиться, а приспаний треба розбудити.
+        None if !ready => wake_engine(app),
+        None => {}
+    }
     true
 }
 
@@ -586,14 +612,24 @@ pub(crate) fn do_control(app: &AppHandle, action: &str, value: Option<f64>) {
     if action != "volume" && listen::is_guest(app) {
         return;
     }
+    // Дія відтворення будить приспаний двигун (пульт, Krai, трей, гарячі клавіші, медіаклавіші).
+    if matches!(action, "toggle" | "next" | "previous" | "seek") {
+        wake_engine(app);
+    }
     match action {
         "toggle" => toggle_play(app),
+        "pause" if engine_dormant() => {
+            if let Some(resume) = shared.resume.locked().as_mut() {
+                resume.paused = true;
+            }
+            emit_player(app);
+        }
         "pause" => engine_cmd(app, "pause", &Value::Null),
         "next" => advance(app, false),
         "previous" => go_previous(app),
         "seek" => {
             if let Some(v) = value {
-                engine_cmd(app, "seek", &Value::from(v.max(0.0)));
+                seek_to(app, v.max(0.0));
             }
         }
         "volume" => {

@@ -1,12 +1,23 @@
-//! Двигун – схована сторінка music.youtube.com: RPC (`engine_call`), команди, які вона шле, і сторож перезавантаження.
+//! Двигун – схована сторінка music.youtube.com: RPC (`engine_call`), команди, які вона шле, сторож
+//! перезавантаження й сон (вивантаження сторінки після довгої паузи).
 
 use crate::*;
+use std::sync::atomic::AtomicU8;
 
 const HOME_URL: &str = "https://music.youtube.com/";
 /// Двигун живий, якщо звітував недавно й готовий. Інакше після `ENGINE_GRACE` – «немає зв'язку» і перезавантаження.
 const ENGINE_STALE: Duration = Duration::from_secs(15);
 const ENGINE_GRACE: Duration = Duration::from_secs(20);
 const ENGINE_RETRY: (Duration, Duration) = (Duration::from_secs(10), Duration::from_secs(300));
+/// Стільки паузи зі схованими вікнами – і сторінку YouTube Music вивантажуємо (`sleep_engine`).
+const ENGINE_SLEEP: Duration = Duration::from_secs(15 * 60);
+
+const AWAKE: u8 = 0;
+/// Сторінку вивантажено (about:blank): звітів немає, і сторож це знає.
+const ASLEEP: u8 = 1;
+/// Сторінка вантажиться знову; до першого звіту «готовий» трек чекає в `Resume`.
+const WAKING: u8 = 2;
+static SLEEP: AtomicU8 = AtomicU8::new(AWAKE);
 
 fn engine_eval(app: &AppHandle, js: &str) {
     if let Some(engine) = app.get_webview_window("engine") {
@@ -25,6 +36,7 @@ pub(crate) async fn engine_call(app: &AppHandle, method: &str, args: Vec<Value>)
     if !METHODS.contains(&method) {
         return Err(tr("невідомий запит").into());
     }
+    wake_engine(app);
     let shared = app.state::<Shared>();
 
     let mut waited = 0;
@@ -34,7 +46,7 @@ pub(crate) async fn engine_call(app: &AppHandle, method: &str, args: Vec<Value>)
         }
         let alive = shared.engine_seen.locked().is_some_and(|t| t.elapsed() < Duration::from_secs(8));
         let ready = shared.engine.locked().ready;
-        if alive && ready {
+        if alive && ready && !engine_dormant() {
             break;
         }
         if waited >= 80 {
@@ -62,6 +74,15 @@ pub(crate) async fn engine_call(app: &AppHandle, method: &str, args: Vec<Value>)
 #[tauri::command]
 pub(crate) fn engine_state(app: AppHandle, shared: State<'_, Shared>, state: EngineState) {
     let state = state.sanitized();
+    match SLEEP.load(Ordering::Relaxed) {
+        // Останній звіт сторінки, яку саме вивантажуємо: він не має розбудити двигун.
+        ASLEEP => return,
+        WAKING if state.ready => {
+            SLEEP.store(AWAKE, Ordering::Relaxed);
+            log::info!("двигун прокинувся");
+        }
+        _ => {}
+    }
     *shared.engine_seen.locked() = Some(Instant::now());
     if state.ready {
         shared.engine_down.store(false, Ordering::Relaxed);
@@ -156,14 +177,23 @@ pub(crate) fn engine_state(app: AppHandle, shared: State<'_, Shared>, state: Eng
 
 /// Сторож двигуна: якщо сторінка YouTube Music мовчить або не готова (Nota стартувала офлайн,
 /// мережа зникала), каже інтерфейсу «немає зв'язку» й перезавантажує її з дедалі довшою паузою.
+/// Він же присипляє двигун (`sleep_engine`), а навмисно вивантажену сторінку не чіпає.
 pub(crate) fn watch_engine(app: &AppHandle) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut bad_since = Some(Instant::now());
         let mut delay = ENGINE_RETRY.0;
         let mut next_reload: Option<Instant> = None;
+        let mut idle_since: Option<Instant> = None;
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
+            if SLEEP.load(Ordering::Relaxed) == ASLEEP {
+                bad_since = None;
+                delay = ENGINE_RETRY.0;
+                next_reload = None;
+                idle_since = None;
+                continue;
+            }
             let shared = handle.state::<Shared>();
             let seen = *shared.engine_seen.locked();
             let healthy = shared.engine.locked().ready && seen.is_some_and(|t| t.elapsed() < ENGINE_STALE);
@@ -171,8 +201,15 @@ pub(crate) fn watch_engine(app: &AppHandle) {
                 bad_since = None;
                 delay = ENGINE_RETRY.0;
                 next_reload = None;
+                if !may_sleep(&handle) {
+                    idle_since = None;
+                } else if idle_since.get_or_insert_with(Instant::now).elapsed() >= sleep_after() {
+                    idle_since = None;
+                    sleep_engine(&handle);
+                }
                 continue;
             }
+            idle_since = None;
             if bad_since.get_or_insert_with(Instant::now).elapsed() < ENGINE_GRACE {
                 continue;
             }
@@ -187,17 +224,7 @@ pub(crate) fn watch_engine(app: &AppHandle) {
             if engine.is_visible().unwrap_or(false) {
                 continue;
             }
-            let np = now_playing(&shared);
-            {
-                let mut pb = shared.playback.locked();
-                if pb.started {
-                    pb.started = false;
-                    if let Some(track) = pb.current() {
-                        let video_id = track.video_id.clone();
-                        *shared.resume.locked() = Some(Resume { video_id, start: np.position, paused: np.paused, sent: false });
-                    }
-                }
-            }
+            keep_place(&shared, false);
             if let Err(err) = engine.navigate(engine_home()) {
                 log::warn!("не вдалося перезавантажити двигун: {err}");
             }
@@ -205,6 +232,95 @@ pub(crate) fn watch_engine(app: &AppHandle) {
             delay = (delay * 2).min(ENGINE_RETRY.1);
         }
     });
+}
+
+/// Перед перезавантаженням чи сном сторінки: поточний трек чекає в `Resume` з тієї ж позиції.
+/// Після сну – завжди на паузі; трек, що ще не грав, теж чекає (інакше прокинутий двигун його не знає).
+fn keep_place(shared: &Shared, sleeping: bool) {
+    let np = now_playing(shared);
+    let mut pb = shared.playback.locked();
+    let started = std::mem::take(&mut pb.started);
+    if !started && !sleeping {
+        return;
+    }
+    let Some(track) = pb.current() else { return };
+    *shared.resume.locked() = Some(Resume { video_id: track.video_id.clone(), start: np.position, paused: sleeping || np.paused, sent: false });
+}
+
+fn sleep_after() -> Duration {
+    // Лише для перевірки в debug-збірці: `NOTA_ENGINE_SLEEP=60` – заснути через хвилину.
+    #[cfg(debug_assertions)]
+    if let Some(secs) = std::env::var("NOTA_ENGINE_SLEEP").ok().and_then(|v| v.parse().ok()) {
+        return Duration::from_secs(secs);
+    }
+    ENGINE_SLEEP
+}
+
+/// Спати можна, коли нічого не грає, усі вікна сховані (чи головне згорнуте), ніхто не чекає
+/// відповіді двигуна, а Nota не гість «Слухати разом» (гість іде за хостом і має бути напоготові).
+fn may_sleep(app: &AppHandle) -> bool {
+    let shared = app.state::<Shared>();
+    if listen::is_guest(app) || !shared.pending.locked().is_empty() {
+        return false;
+    }
+    if !matches!(now_playing(&shared).status.as_str(), "paused" | "idle") {
+        return false;
+    }
+    ["main", "mini", "engine"].into_iter().all(|label| {
+        app.get_webview_window(label)
+            .is_none_or(|w| !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false))
+    })
+}
+
+/// Вивантажує сторінку YouTube Music (~130 МБ рендерера). about:blank, а не `TrySuspend`:
+/// призупинена сторінка лишається в пам'яті й потребує схованого контролера (а з ним
+/// `document.hidden`, на який сайт реагує сам), а перезавантаження – вже перевірений шлях сторожа.
+fn sleep_engine(app: &AppHandle) {
+    let Some(engine) = app.get_webview_window("engine") else { return };
+    let shared = app.state::<Shared>();
+    let track = shared.playback.locked().current().cloned();
+    keep_place(&shared, true);
+    SLEEP.store(ASLEEP, Ordering::Relaxed);
+    {
+        let mut state = shared.engine.locked();
+        *state = EngineState { logged_in: state.logged_in, ..Default::default() };
+    }
+    *shared.engine_seen.locked() = None;
+    if let Err(err) = engine.navigate("about:blank".parse().expect("about:blank")) {
+        // Сторінка лишилась: наступний звіт «готовий» поверне двигун, трек чекає в `Resume`.
+        log::warn!("не вдалося приспати двигун: {err}");
+        SLEEP.store(WAKING, Ordering::Relaxed);
+        return;
+    }
+    log::info!("двигун заснув: пауза зі схованими вікнами");
+    #[cfg(windows)]
+    media::start(app, track.as_ref());
+    emit_player(app);
+}
+
+/// Сторінку вивантажено, і ніхто ще не будив двигун.
+pub(crate) fn engine_asleep() -> bool {
+    SLEEP.load(Ordering::Relaxed) == ASLEEP
+}
+
+/// Сторінку вивантажено чи вона ще вантажиться після сну: команди їй не дійдуть.
+pub(crate) fn engine_dormant() -> bool {
+    SLEEP.load(Ordering::Relaxed) != AWAKE
+}
+
+/// Будить приспаний двигун; трек, що чекає в `Resume`, увімкне `resume_session`, щойно сторінка готова.
+pub(crate) fn wake_engine(app: &AppHandle) {
+    if SLEEP.compare_exchange(ASLEEP, WAKING, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        return;
+    }
+    log::info!("двигун прокидається");
+    #[cfg(windows)]
+    media::stop(app);
+    if let Some(engine) = app.get_webview_window("engine") {
+        if let Err(err) = engine.navigate(engine_home()) {
+            log::warn!("не вдалося розбудити двигун: {err}");
+        }
+    }
 }
 
 pub(crate) static VISUALIZER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

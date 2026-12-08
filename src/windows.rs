@@ -82,11 +82,15 @@ pub(crate) fn hide_window(window: &WebviewWindow) {
 
 /// `Webview::hide` – це `controller.SetIsVisible(false)`: сторінка отримує `document.hidden`,
 /// кадри, rAF і CSS-анімації зупиняються. Схованій сторінці ще й кажемо віддати пам'ять.
+/// Показ головного вікна будить приспаний двигун: інтерфейс одразу проситиме в нього дані.
 fn set_page_shown(window: &WebviewWindow, shown: bool) {
     let page: &tauri::Webview = window.as_ref();
     let _ = if shown { page.show() } else { page.hide() };
     #[cfg(windows)]
     memory_level(window, !shown);
+    if shown && window.label() == "main" {
+        wake_engine(window.app_handle());
+    }
 }
 
 #[cfg(windows)]
