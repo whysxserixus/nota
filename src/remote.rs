@@ -168,7 +168,7 @@ fn attention(app: &AppHandle) {
             let _ = unsafe { ShowWindow(HWND(hwnd.0), SW_SHOWMINNOACTIVE) };
         }
         #[cfg(not(windows))]
-        let _ = main.show();
+        show_window(&main);
     }
     let _ = main.request_user_attention(Some(tauri::UserAttentionType::Informational));
 }

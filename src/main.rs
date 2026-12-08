@@ -358,7 +358,9 @@ fn main() {
                 match window.label() {
                     "main" => {
                         save_window(window.app_handle());
-                        let _ = window.hide();
+                        if let Some(main) = window.app_handle().get_webview_window("main") {
+                            hide_window(&main);
+                        }
                     }
                     "mini" => hide_mini(window.app_handle()),
                     _ => {
@@ -366,7 +368,8 @@ fn main() {
                     }
                 }
             }
-            WindowEvent::Moved(_) | WindowEvent::Resized(_) if window.label() == "main" => remember_main(window),
+            WindowEvent::Resized(_) if window.label() == "main" => main_resized(window),
+            WindowEvent::Moved(_) if window.label() == "main" => remember_main(window),
             WindowEvent::Moved(_) if window.label() == "mini" => remember_mini(window),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } if window.label() == "mini" => mini_scale_changed(window, *scale_factor),
             _ => {}

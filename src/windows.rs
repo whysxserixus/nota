@@ -11,6 +11,12 @@ const MINI_MARGIN: f64 = 24.0;
 static MINI_EXPANDED: AtomicBool = AtomicBool::new(false);
 /// Головне вікно сховане саме через відкриття міні-плеєра – повернути, коли міні-плеєр закриють.
 static MAIN_HIDDEN_BY_MINI: AtomicBool = AtomicBool::new(false);
+/// Головне вікно згорнуте: його сторінку ховаємо так само, як при закритті в трей.
+static MAIN_MINIMIZED: AtomicBool = AtomicBool::new(false);
+/// Прапорці спільні для всіх вікон: WebView2 з одним профілем – один браузерний процес.
+/// `--disable-backgrounding-occluded-windows` потрібен двигуну: його вікно сховане, і без прапорця
+/// Chromium вважав би сторінку невидимою й пригальмовував її таймери (сторож тоді бачить «мертвий» двигун).
+/// Тому сторінки `main` і `mini` ховаємо явно (`hide_window`), інакше вони малюють анімації й у треї.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
 --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
 --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --enable-blink-features=AudioVideoTracks";
@@ -52,10 +58,42 @@ pub(crate) fn show_main(app: AppHandle) {
 pub(crate) fn show_main_window(app: &AppHandle) {
     MAIN_HIDDEN_BY_MINI.store(false, Ordering::Relaxed);
     if let Some(main) = app.get_webview_window("main") {
-        let _ = main.show();
+        show_window(&main);
         let _ = main.unminimize();
         let _ = main.set_focus();
     }
+}
+
+/// Показує вікно `main`/`mini` разом зі сторінкою.
+pub(crate) fn show_window(window: &WebviewWindow) {
+    let _ = window.show();
+    set_page_shown(window, true);
+}
+
+/// Ховає вікно `main`/`mini` разом зі сторінкою. `window.hide()` ховає лише вікно Windows, а сторінка
+/// (контролер WebView2) лишається «видимою» й малює кадри. Двигуна це не стосується: його сторінка
+/// мусить грати й звітувати у схованому вікні.
+pub(crate) fn hide_window(window: &WebviewWindow) {
+    set_page_shown(window, false);
+    let _ = window.hide();
+}
+
+/// `Webview::hide` – це `controller.SetIsVisible(false)`: сторінка отримує `document.hidden`,
+/// кадри, rAF і CSS-анімації зупиняються.
+fn set_page_shown(window: &WebviewWindow, shown: bool) {
+    let page: &tauri::Webview = window.as_ref();
+    let _ = if shown { page.show() } else { page.hide() };
+}
+
+/// Згортання головного вікна ховає його сторінку, розгортання – показує.
+pub(crate) fn main_resized(window: &Window) {
+    let minimized = window.is_minimized().unwrap_or(false);
+    if MAIN_MINIMIZED.swap(minimized, Ordering::Relaxed) != minimized && window.is_visible().unwrap_or(false) {
+        if let Some(main) = window.app_handle().get_webview_window("main") {
+            set_page_shown(&main, !minimized);
+        }
+    }
+    remember_main(window);
 }
 
 fn toggle_mini(app: &AppHandle) {
@@ -71,13 +109,13 @@ fn toggle_mini(app: &AppHandle) {
 
 fn open_mini(app: &AppHandle, mini: &WebviewWindow) {
     place_mini(mini);
-    let _ = mini.show();
+    show_window(mini);
     // Ще раз після показу: якщо Windows змінила DPI вікна лише зараз, розмір і позиція знову точні.
     place_mini(mini);
     let _ = mini.set_focus();
     if app.state::<Shared>().config.locked().mini_hides_main {
         if let Some(main) = app.get_webview_window("main").filter(|main| main.is_visible().unwrap_or(false)) {
-            let _ = main.hide();
+            hide_window(&main);
             MAIN_HIDDEN_BY_MINI.store(true, Ordering::Relaxed);
         }
     }
@@ -85,7 +123,7 @@ fn open_mini(app: &AppHandle, mini: &WebviewWindow) {
 
 pub(crate) fn hide_mini(app: &AppHandle) {
     if let Some(mini) = app.get_webview_window("mini") {
-        let _ = mini.hide();
+        hide_window(&mini);
     }
     if MAIN_HIDDEN_BY_MINI.load(Ordering::Relaxed) {
         show_main_window(app);
@@ -176,7 +214,9 @@ pub(crate) fn build_main_window(app: &AppHandle) -> tauri::Result<()> {
     if shared.window_saved.locked().maximized {
         let _ = window.maximize();
     }
-    if !minimized {
+    if minimized {
+        hide_window(&window);
+    } else {
         let _ = window.show();
     }
     #[cfg(windows)]
