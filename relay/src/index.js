@@ -3,6 +3,8 @@
 // поки ніхто нічого не шле, об'єкт спить і не витрачає ліміт тривалості.
 
 import { DurableObject } from "cloudflare:workers";
+// Сторінка-посадка для посилань «Listen along»: код кімнати – у fragment, сюди він не доходить.
+import LISTEN_PAGE from "./listen.html";
 
 const MAX_GUESTS = 50;
 const MAX_MESSAGE = 4096;
@@ -61,6 +63,16 @@ export default {
       return env.ROOMS.get(env.ROOMS.idFromName(match[1])).fetch(request);
     }
     if (url.pathname === "/") return new Response("Nota listen-along relay\n");
+    if (url.pathname === "/listen" || url.pathname === "/listen/") {
+      return new Response(LISTEN_PAGE, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "public, max-age=300",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff",
+        },
+      });
+    }
     return new Response("not found", { status: 404 });
   },
 };

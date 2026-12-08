@@ -7,6 +7,7 @@ Cloudflare Worker + one Durable Object per room (SQLite-backed, so it runs on th
 - `POST /rooms` `{"name": "…"}` → `{"room": "<code>", "secret": "<host secret>"}`. The code is 128 random bits (base64url), the secret 256 bits; the room stores only `SHA-256(secret)`.
 - `GET /rooms/<code>/ws` (WebSocket upgrade). With `Authorization: Bearer <secret>` you are the host, without it a read-only guest. Errors before the upgrade: `404` no such room, `403` wrong secret, `429` room is full.
 - Every server message carries `now` (server time, ms) for clock calibration.
+- `GET /listen#<code>` – the landing page shared in "Listen along" links (`src/listen.html`, bundled as a text module): it opens `nota://listen/<code>` or, if Nota isn't installed, offers the download. The code stays in the fragment and never reaches the relay.
 
 Host → relay:
 
