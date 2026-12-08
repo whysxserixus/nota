@@ -340,6 +340,9 @@ svg.solid {
 }
 
 .main {
+  /* Ширина вмісту сторінки: на ширшому вікні топбар і сторінка стоять по центру. */
+  --page-width: 1400px;
+  --page-side: calc((100% - var(--page-width)) / 2);
   position: relative;
   flex: 1;
   min-width: 0;
@@ -354,7 +357,7 @@ svg.solid {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 16px 24px 8px 16px;
+  padding: 16px max(24px, var(--page-side) - 8px) 8px max(16px, var(--page-side) - 16px);
 }
 .icon-btn {
   position: relative;
@@ -387,7 +390,7 @@ svg.solid {
   position: relative;
   flex: 1;
   max-width: 640px;
-  margin-left: 8px;
+  margin: 0 auto 0 8px;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -535,7 +538,7 @@ svg.solid {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px 32px 48px;
+  padding: 8px max(32px, var(--page-side)) 48px;
   outline: 0;
 }
 .view:focus-visible {
