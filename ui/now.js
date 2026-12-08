@@ -127,6 +127,18 @@ function translated(i, original) {
   return text && text.toLowerCase() !== original.trim().toLowerCase() ? text : "";
 }
 
+// Тексту нема – як на телефоні показуємо велику обкладинку (клас `no-lyrics`). Поки текст шукається,
+// режим не міняємо секунду: зазвичай текст встигає, і екран не блимає обкладинкою.
+let coverTimer = 0;
+function syncCoverMode() {
+  const now = $("now");
+  const found = (lyrics.status === "synced" && lyrics.lines.length) || (lyrics.status === "plain" && lyrics.plain);
+  clearTimeout(coverTimer);
+  if (found || !player.track) now.classList.remove("no-lyrics");
+  else if (lyrics.status === "loading") coverTimer = setTimeout(() => now.classList.add("no-lyrics"), 1000);
+  else now.classList.add("no-lyrics");
+}
+
 function renderLyrics() {
   const box = $("now-lyrics");
   if ($("now").hidden) return;
@@ -134,7 +146,7 @@ function renderLyrics() {
   if (signature === renderedLyrics) return;
   renderedLyrics = signature;
   activeLine = -2;
-  $("now").classList.toggle("no-lyrics", !(lyrics.status === "synced" && lyrics.lines.length) && !(lyrics.status === "plain" && lyrics.plain));
+  syncCoverMode();
   paintOffset();
   box.replaceChildren();
   box.className = "now-lyrics";

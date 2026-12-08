@@ -1895,25 +1895,58 @@ html.page-hidden .now-bg,
 html.page-hidden .bar-fill::before {
   animation-play-state: paused;
 }
-body.fullscreen .now.no-lyrics .now-body {
-  grid-template-columns: minmax(300px, 560px);
-  justify-content: center;
+/* Тексту нема (або він шукається довше секунди): як на телефоні – замість тексту велика обкладинка
+   з назвою й кнопками по центру, без другої маленької копії зліва. Зміна режиму – коротка поява. */
+.now-left,
+.now-lyrics {
+  animation: now-swap-a var(--t) var(--effects);
 }
-body.fullscreen .now.no-lyrics .now-lyrics {
+.now.no-lyrics .now-left {
+  justify-self: center;
+  width: min(100%, 560px);
+  text-align: center;
+  animation-name: now-swap-b;
+}
+@keyframes now-swap-a {
+  from {
+    opacity: 0;
+    translate: 0 16px;
+  }
+}
+@keyframes now-swap-b {
+  from {
+    opacity: 0;
+    translate: 0 16px;
+  }
+}
+.now.no-lyrics :is(.now-lyrics, #now-translate) {
   display: none;
 }
-body.fullscreen .now.no-lyrics .now-left {
-  justify-self: center;
-  text-align: center;
-}
-body.fullscreen .now.no-lyrics .now-cover,
-body.fullscreen .now.no-lyrics .now-controls,
-body.fullscreen .now.no-lyrics .now-volume {
+.now.no-lyrics :is(.now-cover, .now-controls, .now-volume) {
   margin-left: auto;
   margin-right: auto;
 }
-body.fullscreen .now.no-lyrics .now-actions {
+.now.no-lyrics :is(.now-actions, .now-stats) {
   justify-content: center;
+}
+@media (min-width: 600px) {
+  .now.no-lyrics .now-left {
+    grid-column: 1 / 3;
+  }
+}
+@media (max-width: 599px) {
+  .now.no-lyrics .now-body {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .now.no-lyrics .now-left {
+    align-self: center;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .now.no-lyrics .now-cover {
+    grid-row: auto;
+    width: min(100%, 42vh);
+    margin-bottom: 20px;
+  }
 }
 body.fullscreen .now-lyrics {
   padding: 50vh 0;
