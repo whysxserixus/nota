@@ -25,7 +25,7 @@ const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreen
 --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
 --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --enable-blink-features=AudioVideoTracks";
 pub(crate) const MINIMIZED_ARG: &str = "--minimized";
-const MAIN_SIZE: placement::Sizes = placement::Sizes { default: (1240.0, 800.0), min: (400.0, 560.0) };
+const MAIN_SIZE: placement::Sizes = placement::Sizes { default: (1240.0, 800.0), min: (400.0, 560.0), frame: (0.0, 0.0) };
 
 #[tauri::command]
 pub(crate) fn toggle_mini_player(app: AppHandle) {
@@ -280,10 +280,29 @@ pub(crate) fn screens(window: &WebviewWindow) -> Vec<placement::Screen> {
 
 fn place_main(window: &WebviewWindow, wanted: &str) {
     let saved = window.state::<Shared>().window_saved.locked().rect;
-    if let Some(rect) = placement::choose(saved, &screens(window), wanted, MAIN_SIZE) {
+    let sizes = placement::Sizes { frame: frame(window), ..MAIN_SIZE };
+    if let Some(rect) = placement::choose(saved, &screens(window), wanted, sizes) {
         let _ = window.set_position(PhysicalPosition::new(rect.x, rect.y));
         let _ = window.set_size(PhysicalSize::new(rect.w, rect.h));
     }
+}
+
+/// Рамка й заголовок нерозгорнутого вікна навколо сторінки, логічні пікселі.
+fn frame(window: &WebviewWindow) -> (f64, f64) {
+    let (Ok(outer), Ok(inner)) = (window.outer_size(), window.inner_size()) else { return (0.0, 0.0) };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    (outer.width.saturating_sub(inner.width) as f64 / scale, outer.height.saturating_sub(inner.height) as f64 / scale)
+}
+
+/// Чи розгорнуто вікно – за самою Windows. `is_maximized()` у tao оновлюється лише в WM_SIZE, а `Moved`
+/// приходить раніше (з WM_WINDOWPOSCHANGED), тож при розгортанні геометрію на весь екран записали б як звичайну.
+fn maximized(window: &Window) -> bool {
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        use ::windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsZoomed};
+        return unsafe { IsZoomed(HWND(hwnd.0)) }.as_bool();
+    }
+    window.is_maximized().unwrap_or(false)
 }
 
 pub(crate) fn remember_main(window: &Window) {
@@ -291,7 +310,7 @@ pub(crate) fn remember_main(window: &Window) {
         return;
     }
     let shared = window.state::<Shared>();
-    let maximized = window.is_maximized().unwrap_or(false);
+    let maximized = maximized(window);
     {
         let mut saved = shared.window_saved.locked();
         saved.maximized = maximized;

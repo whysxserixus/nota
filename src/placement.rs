@@ -36,10 +36,14 @@ pub struct Screen {
     pub primary: bool,
 }
 
+/// Розміри головного вікна, логічні пікселі. `default` і `min` – внутрішня область (без рамки),
+/// `frame` – рамка й заголовок навколо неї. `Rect` головного вікна – зовнішня позиція й внутрішній розмір
+/// (так їх читає `outer_position`/`inner_size` і ставить `set_position`/`set_size`).
 #[derive(Clone, Copy, Debug)]
 pub struct Sizes {
     pub default: (f64, f64),
     pub min: (f64, f64),
+    pub frame: (f64, f64),
 }
 
 pub fn choose(saved: Option<Rect>, screens: &[Screen], wanted: &str, sizes: Sizes) -> Option<Rect> {
@@ -59,28 +63,43 @@ pub fn choose(saved: Option<Rect>, screens: &[Screen], wanted: &str, sizes: Size
     Some(centered(saved, screen, sizes))
 }
 
+/// Розмір вікна, обмежений робочою областю `screen`, по центру цієї області.
 fn centered(saved: Option<Rect>, screen: &Screen, sizes: Sizes) -> Rect {
     let (w, h) = match saved {
         Some(rect) => (rect.w, rect.h),
         None => physical(sizes.default, screen.scale),
     };
-    let rect = Rect { x: 0, y: 0, w, h };
-    let rect = fit(rect, screen, sizes);
+    let (w, h) = clip((w, h), screen, sizes);
+    let (frame_w, frame_h) = physical(sizes.frame, screen.scale);
+    let area = screen.area;
     Rect {
-        x: screen.area.x + (screen.area.w - rect.w) as i32 / 2,
-        y: screen.area.y + (screen.area.h - rect.h) as i32 / 2,
-        ..rect
+        x: area.x + (area.w.saturating_sub(w + frame_w) / 2) as i32,
+        y: area.y + (area.h.saturating_sub(h + frame_h) / 2) as i32,
+        w,
+        h,
     }
 }
 
+/// Вікно, що разом з рамкою влазить у робочу область, лише посуваємо всередину; більше за неї –
+/// обрізаємо до області й ставимо по центру.
 fn fit(rect: Rect, screen: &Screen, sizes: Sizes) -> Rect {
     let area = screen.area;
-    let (min_w, min_h) = physical(sizes.min, screen.scale);
-    let w = rect.w.max(min_w).min(area.w);
-    let h = rect.h.max(min_h).min(area.h);
-    let x = (rect.x as i64).clamp(area.x as i64, area.x as i64 + (area.w - w) as i64) as i32;
-    let y = (rect.y as i64).clamp(area.y as i64, area.y as i64 + (area.h - h) as i64) as i32;
+    let (frame_w, frame_h) = physical(sizes.frame, screen.scale);
+    if rect.w + frame_w > area.w || rect.h + frame_h > area.h {
+        return centered(Some(rect), screen, sizes);
+    }
+    let (w, h) = clip((rect.w, rect.h), screen, sizes);
+    let x = (rect.x as i64).clamp(area.x as i64, area.x as i64 + area.w.saturating_sub(w + frame_w) as i64) as i32;
+    let y = (rect.y as i64).clamp(area.y as i64, area.y as i64 + area.h.saturating_sub(h + frame_h) as i64) as i32;
     Rect { x, y, w, h }
+}
+
+/// Внутрішній розмір: не менший за `min`, але разом з рамкою не більший за робочу область.
+fn clip((w, h): (u32, u32), screen: &Screen, sizes: Sizes) -> (u32, u32) {
+    let area = screen.area;
+    let (min_w, min_h) = physical(sizes.min, screen.scale);
+    let (frame_w, frame_h) = physical(sizes.frame, screen.scale);
+    (w.max(min_w).min(area.w.saturating_sub(frame_w)), h.max(min_h).min(area.h.saturating_sub(frame_h)))
 }
 
 pub fn physical((w, h): (f64, f64), scale: f64) -> (u32, u32) {
@@ -97,9 +116,9 @@ pub fn screen_at(rect: Rect, screens: &[Screen]) -> Option<&Screen> {
         .or_else(|| screens.first())
 }
 
-/// Посуває `rect` у робочу область `screen` (і зменшує, якщо не влазить).
+/// Посуває `rect` у робочу область `screen`; якщо не влазить – зменшує й ставить по центру.
 pub fn keep_inside(rect: Rect, screen: &Screen) -> Rect {
-    fit(rect, screen, Sizes { default: (0.0, 0.0), min: (0.0, 0.0) })
+    fit(rect, screen, Sizes { default: (0.0, 0.0), min: (0.0, 0.0), frame: (0.0, 0.0) })
 }
 
 /// Де відкрити міні-плеєр. `wanted`: `"same"` – монітор головного вікна `main`,
@@ -155,7 +174,9 @@ pub fn save(path: &Path, saved: &Saved) {
 mod tests {
     use super::*;
 
-    const SIZES: Sizes = Sizes { default: (1240.0, 800.0), min: (400.0, 560.0) };
+    const SIZES: Sizes = Sizes { default: (1240.0, 800.0), min: (400.0, 560.0), frame: (0.0, 0.0) };
+    /// Рамка Windows 10/11 при 100 %: по 8 px з боків і знизу, заголовок 31 px.
+    const FRAMED: Sizes = Sizes { frame: (16.0, 39.0), ..SIZES };
 
     fn screens() -> Vec<Screen> {
         vec![
@@ -179,9 +200,27 @@ mod tests {
     }
 
     #[test]
-    fn partly_offscreen_is_pulled_back_and_clipped() {
+    fn partly_offscreen_is_pulled_back() {
+        let saved = Rect { x: 1200, y: -50, w: 1240, h: 800 };
+        assert_eq!(choose(Some(saved), &screens(), "", SIZES), Some(Rect { x: 680, y: 0, w: 1240, h: 800 }));
+    }
+
+    #[test]
+    fn larger_than_monitor_is_clipped_and_centered() {
         let saved = Rect { x: 1200, y: -50, w: 1240, h: 1200 };
-        assert_eq!(choose(Some(saved), &screens(), "", SIZES), Some(Rect { x: 680, y: 0, w: 1240, h: 1040 }));
+        assert_eq!(choose(Some(saved), &screens(), "", SIZES), Some(Rect { x: 340, y: 0, w: 1240, h: 1040 }));
+    }
+
+    #[test]
+    fn frame_counts_toward_the_work_area() {
+        // Геометрія розгорнутого вікна, записана як звичайна: разом з рамкою – рівно робоча область.
+        let maximized = Rect { x: -8, y: -8, w: 1920, h: 1009 };
+        assert_eq!(choose(Some(maximized), &screens(), "", FRAMED), Some(Rect { x: 0, y: 0, w: 1904, h: 1001 }));
+        // Ноутбук 1366×768 з панеллю задач: стандартний розмір нижчий, по центру.
+        let laptop = vec![Screen { name: "a".into(), area: Rect { x: 0, y: 0, w: 1366, h: 728 }, scale: 1.0, primary: true }];
+        assert_eq!(choose(None, &laptop, "", FRAMED), Some(Rect { x: 55, y: 0, w: 1240, h: 689 }));
+        // 150 %: і розмір, і рамка – у пікселях цього монітора.
+        assert_eq!(choose(None, &screens(), "\\\\.\\DISPLAY2", FRAMED), Some(Rect { x: 2258, y: 70, w: 1860, h: 1200 }));
     }
 
     #[test]

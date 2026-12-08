@@ -331,6 +331,7 @@ Release files are signed with Ed25519 (`<file>.sig`, raw 64-byte signature made 
 - Mini player opens on the same monitor as Nota and is never cut off on scaled (125–175 %) or mixed-DPI monitors; its spot is remembered and kept inside the screen. New settings: which monitor the mini player opens on, and whether the main window hides while it is open.
 - Songs from search and from song shelves on Home (e.g. song mixes) play the clicked song followed by a mix from it, like YouTube Music, instead of queueing the whole list; albums, playlists, library and artist top songs still play in order.
 - Full-screen lyrics drop the spectrum visualizer and the bass pulse: the blurred cover background just drifts slowly, and the engine page no longer samples audio levels.
+- Main window: maximizing no longer overwrites the remembered normal size, and a window that does not fit its monitor (title bar and borders included) opens shrunk to the work area and centered.
 
 **v0.5.0**
 
