@@ -388,17 +388,12 @@ pub(crate) fn advance(app: &AppHandle, auto: bool) {
     }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        let result = engine_call(&handle, "radio", vec![Value::from(last_id)]).await;
+        let tracks = radio_tracks(&handle, last_id).await;
         let shared = handle.state::<Shared>();
-        let tracks: Vec<Track> = result
-            .ok()
-            .and_then(|v| v.get("tracks").cloned())
-            .and_then(|v| serde_json::from_value::<Vec<Track>>(v).ok())
-            .unwrap_or_default();
         let started = {
             let mut pb = shared.playback.locked();
             pb.radio_pending = false;
-            pb.append_and_jump(without_recent(&shared, tracks))
+            pb.append_and_jump(tracks)
         };
         if started {
             load_current(&handle);
@@ -406,6 +401,17 @@ pub(crate) fn advance(app: &AppHandle, auto: bool) {
             stop_playback(&handle);
         }
     });
+}
+
+/// Мікс YouTube Music від треку (без нещодавно чутого, якщо лишається з чого вибрати).
+pub(crate) async fn radio_tracks(app: &AppHandle, seed: String) -> Vec<Track> {
+    let tracks: Vec<Track> = engine_call(app, "radio", vec![Value::from(seed)])
+        .await
+        .ok()
+        .and_then(|v| v.get("tracks").cloned())
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    without_recent(&app.state::<Shared>(), tracks)
 }
 
 pub(crate) fn go_previous(app: &AppHandle) {

@@ -23,8 +23,10 @@ function artistLinks(track) {
   return nodes;
 }
 
-function trackRow(track, list, index, { numbered = false } = {}) {
+// radio: клік по пісні грає її й мікс від неї (пошук, полиці головної), інакше – весь перелік по черзі.
+function trackRow(track, list, index, { numbered = false, radio = false } = {}) {
   const artistNodes = artistLinks(track);
+  const play = () => (radio ? playRadio(track) : playTracks(list, index));
 
   const row = h(
     "div",
@@ -33,12 +35,12 @@ function trackRow(track, list, index, { numbered = false } = {}) {
       "data-video": track.videoId,
       role: "button",
       tabindex: "0",
-      ondblclick: () => playTracks(list, index),
+      ondblclick: play,
       onclick: (event) => {
-        if (event.detail === 1 && event.target.closest(".track-num, .track-art")) playTracks(list, index);
+        if (event.detail === 1 && event.target.closest(".track-num, .track-art")) play();
       },
       onkeydown: (event) => {
-        if (event.key === "Enter") playTracks(list, index);
+        if (event.key === "Enter") play();
       },
     },
     h("div", { class: "track-num", text: numbered ? String(index + 1) : "" }),
@@ -190,10 +192,10 @@ function section(title, body, extra) {
   );
 }
 
-function renderSection(data, { asGrid = false, numbered = false } = {}) {
+function renderSection(data, { asGrid = false, numbered = false, radio = false } = {}) {
   const tracks = data.items.filter((item) => item.type === "track");
   if (tracks.length && tracks.length >= data.items.length / 2 && tracks.some((t) => t.duration || t.album)) {
-    return section(data.title, trackList(tracks, { numbered }));
+    return section(data.title, trackList(tracks, { numbered, radio }));
   }
   const cards = data.items.map((item) => card(item, data.items));
   return section(data.title, h("div", { class: asGrid ? "grid" : "shelf" }, cards));

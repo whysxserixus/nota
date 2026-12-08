@@ -170,13 +170,15 @@ const position = () => {
   return player.duration ? Math.min(p, player.duration) : p;
 };
 
-const playTracks = (tracks, start = 0) => {
+// radio: грає лише обраний трек, а далі – мікс від нього (як клік по пісні в пошуку YouTube Music).
+const playTracks = (tracks, start = 0, { radio = false } = {}) => {
   const playable = tracks.filter((t) => (t.type || "track") === "track" && !t.unavailable);
   if (!playable.length) return toast(t("Тут немає треків, які можна ввімкнути"));
   const wanted = tracks[start];
   const index = Math.max(0, playable.indexOf(wanted));
-  return invoke("play_tracks", { tracks: playable, start: index }).catch(() => {});
+  return invoke("play_tracks", { tracks: playable, start: index, radio }).catch(() => {});
 };
+const playRadio = (track) => playTracks([track], 0, { radio: true });
 const control = (action, value) => invoke("control", { action, value: value ?? null }).catch(() => {});
 const addToQueue = (tracks, next) =>
   invoke("queue_add", { tracks, next })
@@ -186,15 +188,6 @@ const addToQueue = (tracks, next) =>
       else toast(next ? t("Зіграє наступним") : t("Додано в чергу"));
     })
     .catch(() => {});
-async function playRadio(track) {
-  if (currentId() === track.videoId) await invoke("queue_clear");
-  else await playTracks([track], 0);
-  try {
-    const data = await yt("radio", track.videoId);
-    const similar = await withoutRecent((data.tracks || []).filter((t) => t.videoId !== track.videoId));
-    if (similar.length && currentId() === track.videoId) await invoke("queue_add", { tracks: similar, next: false });
-  } catch (_) {}
-}
 
 async function withoutRecent(tracks) {
   try {
@@ -393,7 +386,7 @@ async function playCollection(item, shuffle = false) {
     let tracks = data.sections.flatMap((s) => s.items).filter((t) => t.type === "track" && !t.unavailable);
     if (!tracks.length) return toast(t("Тут немає треків, які можна ввімкнути"));
     if (shuffle) tracks = shuffled(tracks);
-    await invoke("play_tracks", { tracks, start: 0 });
+    await invoke("play_tracks", { tracks, start: 0, radio: false });
   } catch (error) {
     toast(String(error));
   }

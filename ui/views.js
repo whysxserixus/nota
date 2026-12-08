@@ -216,7 +216,7 @@ const VIEWS = {
     }
     siteSections = siteSections.map((s) => (s.items.every((i) => i.type !== "track") ? { ...s, items: shuffled(s.items) } : s));
     siteSections = [...siteSections.slice(0, 2), ...shuffled(siteSections.slice(2))];
-    const sections = siteSections.map((s) => renderSection(s));
+    const sections = siteSections.map((s) => renderSection(s, { radio: true }));
     const extra = radios.slice(0, 2).map(({ seed, tracks }) => {
       const items = tracks.slice(0, 12);
       return section(t("Бо ти слухав «{title}»", { title: seed.title }), h("div", { class: "shelf" }, items.map((item) => card(item, items))));
@@ -249,7 +249,7 @@ const VIEWS = {
     }
     const data = await yt("search", query);
     const nodes = [h("h1", { text: `«${query}»` })];
-    if (data.tracks.length) nodes.push(section(t("Треки"), trackList(data.tracks.slice(0, 30))));
+    if (data.tracks.length) nodes.push(section(t("Треки"), trackList(data.tracks.slice(0, 30), { radio: true })));
     if (data.artists.length) nodes.push(section(t("Виконавці"), h("div", { class: "shelf" }, data.artists.map((item) => card(item, data.artists)))));
     if (data.albums.length) nodes.push(section(t("Альбоми"), h("div", { class: "shelf" }, data.albums.map((item) => card(item, data.albums)))));
     if (data.playlists.length) nodes.push(section(t("Плейлисти"), h("div", { class: "shelf" }, data.playlists.map((item) => card(item, data.playlists)))));

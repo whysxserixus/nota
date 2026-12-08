@@ -192,14 +192,18 @@ impl Playback {
         count
     }
 
-    pub fn append_and_jump(&mut self, tracks: Vec<Track>) -> bool {
-        let known: std::collections::HashSet<String> =
-            self.queue.iter().map(|t| t.video_id.clone()).collect();
-        let fresh: Vec<Track> = clean(tracks)
+    /// Нові для черги треки (без повторів), скільки влазить до `QUEUE_LIMIT`.
+    fn fresh(&self, tracks: Vec<Track>) -> Vec<Track> {
+        let known: std::collections::HashSet<&str> = self.queue.iter().map(|t| t.video_id.as_str()).collect();
+        clean(tracks)
             .into_iter()
-            .filter(|t| !known.contains(&t.video_id))
+            .filter(|t| !known.contains(t.video_id.as_str()))
             .take(QUEUE_LIMIT.saturating_sub(self.queue.len()))
-            .collect();
+            .collect()
+    }
+
+    pub fn append_and_jump(&mut self, tracks: Vec<Track>) -> bool {
+        let fresh = self.fresh(tracks);
         if fresh.is_empty() {
             return false;
         }
@@ -210,6 +214,30 @@ impl Playback {
         self.queue.extend(fresh);
         self.revision += 1;
         true
+    }
+
+    /// Радіо від треку: у черзі лишається тільки `seed`. Якщо він уже грає, його не
+    /// перезапускаємо; повертає, чи треба вантажити трек.
+    pub fn seed_radio(&mut self, seed: Track) -> bool {
+        if self.current().is_some_and(|t| t.video_id == seed.video_id) {
+            self.keep_only_current();
+            return false;
+        }
+        self.replace(vec![seed], 0)
+    }
+
+    /// Дописує треки радіо в кінець, поки `seed` ще грає (інакше користувач уже ввімкнув інше).
+    pub fn append_radio(&mut self, seed: &str, tracks: Vec<Track>) -> usize {
+        if self.current().is_none_or(|t| t.video_id != seed) {
+            return 0;
+        }
+        let fresh = self.fresh(tracks);
+        let count = fresh.len();
+        if count > 0 {
+            self.queue.extend(fresh);
+            self.revision += 1;
+        }
+        count
     }
 
     pub fn jump(&mut self, index: usize) -> bool {
@@ -449,6 +477,26 @@ mod tests {
         assert_eq!(current(&pb), "c");
         assert_eq!(pb.queue.len(), 4);
         assert!(!pb.append_and_jump(vec![track("a")]));
+    }
+
+    #[test]
+    fn radio_from_track_keeps_only_seed_then_appends_mix() {
+        let mut pb = playback(&["a", "b", "c"], 0);
+        assert!(pb.seed_radio(track("x")));
+        let ids = |pb: &Playback| pb.queue.iter().map(|t| t.video_id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&pb), ["x"]);
+        assert_eq!(pb.append_radio("x", vec![track("x"), track("m1"), track("m2")]), 2);
+        assert_eq!(ids(&pb), ["x", "m1", "m2"]);
+        assert_eq!(current(&pb), "x");
+
+        // Той самий трек уже грає: не перезапускаємо, лише відкидаємо решту черги.
+        assert!(pb.go_next(false));
+        assert!(!pb.seed_radio(track("m1")));
+        assert_eq!(ids(&pb), ["m1"]);
+
+        // Поки радіо вантажилось, користувач увімкнув інше – запізнілі треки не дописуємо.
+        assert_eq!(pb.append_radio("x", vec![track("m3")]), 0);
+        assert_eq!(ids(&pb), ["m1"]);
     }
 
     #[test]

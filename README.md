@@ -327,6 +327,7 @@ Release files are signed with Ed25519 (`<file>.sig`, raw 64-byte signature made 
 - Listen along: share a link, friends with Nota play the same track in sync; host controls play, pause and seek, guests keep their own volume. `nota://listen/…` deep links, a landing page served by the relay for people without Nota, a "Listen along" button in the Discord status, optional automatic room while music plays. Relay in `relay/` (Cloudflare Worker, free plan).
 - Lighter in the background: hidden and minimized windows stop drawing, the mini player is created only when first opened, the hidden engine page skips covers, fonts and telemetry, and after 15 minutes on pause with every window hidden the engine page is unloaded (about 130 MB) until the next play action – media keys keep working while it sleeps.
 - Mini player opens on the same monitor as Nota and is never cut off on scaled (125–175 %) or mixed-DPI monitors; its spot is remembered and kept inside the screen. New settings: which monitor the mini player opens on, and whether the main window hides while it is open.
+- Songs from search and from song shelves on Home (e.g. song mixes) play the clicked song followed by a mix from it, like YouTube Music, instead of queueing the whole list; albums, playlists, library and artist top songs still play in order.
 
 **v0.5.0**
 

@@ -118,13 +118,33 @@ pub(crate) fn eq_set(app: AppHandle, shared: State<'_, Shared>, preset: String) 
     Ok(())
 }
 
+/// `radio`: грає лише `tracks[start]`, а далі – мікс YouTube Music від нього (як клік по пісні
+/// в пошуку чи на головній YTM). Інакше – весь перелік по черзі (альбом, плейлист…).
 #[tauri::command]
-pub(crate) fn play_tracks(app: AppHandle, shared: State<'_, Shared>, tracks: Vec<Track>, start: usize) {
+pub(crate) fn play_tracks(app: AppHandle, shared: State<'_, Shared>, tracks: Vec<Track>, start: usize, radio: bool) {
     listen::leave_guest(&app);
-    let ok = shared.playback.locked().replace(tracks, start);
-    if ok {
-        load_current(&app);
+    if !radio {
+        if shared.playback.locked().replace(tracks, start) {
+            load_current(&app);
+        }
+        return;
     }
+    let Some(seed) = tracks.into_iter().nth(start) else { return };
+    let seed_id = seed.video_id.clone();
+    if shared.playback.locked().seed_radio(seed) {
+        load_current(&app);
+    } else {
+        emit_queue(&app);
+        emit_player(&app);
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let tracks = radio_tracks(&handle, seed_id.clone()).await;
+        if handle.state::<Shared>().playback.locked().append_radio(&seed_id, tracks) > 0 {
+            emit_queue(&handle);
+            emit_player(&handle);
+        }
+    });
 }
 
 #[derive(Serialize)]
@@ -411,7 +431,7 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
     match command {
         "yt" => yt(app.clone(), arg(&args, "method")?, arg(&args, "args")?).await,
         "play_tracks" => {
-            play_tracks(app.clone(), app.state(), arg(&args, "tracks")?, arg(&args, "start")?);
+            play_tracks(app.clone(), app.state(), arg(&args, "tracks")?, arg(&args, "start")?, arg(&args, "radio")?);
             Ok(Value::Null)
         }
         "queue_add" => serde_json::to_value(queue_add(app.clone(), app.state(), arg(&args, "tracks")?, arg(&args, "next")?))
