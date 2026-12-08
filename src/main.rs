@@ -258,6 +258,7 @@ fn main() {
             resume_set,
             monitors_get,
             monitor_set,
+            mini_hides_main_set,
             pair_answer,
             translate_lyrics,
             wrapped,
@@ -350,12 +351,20 @@ fn main() {
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
-                if window.label() == "main" {
-                    save_window(window.app_handle());
+                match window.label() {
+                    "main" => {
+                        save_window(window.app_handle());
+                        let _ = window.hide();
+                    }
+                    "mini" => hide_mini(window.app_handle()),
+                    _ => {
+                        let _ = window.hide();
+                    }
                 }
-                let _ = window.hide();
             }
             WindowEvent::Moved(_) | WindowEvent::Resized(_) if window.label() == "main" => remember_main(window),
+            WindowEvent::Moved(_) if window.label() == "mini" => remember_mini(window),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } if window.label() == "mini" => mini_scale_changed(window, *scale_factor),
             _ => {}
         })
         .run(tauri::generate_context!())

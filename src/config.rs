@@ -60,6 +60,10 @@ pub struct Config {
     pub shuffle: bool,
     pub repeat: String,
     pub mini_always_on_top: bool,
+    /// Монітор міні-плеєра: `"same"` – де головне вікно, `""` – де міні-плеєр стояв востаннє, інакше ім'я монітора.
+    pub mini_monitor: String,
+    /// Ховати головне вікно, поки відкрито міні-плеєр.
+    pub mini_hides_main: bool,
     pub user_agent: String,
     pub hotkeys: Hotkeys,
     pub remote_port: u16,
@@ -95,6 +99,8 @@ impl Default for Config {
             shuffle: false,
             repeat: "off".into(),
             mini_always_on_top: true,
+            mini_monitor: "same".into(),
+            mini_hides_main: false,
             user_agent: String::new(),
             hotkeys: Hotkeys::default(),
             remote_port: 7710,

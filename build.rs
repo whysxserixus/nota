@@ -33,6 +33,7 @@ fn main() {
             "recent_tracks",
             "monitors_get",
             "monitor_set",
+            "mini_hides_main_set",
             "pair_answer",
             "translate_lyrics",
             "wrapped",

@@ -73,18 +73,23 @@ async function pickCrossfade(seconds) {
   }
 }
 function renderMonitors(view) {
-  $("monitor-choice").closest(".monitor-setting").hidden = view.monitors.length < 2;
-  const options = [["", t("Де закрив")], ...view.monitors.map((m) => [m.id, m.primary ? t("{label} (основний)", { label: m.label }) : m.label])];
-  $("monitor-choice").replaceChildren(chips(options, view.selected, (id) => pickMonitor(id, view)));
+  for (const row of document.querySelectorAll(".monitor-setting")) row.hidden = view.monitors.length < 2;
+  const screens = view.monitors.map((m) => [m.id, m.primary ? t("{label} (основний)", { label: m.label }) : m.label]);
+  $("monitor-choice").replaceChildren(chips([["", t("Де закрив")], ...screens], view.selected, (id) => pickMonitor(id, false, view)));
+  $("mini-monitor-choice").replaceChildren(chips([["same", t("Як Nota")], ["", t("Де закрив")], ...screens], view.mini, (id) => pickMonitor(id, true, view)));
+  $("mini-hides-main").checked = view.miniHidesMain;
 }
-async function pickMonitor(id, view) {
+async function pickMonitor(id, mini, view) {
   try {
-    await invoke("monitor_set", { id });
-    renderMonitors({ ...view, selected: id });
+    await invoke("monitor_set", { id, mini });
+    renderMonitors(mini ? { ...view, mini: id } : { ...view, selected: id });
   } catch (error) {
     toast(String(error));
   }
 }
+$("mini-hides-main").addEventListener("change", (event) => {
+  invoke("mini_hides_main_set", { on: event.target.checked }).catch((error) => toast(String(error)));
+});
 const LANGUAGES = () => [
   ["", t("Як у системі")],
   ["uk", "Українська"],
@@ -134,7 +139,8 @@ async function loadSettings() {
   try {
     renderMonitors(await invoke("monitors_get"));
   } catch (_) {
-    $("monitor-choice").closest(".monitor-setting").hidden = true;
+    for (const row of document.querySelectorAll(".monitor-setting")) row.hidden = true;
+    $("mini-hides-main").closest(".switch-row").hidden = true;
   }
 }
 const closeSettings = () => hideAnimated($("settings-dialog"));

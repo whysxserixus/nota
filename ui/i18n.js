@@ -283,6 +283,11 @@
     "Черга, трек і позиція після запуску Nota": ["Queue, track and position after Nota starts", "Очередь, трек и позиция после запуска Nota"],
     "Відкривати на моніторі": ["Open on monitor", "Открывать на мониторе"],
     "«Де закрив» – там само, де Nota була востаннє; якщо монітора нема – на основному": ["“Last used” – where Nota was last time; if that monitor is gone – on the primary one", "«Где закрыл» – там же, где Nota была в последний раз; если монитора нет – на основном"],
+    "Відкривати міні-плеєр на моніторі": ["Open mini player on monitor", "Открывать мини-плеер на мониторе"],
+    "«Як Nota» – на тому ж моніторі, що й головне вікно; «Де закрив» – там, де міні-плеєр був востаннє": ["“Same as Nota” – on the monitor with the main window; “Last used” – where the mini player was last time", "«Как Nota» – на том же мониторе, что и главное окно; «Где закрыл» – там, где мини-плеер был в последний раз"],
+    "Як Nota": ["Same as Nota", "Как Nota"],
+    "Ховати головне вікно, коли відкрито міні-плеєр": ["Hide the main window while the mini player is open", "Скрывать главное окно, когда открыт мини-плеер"],
+    "Після закриття міні-плеєра Nota повернеться": ["Nota comes back when you close the mini player", "После закрытия мини-плеера Nota вернётся"],
     "Мова": ["Language", "Язык"],
     "Інтерфейс, трей і повідомлення": ["Interface, tray and messages", "Интерфейс, трей и сообщения"],
 

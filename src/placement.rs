@@ -24,6 +24,8 @@ impl Rect {
 pub struct Saved {
     pub rect: Option<Rect>,
     pub maximized: bool,
+    /// Де востаннє стояв міні-плеєр (фізичні пікселі).
+    pub mini: Option<Rect>,
 }
 
 #[derive(Clone, Debug)]
@@ -81,9 +83,54 @@ fn fit(rect: Rect, screen: &Screen, sizes: Sizes) -> Rect {
     Rect { x, y, w, h }
 }
 
-fn physical((w, h): (f64, f64), scale: f64) -> (u32, u32) {
+pub fn physical((w, h): (f64, f64), scale: f64) -> (u32, u32) {
     let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
     ((w * scale).round() as u32, (h * scale).round() as u32)
+}
+
+/// Монітор, на якому центр `rect`; якщо такого нема – основний.
+pub fn screen_at(rect: Rect, screens: &[Screen]) -> Option<&Screen> {
+    screens
+        .iter()
+        .find(|s| s.area.contains(rect.center()))
+        .or_else(|| screens.iter().find(|s| s.primary))
+        .or_else(|| screens.first())
+}
+
+/// Посуває `rect` у робочу область `screen` (і зменшує, якщо не влазить).
+pub fn keep_inside(rect: Rect, screen: &Screen) -> Rect {
+    fit(rect, screen, Sizes { default: (0.0, 0.0), min: (0.0, 0.0) })
+}
+
+/// Де відкрити міні-плеєр. `wanted`: `"same"` – монітор головного вікна `main`,
+/// `""` – де міні-плеєр стояв востаннє, інакше ім'я монітора. `size` і `margin` – логічні
+/// пікселі: розмір рахується в масштабі цільового монітора, тож вікно не обрізається.
+pub fn choose_mini(saved: Option<Rect>, main: Option<Rect>, screens: &[Screen], wanted: &str, size: (f64, f64), margin: f64) -> Option<Rect> {
+    let home = |rect: Rect| screens.iter().find(|s| s.area.contains(rect.center()));
+    let beside_main = || match main {
+        Some(rect) => screen_at(rect, screens),
+        None => screens.iter().find(|s| s.primary).or_else(|| screens.first()),
+    };
+    let screen = match wanted {
+        "same" => beside_main()?,
+        "" => saved.and_then(home).or_else(beside_main)?,
+        name => screens.iter().find(|s| s.name == name).or_else(beside_main)?,
+    };
+    let (w, h) = physical(size, screen.scale);
+    let rect = match saved.filter(|rect| home(*rect).is_some_and(|s| s.name == screen.name)) {
+        Some(rect) => Rect { w, h, ..rect },
+        None => {
+            let gap = (margin * screen.scale).round() as i64;
+            let area = screen.area;
+            Rect {
+                x: (area.x as i64 + area.w as i64 - w as i64 - gap) as i32,
+                y: (area.y as i64 + area.h as i64 - h as i64 - gap) as i32,
+                w,
+                h,
+            }
+        }
+    };
+    Some(keep_inside(rect, screen))
 }
 
 pub fn load(path: &Path) -> Saved {
@@ -158,5 +205,49 @@ mod tests {
     fn first_run_uses_default_size_scaled_to_monitor() {
         let rect = choose(None, &screens(), "\\\\.\\DISPLAY2", SIZES).unwrap();
         assert_eq!((rect.w, rect.h), (1860, 1200));
+    }
+
+    const MINI: (f64, f64) = (440.0, 148.0);
+    const ON_1: Rect = Rect { x: 100, y: 100, w: 1240, h: 800 };
+    const ON_2: Rect = Rect { x: 2100, y: 100, w: 1500, h: 1000 };
+
+    #[test]
+    fn mini_follows_main_window_and_scales_to_its_monitor() {
+        let s = screens();
+        assert_eq!(choose_mini(None, Some(ON_1), &s, "same", MINI, 24.0), Some(Rect { x: 1456, y: 868, w: 440, h: 148 }));
+        assert_eq!(choose_mini(None, Some(ON_2), &s, "same", MINI, 24.0), Some(Rect { x: 4480 - 660 - 36, y: 1400 - 222 - 36, w: 660, h: 222 }));
+        assert_eq!(choose_mini(None, None, &s, "same", MINI, 24.0), Some(Rect { x: 1456, y: 868, w: 440, h: 148 }));
+    }
+
+    #[test]
+    fn mini_keeps_its_spot_only_on_the_target_monitor() {
+        let s = screens();
+        let spot = Rect { x: 300, y: 200, w: 440, h: 148 };
+        assert_eq!(choose_mini(Some(spot), Some(ON_1), &s, "same", MINI, 24.0), Some(spot));
+        assert_eq!(choose_mini(Some(spot), Some(ON_2), &s, "same", MINI, 24.0), Some(Rect { x: 3784, y: 1142, w: 660, h: 222 }));
+        assert_eq!(choose_mini(Some(spot), Some(ON_2), &s, "", MINI, 24.0), Some(spot));
+    }
+
+    #[test]
+    fn mini_on_chosen_or_missing_monitor() {
+        let s = screens();
+        assert_eq!(choose_mini(None, Some(ON_1), &s, "\\\\.\\DISPLAY2", MINI, 24.0), Some(Rect { x: 3784, y: 1142, w: 660, h: 222 }));
+        assert_eq!(choose_mini(None, Some(ON_1), &s, "\\\\.\\DISPLAY9", MINI, 24.0), Some(Rect { x: 1456, y: 868, w: 440, h: 148 }));
+        let gone = Rect { x: 5000, y: 100, w: 440, h: 148 };
+        assert_eq!(choose_mini(Some(gone), Some(ON_2), &s, "", MINI, 24.0), Some(Rect { x: 3784, y: 1142, w: 660, h: 222 }));
+    }
+
+    #[test]
+    fn mini_saved_spot_is_clamped_to_work_area_at_new_scale() {
+        // Збережено при 100 %, а монітор тепер 150 %: вікно росте й не вилазить за низ і правий край.
+        let saved = Rect { x: 4200, y: 1300, w: 440, h: 148 };
+        assert_eq!(choose_mini(Some(saved), None, &screens(), "", MINI, 24.0), Some(Rect { x: 4480 - 660, y: 1400 - 222, w: 660, h: 222 }));
+    }
+
+    #[test]
+    fn keep_inside_pulls_window_back_onto_screen() {
+        let s = &screens()[0];
+        assert_eq!(keep_inside(Rect { x: -50, y: 1000, w: 440, h: 560 }, s), Rect { x: 0, y: 480, w: 440, h: 560 });
+        assert_eq!(keep_inside(Rect { x: 10, y: 10, w: 3000, h: 2000 }, s), Rect { x: 0, y: 0, w: 1920, h: 1040 });
     }
 }

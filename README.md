@@ -213,6 +213,8 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
   "shuffle": false,
   "repeat": "off",
   "mini_always_on_top": true,
+  "mini_monitor": "same",
+  "mini_hides_main": false,
   "user_agent": "",
   "hotkeys": {
     "play_pause": "Ctrl+Alt+P",
@@ -242,6 +244,9 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 | `private_mode` | No Discord status and no Last.fm while `true`. |
 | `autoplay_radio` | Add similar tracks when the queue ends. |
 | `volume`, `shuffle`, `repeat` | Updated by Nota itself. |
+| `mini_always_on_top` | Keep the mini player above other windows. |
+| `mini_monitor` | Monitor for the mini player: `same` – the one with the main window (or where it was last, if hidden), `""` – where the mini player was last, or a monitor name like `\\.\DISPLAY2`. |
+| `mini_hides_main` | Hide the main window while the mini player is open; it comes back when the mini player closes. |
 | `user_agent` | Custom User-Agent for the YouTube Music window – a fallback if Google refuses the sign-in, e.g. a regular Firefox User-Agent. |
 | `hotkeys` | Global hotkeys; an empty string disables one. |
 | `remote_port` | Phone remote port; `0` disables the remote. |
@@ -314,6 +319,7 @@ Release files are signed with Ed25519 (`<file>.sig`, raw 64-byte signature made 
 **Unreleased**
 
 - Listen along: share a link, friends with Nota play the same track in sync; host controls play, pause and seek, guests keep their own volume. `nota://listen/…` deep links, a landing page for people without Nota, a "Listen along" button in the Discord status. Relay in `relay/` (Cloudflare Worker, free plan).
+- Mini player opens on the same monitor as Nota and is never cut off on scaled (125–175 %) or mixed-DPI monitors; its spot is remembered and kept inside the screen. New settings: which monitor the mini player opens on, and whether the main window hides while it is open.
 
 **v0.5.0**
 

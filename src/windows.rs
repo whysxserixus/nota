@@ -5,6 +5,12 @@ use crate::*;
 const MINI_W: f64 = 440.0;
 const MINI_H: f64 = 148.0;
 const MINI_H_EXPANDED: f64 = 560.0;
+/// Відступ міні-плеєра від країв робочої області (логічні пікселі).
+const MINI_MARGIN: f64 = 24.0;
+/// Чи розгорнуто текст у міні-плеєрі (від нього залежить висота вікна).
+static MINI_EXPANDED: AtomicBool = AtomicBool::new(false);
+/// Головне вікно сховане саме через відкриття міні-плеєра – повернути, коли міні-плеєр закриють.
+static MAIN_HIDDEN_BY_MINI: AtomicBool = AtomicBool::new(false);
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
 --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
 --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --enable-blink-features=AudioVideoTracks";
@@ -18,26 +24,24 @@ pub(crate) fn toggle_mini_player(app: AppHandle) {
 
 #[tauri::command]
 pub(crate) fn mini_set_expanded(window: WebviewWindow, expanded: bool) {
-    let target = if expanded { MINI_H_EXPANDED } else { MINI_H };
-    let scale = window.scale_factor().unwrap_or(1.0);
-    let before = (window.outer_position(), window.outer_size());
-    let _ = window.set_size(LogicalSize::new(MINI_W, target));
-    if let (Ok(pos), Ok(size)) = before {
-        let delta = (target * scale).round() as i32 - size.height as i32;
-        let top = window
-            .current_monitor()
-            .ok()
-            .flatten()
-            .map(|m| m.position().y)
-            .unwrap_or(0);
-        let y = (pos.y - delta).max(top);
-        let _ = window.set_position(PhysicalPosition::new(pos.x, y));
-    }
+    MINI_EXPANDED.store(expanded, Ordering::Relaxed);
+    let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) else {
+        let _ = window.set_size(LogicalSize::new(MINI_W, mini_size().1));
+        return;
+    };
+    let (w, h) = placement::physical(mini_size(), window.scale_factor().unwrap_or(1.0));
+    let now = placement::Rect { x: pos.x, y: pos.y, w: size.width, h: size.height };
+    // Низ лишається на місці: текст розгортається вгору.
+    let rect = placement::Rect { x: pos.x, y: pos.y + size.height as i32 - h as i32, w, h };
+    let screens = screens(&window);
+    let rect = placement::screen_at(now, &screens).map_or(rect, |screen| placement::keep_inside(rect, screen));
+    let _ = window.set_position(PhysicalPosition::new(rect.x, rect.y));
+    let _ = window.set_size(PhysicalSize::new(rect.w, rect.h));
 }
 
 #[tauri::command]
-pub(crate) fn mini_hide(window: WebviewWindow) {
-    let _ = window.hide();
+pub(crate) fn mini_hide(app: AppHandle) {
+    hide_mini(&app);
 }
 
 #[tauri::command]
@@ -46,6 +50,7 @@ pub(crate) fn show_main(app: AppHandle) {
 }
 
 pub(crate) fn show_main_window(app: &AppHandle) {
+    MAIN_HIDDEN_BY_MINI.store(false, Ordering::Relaxed);
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.show();
         let _ = main.unminimize();
@@ -58,11 +63,71 @@ fn toggle_mini(app: &AppHandle) {
         return;
     };
     if mini.is_visible().unwrap_or(false) {
-        let _ = mini.hide();
+        hide_mini(app);
     } else {
-        let _ = mini.show();
-        let _ = mini.set_focus();
+        open_mini(app, &mini);
     }
+}
+
+fn open_mini(app: &AppHandle, mini: &WebviewWindow) {
+    place_mini(mini);
+    let _ = mini.show();
+    // Ще раз після показу: якщо Windows змінила DPI вікна лише зараз, розмір і позиція знову точні.
+    place_mini(mini);
+    let _ = mini.set_focus();
+    if app.state::<Shared>().config.locked().mini_hides_main {
+        if let Some(main) = app.get_webview_window("main").filter(|main| main.is_visible().unwrap_or(false)) {
+            let _ = main.hide();
+            MAIN_HIDDEN_BY_MINI.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+pub(crate) fn hide_mini(app: &AppHandle) {
+    if let Some(mini) = app.get_webview_window("mini") {
+        let _ = mini.hide();
+    }
+    if MAIN_HIDDEN_BY_MINI.load(Ordering::Relaxed) {
+        show_main_window(app);
+    }
+}
+
+fn mini_size() -> (f64, f64) {
+    (MINI_W, if MINI_EXPANDED.load(Ordering::Relaxed) { MINI_H_EXPANDED } else { MINI_H })
+}
+
+/// Де головне вікно зараз (або де було востаннє, якщо згорнуте) – фізичні пікселі.
+fn main_rect(app: &AppHandle) -> Option<placement::Rect> {
+    let main = app.get_webview_window("main")?;
+    if !main.is_minimized().unwrap_or(false) {
+        if let (Ok(pos), Ok(size)) = (main.outer_position(), main.outer_size()) {
+            return Some(placement::Rect { x: pos.x, y: pos.y, w: size.width, h: size.height });
+        }
+    }
+    app.state::<Shared>().window_saved.locked().rect
+}
+
+/// Ставить міні-плеєр на потрібний монітор. Розмір – у фізичних пікселях саме цього монітора:
+/// інакше вікно, створене на моніторі з іншим масштабом, лишається замалим і обрізає вміст.
+fn place_mini(mini: &WebviewWindow) {
+    let app = mini.app_handle();
+    let shared = app.state::<Shared>();
+    let wanted = shared.config.locked().mini_monitor.clone();
+    let saved = shared.window_saved.locked().mini;
+    if let Some(rect) = placement::choose_mini(saved, main_rect(app), &screens(mini), &wanted, mini_size(), MINI_MARGIN) {
+        let _ = mini.set_position(PhysicalPosition::new(rect.x, rect.y));
+        let _ = mini.set_size(PhysicalSize::new(rect.w, rect.h));
+    }
+}
+
+/// Міні-плеєр перетягли на монітор з іншим масштабом: тримаємо його логічний розмір
+/// (сам Windows цього не робить, коли вимкнено «Показувати вміст вікна під час перетягування»).
+pub(crate) fn mini_scale_changed(window: &Window, scale: f64) {
+    let mini = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let (w, h) = placement::physical(mini_size(), scale);
+        let _ = mini.set_size(PhysicalSize::new(w, h));
+    });
 }
 
 pub(crate) fn register_hotkeys(app: &AppHandle, keys: &config::Hotkeys) {
@@ -161,8 +226,22 @@ pub(crate) fn remember_main(window: &Window) {
             }
         }
     }
-    let generation = shared.window_moves.fetch_add(1, Ordering::Relaxed) + 1;
-    let app = window.app_handle().clone();
+    save_window_later(window.app_handle());
+}
+
+pub(crate) fn remember_mini(window: &Window) {
+    if !window.is_visible().unwrap_or(false) {
+        return;
+    }
+    let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) else { return };
+    window.state::<Shared>().window_saved.locked().mini = Some(placement::Rect { x: pos.x, y: pos.y, w: size.width, h: size.height });
+    save_window_later(window.app_handle());
+}
+
+/// Пише window.json через секунду після останнього руху вікна.
+fn save_window_later(app: &AppHandle) {
+    let generation = app.state::<Shared>().window_moves.fetch_add(1, Ordering::Relaxed) + 1;
+    let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(1));
         if app.state::<Shared>().window_moves.load(Ordering::Relaxed) == generation {
@@ -187,8 +266,11 @@ pub(crate) struct MonitorInfo {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct MonitorsView {
     selected: String,
+    mini: String,
+    mini_hides_main: bool,
     monitors: Vec<MonitorInfo>,
 }
 
@@ -212,15 +294,28 @@ pub(crate) fn monitors_get(window: WebviewWindow, shared: State<'_, Shared>) -> 
             }
         })
         .collect();
-    MonitorsView { selected: shared.config.locked().window_monitor.clone(), monitors }
+    let cfg = shared.config.locked();
+    MonitorsView { selected: cfg.window_monitor.clone(), mini: cfg.mini_monitor.clone(), mini_hides_main: cfg.mini_hides_main, monitors }
 }
 
+/// `mini` – вибір монітора для міні-плеєра (`"same"`, `""` або ім'я), інакше для головного вікна.
 #[tauri::command]
-pub(crate) fn monitor_set(app: AppHandle, window: WebviewWindow, shared: State<'_, Shared>, id: String) {
+pub(crate) fn monitor_set(app: AppHandle, window: WebviewWindow, shared: State<'_, Shared>, id: String, mini: Option<bool>) {
+    let mini = mini.unwrap_or(false);
     {
         let mut cfg = shared.config.locked();
-        cfg.window_monitor = id.clone();
+        if mini {
+            cfg.mini_monitor = id.clone();
+        } else {
+            cfg.window_monitor = id.clone();
+        }
         config::save(&app, &cfg);
+    }
+    if mini {
+        if let Some(mini) = app.get_webview_window("mini").filter(|w| w.is_visible().unwrap_or(false)) {
+            place_mini(&mini);
+        }
+        return;
     }
     if id.is_empty() {
         return;
@@ -233,6 +328,13 @@ pub(crate) fn monitor_set(app: AppHandle, window: WebviewWindow, shared: State<'
     if maximized {
         let _ = window.maximize();
     }
+}
+
+#[tauri::command]
+pub(crate) fn mini_hides_main_set(app: AppHandle, shared: State<'_, Shared>, on: bool) {
+    let mut cfg = shared.config.locked();
+    cfg.mini_hides_main = on;
+    config::save(&app, &cfg);
 }
 
 pub(crate) fn build_engine_window(app: &AppHandle, cfg: &config::Config) -> tauri::Result<()> {
@@ -254,8 +356,9 @@ pub(crate) fn build_engine_window(app: &AppHandle, cfg: &config::Config) -> taur
     Ok(())
 }
 
+/// Позицію й розмір у пікселях монітора ставить `place_mini` при кожному відкритті.
 pub(crate) fn build_mini_window(app: &AppHandle, cfg: &config::Config) -> tauri::Result<()> {
-    let mini = WebviewWindowBuilder::new(app, "mini", WebviewUrl::App("mini.html".into()))
+    WebviewWindowBuilder::new(app, "mini", WebviewUrl::App("mini.html".into()))
         .title(tr("Nota – міні-плеєр"))
         .inner_size(MINI_W, MINI_H)
         .resizable(false)
@@ -269,15 +372,6 @@ pub(crate) fn build_mini_window(app: &AppHandle, cfg: &config::Config) -> tauri:
         .visible(false)
         .additional_browser_args(BROWSER_ARGS)
         .build()?;
-
-    if let Ok(Some(monitor)) = mini.primary_monitor() {
-        let scale = monitor.scale_factor();
-        let area = monitor.size();
-        let origin = monitor.position();
-        let x = origin.x + area.width as i32 - ((MINI_W + 24.0) * scale) as i32;
-        let y = origin.y + area.height as i32 - ((MINI_H + 72.0) * scale) as i32;
-        let _ = mini.set_position(PhysicalPosition::new(x, y));
-    }
     Ok(())
 }
 
