@@ -2568,7 +2568,7 @@ dependencies = [
 
 [[package]]
 name = "nota"
-version = "0.5.0"
+version = "0.5.5"
 dependencies = [
  "axum",
  "discord-rich-presence",

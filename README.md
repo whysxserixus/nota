@@ -324,17 +324,18 @@ Release files are signed with Ed25519 (`<file>.sig`, raw 64-byte signature made 
 
 ### Changelog
 
-**Unreleased**
+**v0.5.5**
 
-- Listen along: share a link, friends with Nota play the same track in sync; host controls play, pause and seek, guests keep their own volume. `nota://listen/…` deep links, a landing page served by the relay for people without Nota, a "Listen along" button in the Discord status, an automatic room while music plays (on by default, so the button is there whenever something plays and appears about a second after the track starts). While hosting, the top-bar headphones button lights up with a listener-count badge instead of a banner; guests get a compact chip above the player bar. Relay in `relay/` (Cloudflare Worker, free plan).
-- Lighter in the background: hidden and minimized windows stop drawing, the mini player is created only when first opened, the hidden engine page skips covers, fonts and telemetry, and after 15 minutes on pause with every window hidden the engine page is unloaded (about 130 MB) until the next play action – media keys keep working while it sleeps.
-- Mini player opens on the same monitor as Nota and is never cut off on scaled (125–175 %) or mixed-DPI monitors; its spot is remembered and kept inside the screen. New settings: which monitor the mini player opens on, and whether the main window hides while it is open.
-- Songs from search and from song shelves on Home (e.g. song mixes) play the clicked song followed by a mix from it, like YouTube Music, instead of queueing the whole list; albums, playlists, library and artist top songs still play in order.
-- Full-screen lyrics drop the spectrum visualizer and the bass pulse: the blurred cover background just drifts slowly, and the engine page no longer samples audio levels.
-- Main window: maximizing no longer overwrites the remembered normal size, and a remembered size that does not fit the monitor (title bar and borders included) is replaced by the default size, centered.
-- Wide windows: pages and the top bar keep to a centered 1400 px column, the top-bar buttons sit at its right edge instead of right after the search field.
-- The artist name under Now playing opens the artist page for songs from album pages too (their artist link was lost); when no link is known, it searches for the artist.
-- No lyrics for a song (not found, instrumental, error, or still searching after a second): Now playing shows the big cover with the title and buttons centered, like on the phone, and switches to the lyrics with a short fade once they arrive.
+- Listen along: share a link and friends with Nota play the same track in sync; the host controls play, pause and seek. `nota://listen/…` deep links, a "Listen along" button in the Discord status and a small relay (Cloudflare Worker) with a landing page.
+- Lower CPU and RAM use in the background: hidden windows stop drawing, the mini player is created on first use and the idle engine page is unloaded after 15 minutes on pause.
+- Mini player opens on the chosen monitor and is never cut off on scaled or mixed-DPI screens.
+- Main window keeps its normal size after maximizing, and wide windows keep content in a centered column.
+- Now playing without lyrics shows the big cover alone, centered.
+- Volume is shown in percent.
+- Songs from search and song mixes start a radio from the clicked song, like YouTube Music.
+- Update check with an "Update now" button.
+- Shelves scroll freely.
+- Removed the spectrum visualizer from full-screen lyrics.
 
 **v0.5.0**
 
