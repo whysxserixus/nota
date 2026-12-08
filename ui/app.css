@@ -598,14 +598,11 @@ svg.solid {
   overflow-x: auto;
   margin: 0 -8px;
   padding: 4px 8px 16px;
-  scroll-snap-type: x mandatory;
-  scroll-padding: 8px;
 }
 .picks-page {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px 12px;
-  scroll-snap-align: start;
 }
 .pick {
   display: flex;
@@ -669,8 +666,6 @@ svg.solid {
   overflow-x: auto;
   margin: 0 -8px;
   padding: 4px 8px 16px;
-  scroll-snap-type: x proximity;
-  scroll-padding: 8px;
 }
 .shelf::-webkit-scrollbar {
   height: 8px;
@@ -695,7 +690,6 @@ svg.solid {
   margin: -8px;
   border-radius: var(--r-xl);
   text-align: left;
-  scroll-snap-align: start;
   cursor: pointer;
   transition: background-color var(--t-effects) var(--effects);
 }
