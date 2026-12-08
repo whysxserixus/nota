@@ -1,0 +1,208 @@
+// Nota «Слухати разом» – посередник між хостом і гостями.
+// Кімната = Durable Object (SQLite-backed), з'єднання – WebSocket Hibernation API:
+// поки ніхто нічого не шле, об'єкт спить і не витрачає ліміт тривалості.
+
+import { DurableObject } from "cloudflare:workers";
+
+const MAX_GUESTS = 50;
+const MAX_MESSAGE = 4096;
+const MAX_BODY = 1024;
+// Кімната без хоста (або хост так і не підключився) живе стільки, потім зникає.
+const ROOM_TTL = 10 * 60 * 1000;
+// Відро токенів на кожне з'єднання: 10 повідомлень одразу, далі 2 на секунду.
+const BURST = 10;
+const REFILL_MS = 500;
+const STRIKES = 20;
+const CODE = /^[A-Za-z0-9_-]{22,64}$/;
+const VIDEO_ID = /^[A-Za-z0-9_-]{1,20}$/;
+// Годинник хоста після калібрування розходиться з нашим на мілісекунди; більше – не віримо.
+const CLOCK_SLACK = 10_000;
+const OPEN = 1;
+
+const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const random = (n) => b64url(crypto.getRandomValues(new Uint8Array(n)));
+const hash = async (text) => b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))));
+const text = (value, max) => (typeof value === "string" ? value.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, max) : "");
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+
+function cleanState(raw, now) {
+  if (!raw || typeof raw !== "object") return null;
+  const videoId = typeof raw.videoId === "string" ? raw.videoId : "";
+  const positionMs = Number(raw.positionMs);
+  if (!VIDEO_ID.test(videoId) || !Number.isFinite(positionMs) || positionMs < 0 || positionMs > 86_400_000) return null;
+  const sentAt = Number(raw.sentAt);
+  const cover = typeof raw.cover === "string" && raw.cover.startsWith("https://") && raw.cover.length <= 512 ? raw.cover : "";
+  return {
+    videoId,
+    title: text(raw.title, 200),
+    artist: text(raw.artist, 200),
+    cover,
+    positionMs: Math.round(positionMs),
+    playing: raw.playing === true,
+    sentAt: Number.isFinite(sentAt) && Math.abs(sentAt - now) <= CLOCK_SLACK ? Math.round(sentAt) : now,
+  };
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/rooms") {
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
+      if (Number(request.headers.get("content-length") || 0) > MAX_BODY) return new Response("too large", { status: 413 });
+      const body = await request.json().catch(() => ({}));
+      const room = random(16);
+      const secret = random(32);
+      await env.ROOMS.get(env.ROOMS.idFromName(room)).init(await hash(secret), text(body && body.name, 32));
+      return json({ room, secret });
+    }
+    const match = url.pathname.match(/^\/rooms\/([^/]+)\/ws$/);
+    if (match && CODE.test(match[1])) {
+      if (request.headers.get("Upgrade") !== "websocket") return new Response("expected websocket", { status: 426 });
+      return env.ROOMS.get(env.ROOMS.idFromName(match[1])).fetch(request);
+    }
+    if (url.pathname === "/") return new Response("Nota listen-along relay\n");
+    return new Response("not found", { status: 404 });
+  },
+};
+
+export class Room extends DurableObject {
+  async init(secretHash, name) {
+    if (await this.ctx.storage.get("secret")) throw new Error("room exists");
+    await this.ctx.storage.put({ secret: secretHash, name, state: null });
+    await this.ctx.storage.setAlarm(Date.now() + ROOM_TTL);
+  }
+
+  async fetch(request) {
+    const secret = await this.ctx.storage.get("secret");
+    if (!secret) return new Response("no such room", { status: 404 });
+    const auth = request.headers.get("Authorization") || "";
+    const host = auth.startsWith("Bearer ");
+    if (host && (await hash(auth.slice(7))) !== secret) return new Response("forbidden", { status: 403 });
+    if (!host && this.guests().length >= MAX_GUESTS) return new Response("room is full", { status: 429 });
+
+    const [client, server] = Object.values(new WebSocketPair());
+    const now = Date.now();
+    if (host) {
+      for (const old of this.ctx.getWebSockets("host")) old.close(4000, "replaced");
+      this.ctx.acceptWebSocket(server, ["host"]);
+      server.serializeAttachment({ tokens: BURST, at: now, strikes: 0 });
+      await this.ctx.storage.deleteAlarm();
+      this.send(server, { t: "welcome", role: "host", listeners: this.guests().length, now });
+      this.broadcast({ t: "host", online: true, now });
+    } else {
+      this.ctx.acceptWebSocket(server, ["guest"]);
+      server.serializeAttachment({ tokens: BURST, at: now, strikes: 0 });
+      const stored = await this.ctx.storage.get(["name", "state"]);
+      this.send(server, { t: "welcome", role: "guest", name: stored.get("name") || "", state: stored.get("state") || null, host: this.hostOnline(), now });
+      this.notifyHost();
+    }
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws, message) {
+    const size = typeof message === "string" ? new TextEncoder().encode(message).length : message.byteLength;
+    if (size > MAX_MESSAGE) return ws.close(1009, "message too large");
+    if (!this.allow(ws)) return;
+    let msg;
+    try {
+      msg = JSON.parse(typeof message === "string" ? message : new TextDecoder().decode(message));
+    } catch (_) {
+      return;
+    }
+    const now = Date.now();
+    if (!msg || typeof msg !== "object") return;
+    if (msg.t === "ping") {
+      return this.send(ws, { t: "pong", c: Number.isFinite(msg.c) ? msg.c : 0, now });
+    }
+    if (!this.ctx.getTags(ws).includes("host")) {
+      return this.send(ws, { t: "error", error: "read-only" });
+    }
+    if (msg.t === "state") {
+      const state = cleanState(msg.state, now);
+      if (!state) return this.send(ws, { t: "error", error: "bad state" });
+      await this.ctx.storage.put("state", state);
+      this.broadcast({ t: "state", state, now });
+    } else if (msg.t === "end") {
+      await this.close();
+    }
+  }
+
+  async webSocketClose(ws, code) {
+    try {
+      ws.close(code === 1005 || code === 1006 ? 1000 : code, "bye");
+    } catch (_) {}
+    await this.gone(ws);
+  }
+
+  async webSocketError(ws) {
+    await this.gone(ws);
+  }
+
+  async alarm() {
+    if (this.hostOnline()) return;
+    await this.close();
+  }
+
+  async gone(ws) {
+    if (!this.ctx.getTags(ws).includes("host")) return this.notifyHost(ws);
+    if (this.hostOnline(ws) || !(await this.ctx.storage.get("secret"))) return;
+    this.broadcast({ t: "host", online: false, now: Date.now() });
+    await this.ctx.storage.setAlarm(Date.now() + ROOM_TTL);
+  }
+
+  async close() {
+    this.broadcast({ t: "end" });
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.close(1000, "room closed");
+      } catch (_) {}
+    }
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+
+  /** Відро токенів у прикріпленні сокета: воно переживає сон об'єкта. */
+  allow(ws) {
+    const now = Date.now();
+    const bucket = ws.deserializeAttachment() || { tokens: BURST, at: now, strikes: 0 };
+    bucket.tokens = Math.min(BURST, bucket.tokens + (now - bucket.at) / REFILL_MS);
+    bucket.at = now;
+    const ok = bucket.tokens >= 1;
+    if (ok) bucket.tokens -= 1;
+    else bucket.strikes += 1;
+    ws.serializeAttachment(bucket);
+    if (!ok) {
+      if (bucket.strikes > STRIKES) ws.close(1008, "rate limit");
+      else this.send(ws, { t: "error", error: "rate limit" });
+    }
+    return ok;
+  }
+
+  guests(except) {
+    return this.ctx.getWebSockets("guest").filter((ws) => ws !== except && ws.readyState === OPEN);
+  }
+
+  hostOnline(except) {
+    return this.ctx.getWebSockets("host").some((ws) => ws !== except && ws.readyState === OPEN);
+  }
+
+  notifyHost(except) {
+    const listeners = this.guests(except).length;
+    for (const ws of this.ctx.getWebSockets("host")) this.send(ws, { t: "listeners", listeners, now: Date.now() });
+  }
+
+  broadcast(msg) {
+    const data = JSON.stringify(msg);
+    for (const ws of this.ctx.getWebSockets("guest")) {
+      try {
+        ws.send(data);
+      } catch (_) {}
+    }
+  }
+
+  send(ws, msg) {
+    try {
+      ws.send(JSON.stringify(msg));
+    } catch (_) {}
+  }
+}
