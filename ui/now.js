@@ -225,12 +225,22 @@ function paintLyrics(time) {
     }
   }
   if (index < 0) return;
+  // Прогрес слів – не частіше ~30 к/с і лише там, де значення змінилось (тобто фактично на активному слові).
+  const now = performance.now();
+  if (index === wordsLine && now - wordsPaintedAt < 33) return;
+  wordsLine = index;
+  wordsPaintedAt = now;
   for (const item of lineModels[index].words) {
     const span = item.to - item.from;
     const progress = span > 0 ? Math.min(1, Math.max(0, (time - item.from) / span)) : 1;
-    item.node.style.setProperty("--p", `${(progress * 100).toFixed(1)}%`);
+    const value = `${(progress * 100).toFixed(1)}%`;
+    if (item.p === value) continue;
+    item.p = value;
+    item.node.style.setProperty("--p", value);
   }
 }
+let wordsLine = -1;
+let wordsPaintedAt = 0;
 
 function applyLyrics(next) {
   if (lyrics && next && lyrics.key === next.key && lyrics.status === next.status && JSON.stringify(lyrics.lines) === JSON.stringify(next.lines)) return;
@@ -251,7 +261,7 @@ function openNow(queue) {
   renderQueue();
   loadStats();
   activeLine = -2;
-  requestAnimationFrame(loop);
+  startLoop();
 }
 function closeNow() {
   setFullscreen(false);
@@ -282,7 +292,7 @@ function setFullscreen(on) {
   if (appWindow) appWindow.setFullscreen(on).catch(() => {});
   invoke("visualizer_set", { on }).catch(() => {});
   levels = null;
-  if (on) requestAnimationFrame(drawVisualizer);
+  if (on) startVisualizer();
   activeLine = -2;
 }
 $("now-fullscreen").addEventListener("click", () => setFullscreen(!fullscreen));
@@ -301,8 +311,14 @@ listen("levels", (event) => {
 // Колір смуг читаємо зі стилів лише після зміни теми, а не в кожному кадрі.
 let visualizerColor = "";
 new MutationObserver(() => (visualizerColor = "")).observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+let visualizerFrame = 0;
+let shownPulse = "";
+function startVisualizer() {
+  if (!visualizerFrame && fullscreen && !document.hidden) visualizerFrame = requestAnimationFrame(drawVisualizer);
+}
 function drawVisualizer() {
-  if (!fullscreen) return;
+  visualizerFrame = 0;
+  if (!fullscreen || document.hidden) return;
   const canvas = $("now-visualizer");
   const ratio = window.devicePixelRatio || 1;
   const width = canvas.clientWidth * ratio;
@@ -333,8 +349,14 @@ function drawVisualizer() {
     ctx.fill();
   });
   const bass = (shownLevels[0] + shownLevels[1] + shownLevels[2] + shownLevels[3]) / 4;
-  $("now-bg").style.setProperty("--pulse", (1 + bass * 0.08).toFixed(3));
-  requestAnimationFrame(drawVisualizer);
+  const pulse = (1 + bass * 0.08).toFixed(3);
+  if (pulse !== shownPulse) {
+    shownPulse = pulse;
+    $("now-bg").style.setProperty("--pulse", pulse);
+  }
+  // На паузі смуги згасають до нуля, і далі малювати нічого; frame() запустить знову, коли заграє.
+  if (player.paused && shownLevels.every((v) => v < 0.002)) return;
+  visualizerFrame = requestAnimationFrame(drawVisualizer);
 }
 
 const offsetKey = () => `lyricOffset:${currentId()}`;
@@ -366,19 +388,51 @@ function syncQueueButton() {
   $("pb-queue").setAttribute("aria-pressed", String(shown));
 }
 
+// DOM чіпаємо лише тоді, коли значення справді змінилось: смуга – через --ratio (лише transform у CSS),
+// час – раз на секунду.
+const shown = { ratio: "", now: "", total: "" };
 function frame() {
   const ratio = scrubRatio != null ? scrubRatio : player.duration ? Math.min(1, position() / player.duration) : 0;
   const time = ratio * player.duration;
-  $("pb-fill").style.width = `${(ratio * 100).toFixed(2)}%`;
-  $("pb-progress").style.setProperty("--ratio", ratio.toFixed(4));
-  $("pb-now").textContent = formatTime(time);
-  $("pb-total").textContent = formatTime(player.duration);
+  const ratioText = ratio.toFixed(4);
+  if (ratioText !== shown.ratio) $("pb-progress").style.setProperty("--ratio", (shown.ratio = ratioText));
+  const nowText = formatTime(time);
+  if (nowText !== shown.now) $("pb-now").textContent = shown.now = nowText;
+  const totalText = formatTime(player.duration);
+  if (totalText !== shown.total) $("pb-total").textContent = shown.total = totalText;
   if (!$("now").hidden) paintLyrics(time + lyricOffset());
+  startLoop();
+  if (!player.paused) startVisualizer();
 }
 
-function loop() {
-  if ($("now").hidden) return;
-  frame();
-  requestAnimationFrame(loop);
+// rAF-цикл тексту пісні крутиться лише тоді, коли текст відкрито, трек грає і вікно видно.
+let loopFrame = 0;
+const loopWanted = () => !$("now").hidden && !player.paused && !document.hidden;
+function startLoop() {
+  if (!loopFrame && loopWanted()) loopFrame = requestAnimationFrame(loop);
 }
-setInterval(frame, 250);
+function loop() {
+  loopFrame = 0;
+  if (!loopWanted()) return;
+  frame();
+}
+setInterval(() => {
+  if (!document.hidden && !player.paused) frame();
+}, 250);
+
+document.addEventListener("visibilitychange", () => {
+  document.documentElement.classList.toggle("page-hidden", document.hidden);
+  if (document.hidden) {
+    cancelAnimationFrame(loopFrame);
+    cancelAnimationFrame(visualizerFrame);
+    loopFrame = visualizerFrame = 0;
+    if (fullscreen) invoke("visualizer_set", { on: false }).catch(() => {});
+    return;
+  }
+  if (fullscreen) {
+    invoke("visualizer_set", { on: true }).catch(() => {});
+    levels = null;
+    startVisualizer();
+  }
+  frame();
+});

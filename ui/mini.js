@@ -60,12 +60,17 @@ function applyPlayer(next) {
   next = player;
   receivedAt = performance.now();
 
-  el.title.textContent = next.hasTrack ? next.title : t("Нічого не грає");
-  el.like.hidden = !next.canRate;
-  el.like.setAttribute("aria-pressed", String(next.rating === "LIKE"));
+  // Стан приходить щосекунди: у DOM пишемо лише змінене.
+  const title = next.hasTrack ? next.title : t("Нічого не грає");
+  if (el.title.textContent !== title) el.title.textContent = title;
+  if (el.like.hidden !== !next.canRate) el.like.hidden = !next.canRate;
+  const liked = String(next.rating === "LIKE");
+  if (el.like.getAttribute("aria-pressed") !== liked) el.like.setAttribute("aria-pressed", liked);
   if (!volumeHeld) showVolume(next.volume);
-  el.artist.textContent = next.hasTrack ? next.artist : t("Увімкни трек у Nota");
-  el.title.title = next.hasTrack ? next.title : "";
+  const artist = next.hasTrack ? next.artist : t("Увімкни трек у Nota");
+  if (el.artist.textContent !== artist) el.artist.textContent = artist;
+  const hint = next.hasTrack ? next.title : "";
+  if (el.title.title !== hint) el.title.title = hint;
   el.play.toggleAttribute("hidden", !next.paused);
   el.pause.toggleAttribute("hidden", next.paused);
 
@@ -144,18 +149,23 @@ function findActive(time) {
   return found;
 }
 
+// DOM оновлюємо лише при зміні значень; смуга рухається через --ratio (у CSS це лише transform).
+const shown = { ratio: "", now: "", total: "", percent: "" };
 function frame() {
   const time = position();
   const ratio = player.duration ? Math.min(1, time / player.duration) : 0;
-  el.fill.style.width = `${(ratio * 100).toFixed(2)}%`;
-  el.progress.style.setProperty("--ratio", ratio.toFixed(4));
-  el.now.textContent = format(time);
-  el.total.textContent = format(player.duration);
-  el.progress.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
+  const ratioText = ratio.toFixed(4);
+  if (ratioText !== shown.ratio) el.progress.style.setProperty("--ratio", (shown.ratio = ratioText));
+  const nowText = format(time);
+  if (nowText !== shown.now) el.now.textContent = shown.now = nowText;
+  const totalText = format(player.duration);
+  if (totalText !== shown.total) el.total.textContent = shown.total = totalText;
+  const percent = String(Math.round(ratio * 100));
+  if (percent !== shown.percent) el.progress.setAttribute("aria-valuenow", (shown.percent = percent));
 
   if (lyrics.status !== "synced") {
     const text = player.hasTrack ? message(lyrics.status) : "";
-    el.line.textContent = text;
+    if (el.line.textContent !== text) el.line.textContent = text;
     el.line.classList.add("muted");
     return;
   }
@@ -295,4 +305,10 @@ i18n.onChange(() => {
   renderLyrics();
 });
 
-setInterval(frame, 200);
+setInterval(() => {
+  if (!document.hidden && !player.paused) frame();
+}, 200);
+document.addEventListener("visibilitychange", () => {
+  document.documentElement.classList.toggle("page-hidden", document.hidden);
+  if (!document.hidden) frame();
+});

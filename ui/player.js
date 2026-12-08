@@ -69,33 +69,41 @@ function applyPlayer(next) {
   player = next;
   receivedAt = performance.now();
   if (next.ready) applyAccount(Boolean(next.loggedIn));
-  $("offline").hidden = !next.offline;
+  if ($("offline").hidden !== !next.offline) $("offline").hidden = !next.offline;
   if ((next.index ?? null) !== queue.index) {
     queue.index = next.index ?? null;
     markQueue();
   }
 
+  // player-state приходить щосекунди: пишемо в DOM лише змінені значення.
+  const text = (node, value) => node.textContent !== value && (node.textContent = value);
+  const attr = (node, name, value) => node.getAttribute(name) !== value && node.setAttribute(name, value);
+  const hide = (node, value) => node.hidden !== value && (node.hidden = value);
   const track = next.track;
-  $("pb-title").textContent = track ? track.title : t("Нічого не грає");
-  $("pb-artist").textContent = next.status === "ad" ? t("Реклама YouTube") : track ? track.artist : t("Обери трек");
+  text($("pb-title"), track ? track.title : t("Нічого не грає"));
+  text($("pb-artist"), next.status === "ad" ? t("Реклама YouTube") : track ? track.artist : t("Обери трек"));
   setIcon($("pb-play").firstElementChild, next.paused ? "play" : "pause");
-  $("pb-shuffle").setAttribute("aria-pressed", String(Boolean(next.shuffle)));
-  $("pb-repeat").setAttribute("aria-pressed", String(next.repeat !== "off"));
+  attr($("pb-shuffle"), "aria-pressed", String(Boolean(next.shuffle)));
+  attr($("pb-repeat"), "aria-pressed", String(next.repeat !== "off"));
   setIcon($("pb-repeat").firstElementChild, next.repeat === "one" ? "repeatOne" : "repeat");
-  $("pb-repeat").title = { off: t("Повтор вимкнено"), all: t("Повтор черги"), one: t("Повтор треку") }[next.repeat] || t("Повтор");
+  const repeatTitle = { off: t("Повтор вимкнено"), all: t("Повтор черги"), one: t("Повтор треку") }[next.repeat] || t("Повтор");
+  if ($("pb-repeat").title !== repeatTitle) $("pb-repeat").title = repeatTitle;
 
   for (const slider of volumeSliders()) {
-    if (document.activeElement !== slider) slider.value = String(next.volume);
-    slider.style.setProperty("--fill", `${slider.value}%`);
+    const volume = String(next.volume);
+    if (document.activeElement !== slider && slider.value !== volume) slider.value = volume;
+    const fill = `${slider.value}%`;
+    if (slider.style.getPropertyValue("--fill") !== fill) slider.style.setProperty("--fill", fill);
   }
   const showRate = Boolean(track) && Boolean(next.loggedIn) && next.status !== "ad";
   for (const box of document.querySelectorAll(".pb-left [data-rate], .now-rate")) {
-    box.hidden = !showRate;
-    paintRate(box, next.rating);
+    hide(box, !showRate);
+    for (const button of box.querySelectorAll("[data-rate-value]")) attr(button, "aria-pressed", String(button.dataset.rateValue === next.rating));
   }
   const showPlaylist = Boolean(track) && next.status !== "ad";
-  for (const id of ["pb-playlist", "now-playlist"]) $(id).hidden = !showPlaylist;
-  $("side-radio").disabled = !track || next.status === "ad";
+  for (const id of ["pb-playlist", "now-playlist"]) hide($(id), !showPlaylist);
+  const radioOff = !track || next.status === "ad";
+  if ($("side-radio").disabled !== radioOff) $("side-radio").disabled = radioOff;
 
   if (trackChanged) {
     const cover = track ? track.cover : "";
