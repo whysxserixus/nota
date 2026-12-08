@@ -82,6 +82,8 @@ pub struct Config {
     pub listen_relay: String,
     /// Ім'я в «Слухаю разом з …»; порожнє → ім'я користувача Windows.
     pub listen_name: String,
+    /// Самому відкривати кімнату «Слухати разом», щойно грає музика (і закривати після 10 хв тиші).
+    pub listen_auto_host: bool,
 }
 
 impl Default for Config {
@@ -115,6 +117,7 @@ impl Default for Config {
             check_updates: true,
             listen_relay: String::new(),
             listen_name: String::new(),
+            listen_auto_host: false,
         }
     }
 }

@@ -231,7 +231,8 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
   "eq": "off",
   "crossfade": 3,
   "listen_relay": "",
-  "listen_name": ""
+  "listen_name": "",
+  "listen_auto_host": false
 }
 ```
 
@@ -258,6 +259,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 | `crossfade` | Crossfade in seconds, 0–8 (`0` – off). |
 | `listen_relay` | Listen along relay URL (`https://…`); empty – the built-in one. Use it for a self-hosted copy of `relay/`. |
 | `listen_name` | Your name in guests' "Listening along with …"; empty – your Windows user name. |
+| `listen_auto_host` | Open a Listen along room by itself as soon as music plays (so the Discord status always has "Listen along"); closes it after 10 minutes without music. Also a switch in the Listen along dialog. |
 
 ---
 
@@ -273,7 +275,9 @@ If friends don't see your status, check **User Settings → Activity Privacy →
 
 ### Listen along
 
-The top-bar headphones button → **Start** creates a room on a small relay (Cloudflare Worker + Durable Object, source in [`relay/`](relay/README.md)) and copies a link `https://whysxserixus.github.io/nota/listen/#<code>`. The page tries `nota://listen/<code>`; if Nota doesn't open within ~2 s it offers the download. Nota registers the `nota://` scheme for the current user (`HKCU\Software\Classes\nota`) on every start, so the portable exe works too; a link opened while Nota runs is handed to the running copy.
+The top-bar headphones button → **Start** creates a room on a small relay (Cloudflare Worker + Durable Object, source in [`relay/`](relay/README.md)) and copies a link `https://nota-listen.notaplayer.workers.dev/listen#<code>` – the relay serves that page itself. The page tries `nota://listen/<code>`; if Nota doesn't open within ~2 s it offers the download. Nota registers the `nota://` scheme for the current user (`HKCU\Software\Classes\nota`) on every start, so the portable exe works too; a link opened while Nota runs is handed to the running copy.
+
+**Open a room automatically** (switch in the same dialog, `listen_auto_host`): Nota opens a room as soon as music starts playing, so the Discord status always carries "Listen along", and closes it after 10 minutes without music or when private mode is turned on. A guest never becomes a host. If you press **End** yourself, Nota doesn't reopen a room until the next start or until you switch the setting off and on.
 
 The host sends `{videoId, title, artist, cover, positionMs, playing, sentAt}` on every track change, pause and seek, plus every 30 s (more often would keep the relay awake and exhaust the free plan). Guests play the same video through their own YouTube Music, aim at `positionMs + (now − sentAt)` with the clock offset measured by ping/pong against the relay, and seek when off by more than 2 s. A guest controls only the volume; playing something of their own leaves the room. If the host disappears, guests are told and leave after 3 minutes; the room itself is deleted 10 minutes after the host is gone. The room code is 128 random bits; only the host holds the publishing secret.
 
@@ -318,7 +322,7 @@ Release files are signed with Ed25519 (`<file>.sig`, raw 64-byte signature made 
 
 **Unreleased**
 
-- Listen along: share a link, friends with Nota play the same track in sync; host controls play, pause and seek, guests keep their own volume. `nota://listen/…` deep links, a landing page for people without Nota, a "Listen along" button in the Discord status. Relay in `relay/` (Cloudflare Worker, free plan).
+- Listen along: share a link, friends with Nota play the same track in sync; host controls play, pause and seek, guests keep their own volume. `nota://listen/…` deep links, a landing page served by the relay for people without Nota, a "Listen along" button in the Discord status, optional automatic room while music plays. Relay in `relay/` (Cloudflare Worker, free plan).
 - Mini player opens on the same monitor as Nota and is never cut off on scaled (125–175 %) or mixed-DPI monitors; its spot is remembered and kept inside the screen. New settings: which monitor the mini player opens on, and whether the main window hides while it is open.
 
 **v0.5.0**

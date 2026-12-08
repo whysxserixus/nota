@@ -3,6 +3,26 @@
 // «Слухати разом»: стан приходить з Rust (`listen_get`, подія `listen`), тут лише показ і кнопки.
 let listenState = { mode: "off" };
 let listenBusy = false;
+let listenAuto = false;
+
+function listenAutoSwitch() {
+  const input = h("input", { class: "switch", type: "checkbox", role: "switch", checked: listenAuto });
+  input.addEventListener("change", async () => {
+    try {
+      await invoke("listen_auto_set", { on: input.checked });
+      listenAuto = input.checked;
+    } catch (error) {
+      input.checked = listenAuto;
+      toast(String(error));
+    }
+  });
+  return h(
+    "label",
+    { class: "switch-row listen-auto" },
+    h("span", {}, h("span", { text: t("Відкривати кімнату самому") }), h("small", { text: t("Щойно заграє музика – у статусі Discord з'являється «Listen along». Після 10 хв тиші кімната закривається") })),
+    input,
+  );
+}
 
 const copyListenLink = () =>
   navigator.clipboard
@@ -80,6 +100,7 @@ function renderListenDialog() {
     if (note) body.push(h("div", { class: "listen-count", text: note }));
     actions.push(h("button", { class: "text-btn", type: "button", text: t("Від'єднатися"), onclick: stopListen }));
   }
+  if (s.mode !== "guest") body.push(listenAutoSwitch());
   actions.push(h("button", { class: "text-btn", type: "button", text: t("Готово"), onclick: () => hideAnimated($("listen-dialog")) }));
   $("listen-body").replaceChildren(...body);
   $("listen-actions").replaceChildren(...actions);
@@ -122,6 +143,9 @@ listen("listen", (event) => {
 });
 listen("listen-notice", (event) => toast(event.payload));
 i18n.onChange(renderListen);
+invoke("listen_auto_get")
+  .then((on) => (listenAuto = Boolean(on)))
+  .catch(() => {});
 invoke("listen_get")
   .then((state) => {
     listenState = state;

@@ -58,6 +58,8 @@
     "allow-listen-get",
     "allow-listen-start",
     "allow-listen-stop",
-    "allow-listen-join"
+    "allow-listen-join",
+    "allow-listen-auto-get",
+    "allow-listen-auto-set"
   ]
 }

@@ -68,6 +68,8 @@ impl Handle {
                 let mut last_attempt: Option<Instant> = None;
                 let mut pending: Option<Msg> = None;
                 let mut sent_at: Option<Instant> = None;
+                // Кнопки, які Discord востаннє підтвердив: пишемо в журнал лише зміну набору.
+                let mut shown_buttons: Option<String> = None;
                 loop {
                     let wait = match (&pending, sent_at) {
                         (Some(_), Some(t)) if client.is_some() => MIN_GAP.saturating_sub(t.elapsed()).max(Duration::from_millis(50)),
@@ -108,6 +110,12 @@ impl Handle {
                             sent_at = Some(Instant::now());
                             if reply.get("evt").and_then(|e| e.as_str()) == Some("ERROR") {
                                 log::warn!("Discord відхилив статус: {}", reply.get("data").unwrap_or(&reply));
+                            } else if let Msg::Show(_) = &msg {
+                                let labels = reply.pointer("/data/buttons").map(|b| b.to_string()).unwrap_or_else(|| "[]".into());
+                                if shown_buttons.as_deref() != Some(labels.as_str()) {
+                                    log::info!("Discord прийняв статус, кнопки: {labels}");
+                                    shown_buttons = Some(labels);
+                                }
                             }
                         }
                         Err(_) => {

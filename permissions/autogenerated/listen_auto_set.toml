@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-listen-auto-set"
+description = "Enables the listen_auto_set command without any pre-configured scope."
+commands.allow = ["listen_auto_set"]
+
+[[permission]]
+identifier = "deny-listen-auto-set"
+description = "Denies the listen_auto_set command without any pre-configured scope."
+commands.deny = ["listen_auto_set"]

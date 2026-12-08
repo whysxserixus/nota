@@ -61,6 +61,8 @@ fn main() {
             "listen_start",
             "listen_stop",
             "listen_join",
+            "listen_auto_get",
+            "listen_auto_set",
         ])),
     )
     .expect("tauri-build");

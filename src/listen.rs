@@ -9,8 +9,8 @@ use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::header::AU
 
 /// Вбудований relay; `listen_relay` у config.json – лише перевизначення.
 pub(crate) const DEFAULT_RELAY: &str = "https://nota-listen.notaplayer.workers.dev";
-/// Сторінка-посадка на GitHub Pages: відкриває Nota або веде на завантаження. Код – у fragment, на сервер він не йде.
-pub(crate) const LANDING: &str = "https://whysxserixus.github.io/nota/listen/#";
+/// Сторінка-посадка, яку віддає сам relay (`GET /listen`): відкриває Nota або веде на завантаження. Код – у fragment, на сервер він не йде.
+pub(crate) const LANDING: &str = "https://nota-listen.notaplayer.workers.dev/listen#";
 /// Хост шле стан при кожній зміні, а це – страховка від дрейфу. Частіше не варто: кожне повідомлення
 /// будить Durable Object, і безкоштовного ліміту тривалості вистачало б лише на одну кімнату.
 const HEARTBEAT: Duration = Duration::from_secs(30);
@@ -22,6 +22,10 @@ const REPUBLISH_AFTER_MS: i64 = 1500;
 const HOST_SILENT: Duration = Duration::from_secs(75);
 const HOST_GONE: Duration = Duration::from_secs(180);
 const COOLDOWN: Duration = Duration::from_secs(3);
+/// Автокімната закривається після стількох хвилин без музики, щоб не тримати relay.
+const AUTO_IDLE: Duration = Duration::from_secs(10 * 60);
+/// Relay не створив автокімнату – наступна спроба не раніше.
+const AUTO_RETRY: Duration = Duration::from_secs(5 * 60);
 const BACKOFF_MAX: u64 = 30;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -189,12 +193,25 @@ struct Guest {
     lost_since: Option<Instant>,
 }
 
+/// Автохост (`listen_auto_host`).
+#[derive(Default)]
+struct Auto {
+    /// Користувач сам завершив кімнату – до перезапуску Nota або перемикання настройки не відкриваємо.
+    suppressed: bool,
+    retry_at: Option<Instant>,
+    /// Поточну кімнату відкрито автоматично – її й закриваємо після тиші.
+    room: bool,
+    idle_since: Option<Instant>,
+}
+
 #[derive(Default)]
 pub(crate) struct Listen {
     status: Mutex<Status>,
     session: AtomicU64,
     host: Mutex<Host>,
     guest: Mutex<Guest>,
+    auto: Mutex<Auto>,
+    starting: AtomicBool,
 }
 
 fn alive(app: &AppHandle, session: u64) -> bool {
@@ -241,6 +258,9 @@ fn stop(app: &AppHandle, pause_guest: bool) {
             if let Some(tx) = host.tx {
                 let _ = tx.send(Out::End);
             }
+            let mut auto = listen.auto.locked();
+            auto.room = false;
+            auto.idle_since = None;
             log::info!("«Слухати разом»: кімнату закрито");
         }
         "guest" => {
@@ -277,13 +297,26 @@ pub(crate) fn listen_get(listen: State<'_, Listen>) -> Status {
 
 #[tauri::command]
 pub(crate) async fn listen_start(app: AppHandle) -> Result<Status, String> {
+    start_host(&app, false).await
+}
+
+async fn start_host(app: &AppHandle, auto: bool) -> Result<Status, String> {
+    let listen = app.state::<Listen>();
     {
-        let listen = app.state::<Listen>();
         let status = listen.status.locked();
         if status.mode == "host" {
             return Ok(status.clone());
         }
     }
+    if listen.starting.swap(true, Ordering::Relaxed) {
+        return Err(tr("Кімнату вже створюю…").into());
+    }
+    let result = create_room(app, auto).await;
+    listen.starting.store(false, Ordering::Relaxed);
+    result
+}
+
+async fn create_room(app: &AppHandle, auto: bool) -> Result<Status, String> {
     let shared = app.state::<Shared>();
     let (relay, name) = {
         let cfg = shared.config.locked();
@@ -300,23 +333,122 @@ pub(crate) async fn listen_start(app: AppHandle) -> Result<Status, String> {
     if !valid_code(&created.room) || created.secret.len() < 32 {
         return Err(tr("Сервер «Слухати разом» відповів щось незрозуміле").into());
     }
-    stop(&app, false);
     let listen = app.state::<Listen>();
+    // Поки кімната створювалась, користувач міг приєднатися до чужої: гість важливіший за автохост.
+    if auto && listen.status.locked().mode != "off" {
+        return Err(String::new());
+    }
+    stop(app, false);
     let session = listen.session.fetch_add(1, Ordering::Relaxed) + 1;
     let (tx, rx) = mpsc::unbounded_channel();
     *listen.host.locked() = Host { tx: Some(tx), ..Default::default() };
+    {
+        let mut state = listen.auto.locked();
+        state.room = auto;
+        state.idle_since = None;
+    }
     let status = Status { mode: "host", url: format!("{LANDING}{}", created.room), ..Default::default() };
     *listen.status.locked() = status.clone();
-    log::info!("«Слухати разом»: кімнату створено");
-    emit(&app);
-    emit_player(&app);
+    log::info!("«Слухати разом»: кімнату створено{}", if auto { " автоматично" } else { "" });
+    emit(app);
+    emit_player(app);
     tauri::async_runtime::spawn(host_task(app.clone(), session, ws_url(&relay, &created.room), created.secret, rx));
     Ok(status)
 }
 
 #[tauri::command]
 pub(crate) fn listen_stop(app: AppHandle) {
+    let listen = app.state::<Listen>();
+    let host = listen.status.locked().mode == "host";
+    if host && app.state::<Shared>().config.locked().listen_auto_host {
+        listen.auto.locked().suppressed = true;
+        log::info!("«Слухати разом»: кімнату завершено вручну – сам не відкриваю до перезапуску");
+    }
     stop(&app, true);
+}
+
+#[tauri::command]
+pub(crate) fn listen_auto_get(app: AppHandle) -> bool {
+    app.state::<Shared>().config.locked().listen_auto_host
+}
+
+/// Перемикання настройки знімає «завершено вручну». Вимкнення лишає відкриту кімнату, але вже як звичайну.
+#[tauri::command]
+pub(crate) fn listen_auto_set(app: AppHandle, on: bool) {
+    let shared = app.state::<Shared>();
+    {
+        let mut cfg = shared.config.locked();
+        cfg.listen_auto_host = on;
+        config::save(&app, &cfg);
+    }
+    {
+        let listen = app.state::<Listen>();
+        let mut auto = listen.auto.locked();
+        auto.suppressed = false;
+        auto.retry_at = None;
+        if !on {
+            auto.room = false;
+            auto.idle_since = None;
+        }
+    }
+    if on {
+        maybe_auto_start(&app, &now_playing(&shared));
+    }
+}
+
+/// Автохост: музика заграла, кімнати нема, ми не гість і не в приватному режимі – відкриваємо.
+fn maybe_auto_start(app: &AppHandle, np: &NowPlaying) {
+    if np.status != "playing" {
+        return;
+    }
+    let shared = app.state::<Shared>();
+    {
+        let cfg = shared.config.locked();
+        if !cfg.listen_auto_host || cfg.private_mode {
+            return;
+        }
+    }
+    let listen = app.state::<Listen>();
+    if listen.status.locked().mode != "off" || listen.starting.load(Ordering::Relaxed) {
+        return;
+    }
+    {
+        let auto = listen.auto.locked();
+        if auto.suppressed || auto.retry_at.is_some_and(|t| Instant::now() < t) {
+            return;
+        }
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if start_host(&handle, true).await.is_err() {
+            handle.state::<Listen>().auto.locked().retry_at = Some(Instant::now() + AUTO_RETRY);
+        }
+    });
+}
+
+/// Автокімната: 10 хв без музики або ввімкнено приватний режим – пора закривати.
+fn auto_expired(app: &AppHandle) -> bool {
+    let shared = app.state::<Shared>();
+    let private = shared.config.locked().private_mode;
+    let playing = matches!(now_playing(&shared).status.as_str(), "playing" | "buffering");
+    let listen = app.state::<Listen>();
+    let mut auto = listen.auto.locked();
+    if !auto.room {
+        return false;
+    }
+    if private {
+        log::info!("«Слухати разом»: приватний режим – закриваю автокімнату");
+        return true;
+    }
+    if playing {
+        auto.idle_since = None;
+        return false;
+    }
+    let expired = auto.idle_since.get_or_insert_with(Instant::now).elapsed() >= AUTO_IDLE;
+    if expired {
+        log::info!("«Слухати разом»: 10 хв без музики – закриваю автокімнату");
+    }
+    expired
 }
 
 #[tauri::command]
@@ -410,6 +542,7 @@ fn snapshot(np: &NowPlaying, seen: Option<Instant>, clock: Clock) -> Option<Room
 
 /// Хост: кличеться з `emit_player` на кожну зміну стану й публікує лише те, що гості мають знати.
 pub(crate) fn on_player(app: &AppHandle, np: &NowPlaying) {
+    maybe_auto_start(app, np);
     let listen = app.state::<Listen>();
     let mut host = listen.host.locked();
     let Some(tx) = host.tx.clone() else { return };
@@ -507,7 +640,14 @@ async fn host_session(app: &AppHandle, session: u64, socket: Socket, rx: &mut mp
                     Some(Ok(_)) => None,
                 }
             },
-            _ = heartbeat.tick() => publish_now(app).map(|s| state_message(&s)),
+            _ = heartbeat.tick() => {
+                if auto_expired(app) {
+                    stop(app, false);
+                    None
+                } else {
+                    publish_now(app).map(|s| state_message(&s))
+                }
+            },
             _ = keepalive.tick() => {
                 if !answered {
                     return false;
