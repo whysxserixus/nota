@@ -15,6 +15,8 @@ static MAIN_HIDDEN_BY_MINI: AtomicBool = AtomicBool::new(false);
 static MAIN_MINIMIZED: AtomicBool = AtomicBool::new(false);
 /// Міні-плеєр створюється при першому відкритті; прапорець не дає створити два.
 static MINI_BUILDING: AtomicBool = AtomicBool::new(false);
+/// Вікно двигуна на екрані (вхід в акаунт): фільтр сторінки пропускає картинки й шрифти.
+static ENGINE_TRIM: AtomicBool = AtomicBool::new(true);
 /// Прапорці спільні для всіх вікон: WebView2 з одним профілем – один браузерний процес.
 /// `--disable-backgrounding-occluded-windows` потрібен двигуну: його вікно сховане, і без прапорця
 /// Chromium вважав би сторінку невидимою й пригальмовував її таймери (сторож тоді бачить «мертвий» двигун).
@@ -425,8 +427,86 @@ pub(crate) fn build_engine_window(app: &AppHandle, cfg: &config::Config) -> taur
     if !cfg.user_agent.trim().is_empty() {
         builder = builder.user_agent(cfg.user_agent.trim());
     }
-    builder.build()?;
+    let engine = builder.build()?;
+    #[cfg(windows)]
+    trim_engine(&engine);
     Ok(())
+}
+
+/// Показує вікно двигуна (вхід в акаунт) – зі сторінкою як є: картинки й шрифти потрібні людині.
+pub(crate) fn show_engine(engine: &WebviewWindow) {
+    ENGINE_TRIM.store(false, Ordering::Relaxed);
+    wake_engine(engine.app_handle());
+    let _ = engine.show();
+    let _ = engine.set_focus();
+}
+
+pub(crate) fn hide_engine(app: &AppHandle) {
+    if let Some(engine) = app.get_webview_window("engine") {
+        let _ = engine.hide();
+    }
+    ENGINE_TRIM.store(true, Ordering::Relaxed);
+}
+
+/// Фільтр запитів схованої сторінки двигуна: картинки, шрифти й телеметрія отримують порожню
+/// відповідь 204 (що саме – `engine_blocks`). Фільтри вузькі, щоб звук і API не йшли через обробник.
+/// Відповідаємо лише на https: `http://*.localhost` (IPC Tauri) обробляє wry своїм обробником.
+#[cfg(windows)]
+fn trim_engine(engine: &WebviewWindow) {
+    use webview2_com::{
+        take_pwstr,
+        Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_22, COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
+            COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+        },
+        WebResourceRequestedEventHandler,
+    };
+    use ::windows::core::{Interface, HSTRING, PWSTR};
+    const FILTERS: [(&str, COREWEBVIEW2_WEB_RESOURCE_CONTEXT); 5] = [
+        ("*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE),
+        ("*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT),
+        ("https://music.youtube.com/youtubei/v1/log_event*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL),
+        ("https://play.google.com/log*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL),
+        ("https://*google-analytics.com/*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL),
+    ];
+    let result = engine.with_webview(|webview| unsafe {
+        let env = webview.environment();
+        let Ok(core) = webview.controller().CoreWebView2() else { return };
+        // Як у wry: новий API бачить і запити service worker'а.
+        let core22 = core.cast::<ICoreWebView2_22>().ok();
+        for (uri, context) in FILTERS {
+            let uri = HSTRING::from(uri);
+            let added = match &core22 {
+                Some(core22) => core22.AddWebResourceRequestedFilterWithRequestSourceKinds(&uri, context, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL),
+                None => core.AddWebResourceRequestedFilter(&uri, context),
+            };
+            if let Err(err) = added {
+                log::warn!("фільтр двигуна {uri}: {err}");
+            }
+        }
+        let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut uri = PWSTR::null();
+            args.Request()?.Uri(&mut uri)?;
+            let uri = take_pwstr(uri);
+            let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
+            args.ResourceContext(&mut context)?;
+            let asset = ENGINE_TRIM.load(Ordering::Relaxed)
+                && matches!(context, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT);
+            if engine_blocks(&uri, asset) {
+                args.SetResponse(&env.CreateWebResourceResponse(None, 204, &HSTRING::from("No Content"), &HSTRING::new())?)?;
+            }
+            Ok(())
+        }));
+        let mut token = 0;
+        if let Err(err) = core.add_WebResourceRequested(&handler, &mut token) {
+            log::warn!("фільтр двигуна не підключено: {err}");
+        }
+    });
+    if let Err(err) = result {
+        log::warn!("фільтр двигуна не підключено: {err}");
+    }
 }
 
 /// Позицію й розмір у пікселях монітора ставить `place_mini` при кожному відкритті.
@@ -491,8 +571,7 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "toggle" | "next" | "previous" => do_control(app, event.id().as_ref(), None),
             "engine" => {
                 if let Some(engine) = app.get_webview_window("engine") {
-                    let _ = engine.show();
-                    let _ = engine.set_focus();
+                    show_engine(&engine);
                 }
             }
             "log" => open_log(),

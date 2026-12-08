@@ -100,7 +100,7 @@ pub(crate) fn engine_state(app: AppHandle, shared: State<'_, Shared>, state: Eng
     if state.logged_in && !was_logged_in {
         if let Some(engine) = app.get_webview_window("engine") {
             if engine.is_visible().unwrap_or(false) {
-                let _ = engine.hide();
+                hide_engine(&app);
                 show_main_window(&app);
             }
         }
@@ -370,4 +370,51 @@ pub(crate) fn engine_script(host: &str) -> String {
 
 pub(crate) fn engine_home() -> tauri::Url {
     std::env::var("NOTA_URL").ok().and_then(|url| url.parse().ok()).unwrap_or_else(|| HOME_URL.parse().expect("HOME_URL"))
+}
+
+/// Що відрізає фільтр схованої сторінки двигуна (`windows::trim_engine`). `asset` – запит картинки чи
+/// шрифту (за типом запиту). Ніколи не чіпаємо звук (googlevideo), `/api/stats/*` (історія
+/// YouTube Music), BotGuard (`jnn-pa`, з нього PO token), рекламу та її пікселі (`ptracking`, `pagead`)
+/// і власні адреси Tauri (`http://*.localhost`).
+pub(crate) fn engine_blocks(uri: &str, asset: bool) -> bool {
+    let Some(rest) = uri.strip_prefix("https://") else { return false };
+    let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
+    let under = |domain: &str| host == domain || host.ends_with(&format!(".{domain}"));
+    const KEEP_DOMAINS: [&str; 6] = ["googlevideo.com", "jnn-pa.googleapis.com", "doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagservices.com"];
+    const KEEP_PATHS: [&str; 3] = ["/api/stats/", "/ptracking", "/pagead/"];
+    if KEEP_DOMAINS.iter().any(|d| under(d)) || KEEP_PATHS.iter().any(|p| path.starts_with(p)) {
+        return false;
+    }
+    asset
+        || (host == "music.youtube.com" && path.starts_with("/youtubei/v1/log_event"))
+        || (host == "play.google.com" && path.starts_with("/log"))
+        || under("google-analytics.com")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::engine_blocks;
+
+    #[test]
+    fn engine_filter_cuts_covers_fonts_and_telemetry() {
+        assert!(engine_blocks("https://i.ytimg.com/vi/abc/hqdefault.jpg", true));
+        assert!(engine_blocks("https://lh3.googleusercontent.com/x=w544-h544", true));
+        assert!(engine_blocks("https://fonts.gstatic.com/s/roboto/v30/a.woff2", true));
+        assert!(engine_blocks("https://music.youtube.com/youtubei/v1/log_event?alt=json", false));
+        assert!(engine_blocks("https://play.google.com/log?format=json&hasfast=true", false));
+        assert!(engine_blocks("https://www.google-analytics.com/g/collect?v=2", false));
+    }
+
+    #[test]
+    fn engine_filter_keeps_audio_history_attestation_and_ads() {
+        assert!(!engine_blocks("https://rr3---sn-abc.googlevideo.com/videoplayback?itag=251", false));
+        assert!(!engine_blocks("https://music.youtube.com/api/stats/playback?docid=x", true));
+        assert!(!engine_blocks("https://music.youtube.com/api/stats/watchtime?docid=x", true));
+        assert!(!engine_blocks("https://jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa/GenerateIT", false));
+        assert!(!engine_blocks("https://googleads.g.doubleclick.net/pagead/id", true));
+        assert!(!engine_blocks("https://www.youtube.com/ptracking?ei=x", true));
+        assert!(!engine_blocks("https://music.youtube.com/youtubei/v1/browse", false));
+        assert!(!engine_blocks("http://ipc.localhost/engine_state", true));
+    }
 }

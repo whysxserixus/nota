@@ -364,9 +364,7 @@ fn main() {
                         }
                     }
                     "mini" => hide_mini(window.app_handle()),
-                    _ => {
-                        let _ = window.hide();
-                    }
+                    _ => hide_engine(window.app_handle()),
                 }
             }
             WindowEvent::Resized(_) if window.label() == "main" => main_resized(window),

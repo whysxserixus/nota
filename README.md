@@ -56,7 +56,7 @@ nota/
 ├── src/
 │   ├── main.rs              # Shared state and startup: plugins, command list, setup
 │   ├── player.rs            # Playback: now playing, track changes, session, listening stats, Last.fm, lyrics
-│   ├── engine.rs            # Engine bridge: RPC to the YouTube Music page, its callbacks, reload watchdog
+│   ├── engine.rs            # Engine bridge: RPC to the YouTube Music page, its callbacks, reload watchdog, sleep
 │   ├── commands.rs          # UI commands and remote_invoke (the same commands from the phone)
 │   ├── windows.rs           # Windows, monitors, tray, global hotkeys
 │   ├── playback.rs          # Queue: order, shuffle, repeat, radio
@@ -69,6 +69,7 @@ nota/
 │   ├── discord.rs           # Discord Rich Presence
 │   ├── lastfm.rs            # Last.fm now playing and scrobbling
 │   ├── taskbar.rs           # Taskbar thumbnail buttons and progress
+│   ├── media.rs             # Media keys (Windows SMTC) while the engine sleeps
 │   ├── session.rs           # Queue, track and position between launches
 │   ├── placement.rs         # Window position and monitor choice
 │   ├── config.rs            # config.json
@@ -105,6 +106,7 @@ nota/
 - **End of track.** The site's gapless prefetch makes the reported duration grow, so Nota takes the real duration from the seekable range, capped by the video length. A track that does not start within 12 s (ads not counted) is treated as unavailable.
 - **Audio instead of music videos.** Before playing, Nota checks the video type. A music video is replaced with its song counterpart or, failing that, with a matching song from search (same title and artist, not much longer than the video).
 - **Audio only.** The desktop engine disables the video track; volume, crossfade, levelling and EQ run on Web Audio inside the engine page.
+- **Light in the background.** Hiding a window to the tray also hides its page, so the interface draws nothing there. The hidden engine page skips covers, fonts and telemetry (never audio, play history, sign-in checks or ads). After 15 minutes on pause with every window hidden, the engine page is unloaded; playing anything, a data request, the phone remote or opening Nota loads it again and continues from the same spot, and media keys keep working meanwhile.
 - **Android.** The same `engine_api.js` and `inject.js` run in GeckoView (the Firefox engine), because Google does not allow signing in from the Android WebView.
 
 </details>
@@ -323,6 +325,7 @@ Release files are signed with Ed25519 (`<file>.sig`, raw 64-byte signature made 
 **Unreleased**
 
 - Listen along: share a link, friends with Nota play the same track in sync; host controls play, pause and seek, guests keep their own volume. `nota://listen/…` deep links, a landing page served by the relay for people without Nota, a "Listen along" button in the Discord status, optional automatic room while music plays. Relay in `relay/` (Cloudflare Worker, free plan).
+- Lighter in the background: hidden and minimized windows stop drawing, the mini player is created only when first opened, the hidden engine page skips covers, fonts and telemetry, and after 15 minutes on pause with every window hidden the engine page is unloaded (about 130 MB) until the next play action – media keys keep working while it sleeps.
 - Mini player opens on the same monitor as Nota and is never cut off on scaled (125–175 %) or mixed-DPI monitors; its spot is remembered and kept inside the screen. New settings: which monitor the mini player opens on, and whether the main window hides while it is open.
 
 **v0.5.0**

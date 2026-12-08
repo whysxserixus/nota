@@ -352,8 +352,7 @@ pub(crate) fn open_login(app: AppHandle, shared: State<'_, Shared>) {
         if !logged_in {
             let _ = engine.eval(format!("location.href = '{LOGIN_URL}';"));
         }
-        let _ = engine.show();
-        let _ = engine.set_focus();
+        show_engine(&engine);
     }
 }
 
