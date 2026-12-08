@@ -2265,6 +2265,7 @@ body.fullscreen.idle .now-fullscreen {
   outline-offset: 0;
 }
 
+/* Гість «Слухати разом»: компактна плашка-чип над панеллю плеєра. */
 .listen-banner {
   position: fixed;
   left: 50%;
@@ -2272,38 +2273,80 @@ body.fullscreen.idle .now-fullscreen {
   z-index: 45;
   display: flex;
   align-items: center;
-  gap: 8px;
-  max-width: min(680px, calc(100vw - 32px));
-  padding: 6px 8px 6px 16px;
+  gap: 6px;
+  height: 32px;
+  max-width: min(440px, calc(100vw - 32px));
+  padding: 0 4px 0 10px;
   transform: translateX(-50%);
-  border-radius: var(--r-xl);
-  background: var(--primary-container);
-  color: var(--on-primary-container);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.22);
-  font-size: 13px;
+  border-radius: var(--r-full);
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.22);
+  font-size: 12px;
+  font-weight: 600;
+}
+.listen-banner.warn {
+  background: var(--tertiary-container);
+  color: var(--on-tertiary-container);
 }
 .listen-banner > svg {
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
+}
+body.fullscreen .listen-banner {
+  display: none;
 }
 .listen-banner-text {
-  display: flex;
-  flex-direction: column;
   min-width: 0;
-  margin-right: 4px;
-}
-.listen-banner-text > * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.listen-banner small {
-  opacity: 0.8;
-}
-.listen-banner .text-btn {
+.listen-leave {
   flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-full);
+  background: transparent;
   color: inherit;
+  cursor: pointer;
+  transition: background var(--t-effects) var(--effects);
+}
+.listen-leave:hover {
+  background: var(--hover);
+}
+.listen-leave svg {
+  width: 16px;
+  height: 16px;
+}
+/* Хост: кнопка з навушниками підсвічена (aria-pressed), кількість слухачів – бейджем. */
+#listen-open {
+  position: relative;
+}
+#listen-open:not([data-count=""])[data-count]::after {
+  content: attr(data-count);
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: var(--r-full);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 16px;
+  text-align: center;
+}
+#listen-open.listen-offline {
+  opacity: 0.6;
 }
 .listen-start {
   margin-top: 16px;

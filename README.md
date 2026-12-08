@@ -261,7 +261,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 | `crossfade` | Crossfade in seconds, 0–8 (`0` – off). |
 | `listen_relay` | Listen along relay URL (`https://…`); empty – the built-in one. Use it for a self-hosted copy of `relay/`. |
 | `listen_name` | Your name in guests' "Listening along with …"; empty – your Windows user name. |
-| `listen_auto_host` | Open a Listen along room by itself as soon as music plays (so the Discord status always has "Listen along"); closes it after 10 minutes without music. Also a switch in the Listen along dialog. |
+| `listen_auto_host` | Open a Listen along room by itself as soon as music plays (so the Discord status always has "Listen along"); closes it after 10 minutes without music. On by default (`true`). Also a switch in the Listen along dialog. |
 
 ---
 
@@ -279,7 +279,9 @@ If friends don't see your status, check **User Settings → Activity Privacy →
 
 The top-bar headphones button → **Start** creates a room on a small relay (Cloudflare Worker + Durable Object, source in [`relay/`](relay/README.md)) and copies a link `https://nota-listen.notaplayer.workers.dev/listen#<code>` – the relay serves that page itself. The page tries `nota://listen/<code>`; if Nota doesn't open within ~2 s it offers the download. Nota registers the `nota://` scheme for the current user (`HKCU\Software\Classes\nota`) on every start, so the portable exe works too; a link opened while Nota runs is handed to the running copy.
 
-**Open a room automatically** (switch in the same dialog, `listen_auto_host`): Nota opens a room as soon as music starts playing, so the Discord status always carries "Listen along", and closes it after 10 minutes without music or when private mode is turned on. A guest never becomes a host. If you press **End** yourself, Nota doesn't reopen a room until the next start or until you switch the setting off and on.
+While you host, the headphones button stays highlighted and shows the number of listeners as a badge (a toast tells you when someone joins); **Copy link** and **End** live in its dialog. As a guest you get a small "Listening along with …" chip above the player bar with a disconnect button.
+
+**Open a room automatically** (on by default, switch in the same dialog, `listen_auto_host`): Nota opens a room as soon as music starts playing, so the Discord status always carries "Listen along" (it shows up about a second after the track starts), and closes it after 10 minutes without music or when private mode is turned on. A guest never becomes a host. If you press **End** yourself, Nota doesn't reopen a room until a new listening session (music again after at least 2 minutes of silence), a restart, **Open now** in the dialog or until you switch the setting off and on.
 
 The host sends `{videoId, title, artist, cover, positionMs, playing, sentAt}` on every track change, pause and seek, plus every 30 s (more often would keep the relay awake and exhaust the free plan). Guests play the same video through their own YouTube Music, aim at `positionMs + (now − sentAt)` with the clock offset measured by ping/pong against the relay, and seek when off by more than 2 s. A guest controls only the volume; playing something of their own leaves the room. If the host disappears, guests are told and leave after 3 minutes; the room itself is deleted 10 minutes after the host is gone. The room code is 128 random bits; only the host holds the publishing secret.
 
@@ -324,7 +326,7 @@ Release files are signed with Ed25519 (`<file>.sig`, raw 64-byte signature made 
 
 **Unreleased**
 
-- Listen along: share a link, friends with Nota play the same track in sync; host controls play, pause and seek, guests keep their own volume. `nota://listen/…` deep links, a landing page served by the relay for people without Nota, a "Listen along" button in the Discord status, optional automatic room while music plays. Relay in `relay/` (Cloudflare Worker, free plan).
+- Listen along: share a link, friends with Nota play the same track in sync; host controls play, pause and seek, guests keep their own volume. `nota://listen/…` deep links, a landing page served by the relay for people without Nota, a "Listen along" button in the Discord status, an automatic room while music plays (on by default, so the button is there whenever something plays and appears about a second after the track starts). While hosting, the top-bar headphones button lights up with a listener-count badge instead of a banner; guests get a compact chip above the player bar. Relay in `relay/` (Cloudflare Worker, free plan).
 - Lighter in the background: hidden and minimized windows stop drawing, the mini player is created only when first opened, the hidden engine page skips covers, fonts and telemetry, and after 15 minutes on pause with every window hidden the engine page is unloaded (about 130 MB) until the next play action – media keys keep working while it sleeps.
 - Mini player opens on the same monitor as Nota and is never cut off on scaled (125–175 %) or mixed-DPI monitors; its spot is remembered and kept inside the screen. New settings: which monitor the mini player opens on, and whether the main window hides while it is open.
 - Songs from search and from song shelves on Home (e.g. song mixes) play the clicked song followed by a mix from it, like YouTube Music, instead of queueing the whole list; albums, playlists, library and artist top songs still play in order.

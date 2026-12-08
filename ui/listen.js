@@ -128,25 +128,29 @@ function renderListenDialog() {
   $("listen-actions").replaceChildren(...actions);
 }
 
+// Хост – лише стан кнопки з навушниками вгорі (підсвічена, бейдж з кількістю слухачів);
+// гість – компактна плашка над панеллю плеєра, бо його кнопки керування вимкнено.
 function renderListen() {
   const s = listenState;
+  const note = listenNote(s);
   document.documentElement.classList.toggle("listen-guest", s.mode === "guest");
-  $("listen-open").setAttribute("aria-pressed", String(s.mode !== "off"));
+  const open = $("listen-open");
+  const label = s.mode === "off" ? t("Слухати разом") : [listenTitle(s), note].filter(Boolean).join(" · ");
+  open.title = label;
+  open.setAttribute("aria-label", label);
+  open.setAttribute("aria-pressed", String(s.mode !== "off"));
+  open.dataset.count = s.mode === "host" && s.listeners ? String(Math.min(s.listeners, 99)) : "";
+  open.classList.toggle("listen-offline", s.mode !== "off" && !s.connected);
   const banner = $("listen-banner");
-  banner.hidden = s.mode === "off";
-  if (s.mode !== "off") {
-    const note = listenNote(s);
-    const buttons =
-      s.mode === "host"
-        ? [
-            h("button", { class: "text-btn", type: "button", text: t("Скопіювати посилання"), onclick: copyListenLink }),
-            h("button", { class: "text-btn", type: "button", text: t("Завершити"), onclick: stopListen }),
-          ]
-        : [h("button", { class: "text-btn", type: "button", text: t("Від'єднатися"), onclick: stopListen })];
+  banner.hidden = s.mode !== "guest";
+  if (s.mode === "guest") {
+    banner.classList.toggle("warn", Boolean(note));
+    banner.title = label;
+    const leave = t("Від'єднатися");
     banner.replaceChildren(
       icon("listen"),
-      h("span", { class: "listen-banner-text" }, h("strong", { text: listenTitle(s) }), note ? h("small", { text: note }) : null),
-      ...buttons,
+      h("span", { class: "listen-banner-text", text: label }),
+      h("button", { class: "listen-leave", type: "button", title: leave, "aria-label": leave, onclick: stopListen }, icon("close")),
     );
   }
   if (isOpen($("listen-dialog"))) renderListenDialog();
@@ -160,7 +164,12 @@ $("listen-dialog").addEventListener("click", (event) => {
   if (event.target === event.currentTarget) hideAnimated($("listen-dialog"));
 });
 listen("listen", (event) => {
+  const before = listenState;
   listenState = event.payload;
+  const n = listenState.listeners || 0;
+  if (listenState.mode === "host" && before.mode === "host" && before.url === listenState.url && n > (before.listeners || 0)) {
+    toast(t("Приєднався слухач – разом: {n}", { n }));
+  }
   renderListen();
 });
 listen("listen-notice", (event) => toast(event.payload));

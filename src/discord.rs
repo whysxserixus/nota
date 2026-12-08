@@ -4,6 +4,7 @@ use discord_rich_presence::{
     DiscordIpc, DiscordIpcClient,
 };
 use std::{
+    collections::VecDeque,
     sync::mpsc::{self, Sender},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -67,12 +68,12 @@ impl Handle {
                 let mut client: Option<DiscordIpcClient> = None;
                 let mut last_attempt: Option<Instant> = None;
                 let mut pending: Option<Msg> = None;
-                let mut sent_at: Option<Instant> = None;
+                let mut sent: VecDeque<Instant> = VecDeque::new();
                 // Кнопки, які Discord востаннє підтвердив: пишемо в журнал лише зміну набору.
                 let mut shown_buttons: Option<String> = None;
                 loop {
-                    let wait = match (&pending, sent_at) {
-                        (Some(_), Some(t)) if client.is_some() => MIN_GAP.saturating_sub(t.elapsed()).max(Duration::from_millis(50)),
+                    let wait = match (&pending, next_send(&sent)) {
+                        (Some(_), Some(at)) if client.is_some() => at.saturating_duration_since(Instant::now()).max(Duration::from_millis(50)),
                         _ => RETRY,
                     };
                     match rx.recv_timeout(wait) {
@@ -84,7 +85,7 @@ impl Handle {
                         pending = Some(msg);
                     }
                     let Some(msg) = pending.clone() else { continue };
-                    if sent_at.is_some_and(|t| t.elapsed() < MIN_GAP) {
+                    if next_send(&sent).is_some_and(|at| Instant::now() < at) {
                         continue;
                     }
                     if client.is_none() {
@@ -107,7 +108,10 @@ impl Handle {
                     match result {
                         Ok((_, reply)) => {
                             pending = None;
-                            sent_at = Some(Instant::now());
+                            sent.push_back(Instant::now());
+                            if sent.len() > WINDOW_SENDS {
+                                sent.pop_front();
+                            }
                             if reply.get("evt").and_then(|e| e.as_str()) == Some("ERROR") {
                                 log::warn!("Discord відхилив статус: {}", reply.get("data").unwrap_or(&reply));
                             } else if let Msg::Show(_) = &msg {
@@ -198,7 +202,24 @@ fn valid_buttons(buttons: &[DiscordButton]) -> Vec<DiscordButton> {
 }
 
 const RETRY: Duration = Duration::from_secs(15);
+/// Discord пропускає не більше 5 оновлень статусу за 20 с. Рівний темп – раз на `MIN_GAP`, але після
+/// спокійного оновлення наступне може піти вже через `QUICK_GAP`: так «Listen along» з'являється
+/// за секунду після старту треку (кімната створюється вже після першого статусу), а не через 4 с.
 const MIN_GAP: Duration = Duration::from_secs(4);
+const QUICK_GAP: Duration = Duration::from_secs(1);
+const WINDOW: Duration = Duration::from_secs(20);
+const WINDOW_SENDS: usize = 5;
+
+/// Коли можна слати наступне оновлення; `sent` – час останніх відправлень (не більше `WINDOW_SENDS`).
+fn next_send(sent: &VecDeque<Instant>) -> Option<Instant> {
+    let last = *sent.back()?;
+    let calm = sent.len() < 2 || last - sent[sent.len() - 2] >= MIN_GAP;
+    let mut at = last + if calm { QUICK_GAP } else { MIN_GAP };
+    if sent.len() >= WINDOW_SENDS {
+        at = at.max(sent[sent.len() - WINDOW_SENDS] + WINDOW);
+    }
+    Some(at)
+}
 
 fn image_url(p: &Presence) -> Option<String> {
     if p.cover.starts_with("https://") && p.cover.len() <= 256 {
@@ -320,5 +341,20 @@ mod tests {
         assert_eq!(with_default[0].1, url);
         assert_eq!(with_default[1].1, "https://music.youtube.com/watch?v=dQw4w9WgXcQ");
         assert!(LISTEN_LABEL.len() <= 32);
+    }
+
+    fn sends(start: Instant, at: &[u64]) -> VecDeque<Instant> {
+        at.iter().map(|&s| start + Duration::from_secs(s)).collect()
+    }
+
+    #[test]
+    fn one_quick_update_then_the_steady_pace_and_never_more_than_five_in_20_s() {
+        let t = Instant::now();
+        assert_eq!(next_send(&VecDeque::new()), None);
+        assert_eq!(next_send(&sends(t, &[0])), Some(t + Duration::from_secs(1)));
+        assert_eq!(next_send(&sends(t, &[0, 1])), Some(t + Duration::from_secs(5)));
+        assert_eq!(next_send(&sends(t, &[0, 10])), Some(t + Duration::from_secs(11)));
+        assert_eq!(next_send(&sends(t, &[0, 1, 5, 6, 10])), Some(t + Duration::from_secs(20)));
+        assert_eq!(next_send(&sends(t, &[0, 4, 8, 12, 16])), Some(t + Duration::from_secs(20)));
     }
 }

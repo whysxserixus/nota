@@ -338,6 +338,7 @@
     "Скопіювати посилання": ["Copy link", "Скопировать ссылку"],
     "Завершити": ["End", "Завершить"],
     "Від'єднатися": ["Disconnect", "Отключиться"],
+    "Приєднався слухач – разом: {n}": ["A listener joined – {n} listening along", "Присоединился слушатель – вместе: {n}"],
     "Відкривати кімнату самому": ["Open a room automatically", "Открывать комнату самому"],
     "Щойно заграє музика – у статусі Discord з'являється «Listen along». Після 10 хв тиші кімната закривається": [
       "As soon as music plays, your Discord status gets “Listen along”. After 10 minutes of silence the room closes",
