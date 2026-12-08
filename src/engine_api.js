@@ -447,6 +447,7 @@ const notaApi = (() => {
       subtitle: textOf(found.subtitle),
       secondSubtitle: textOf(found.secondSubtitle),
       artist: artists.map((a) => a.name).join(", ") || textOf(found.straplineTextOne),
+      artists,
       description: textOf(
         found.description && found.description.musicDescriptionShelfRenderer
           ? found.description.musicDescriptionShelfRenderer.description
@@ -511,7 +512,7 @@ const notaApi = (() => {
             if (!item.album) item.album = { name: header.title, id: browseId };
             if (!item.artist || item.artistGuessed) {
               item.artist = header.artist;
-              item.artists = header.artist ? [{ name: header.artist, id: "" }] : [];
+              item.artists = header.artists.length ? header.artists : header.artist ? [{ name: header.artist, id: "" }] : [];
             }
           }
         }

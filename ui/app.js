@@ -67,13 +67,25 @@ for (const id of ["pb-title", "now-title"]) {
     openSong(player.track);
   });
 }
+// Артист без id (так буває в треках, збережених у черзі й історії раніше): шукаємо його на сторінці альбому,
+// а якщо й там нема – відкриваємо пошук за іменем.
+async function openTrackArtist(track) {
+  let artist = (track.artists || []).find((a) => a.id);
+  if (!artist && track.album && track.album.id) {
+    try {
+      const data = await yt("page", track.album.id);
+      artist = ((data.header && data.header.artists) || []).find((a) => a.id);
+    } catch (_) {}
+  }
+  closeNow();
+  if (artist) navigate({ name: "page", id: artist.id, kind: "artist" });
+  else navigate({ name: "search", query: track.artist });
+}
 for (const id of ["pb-artist", "now-artist"]) {
   $(id).addEventListener("click", (event) => {
-    const artist = player.track && (player.track.artists || []).find((a) => a.id);
-    if (!artist) return;
+    if (!player.track || !player.track.artist) return;
     event.stopPropagation();
-    closeNow();
-    navigate({ name: "page", id: artist.id, kind: "artist" });
+    openTrackArtist(player.track);
   });
 }
 

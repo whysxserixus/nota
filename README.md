@@ -333,6 +333,7 @@ Release files are signed with Ed25519 (`<file>.sig`, raw 64-byte signature made 
 - Full-screen lyrics drop the spectrum visualizer and the bass pulse: the blurred cover background just drifts slowly, and the engine page no longer samples audio levels.
 - Main window: maximizing no longer overwrites the remembered normal size, and a window that does not fit its monitor (title bar and borders included) opens shrunk to the work area and centered.
 - Wide windows: pages and the top bar keep to a centered 1400 px column, the top-bar buttons sit at its right edge instead of right after the search field.
+- The artist name under Now playing opens the artist page for songs from album pages too (their artist link was lost); when no link is known, it searches for the artist.
 
 **v0.5.0**
 
