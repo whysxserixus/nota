@@ -10,3 +10,5 @@ Nota.prev.exe
 Nota-mobile.apk
 WebView2Loader.dll
 .secrets/
+relay/.wrangler/
+relay/node_modules/

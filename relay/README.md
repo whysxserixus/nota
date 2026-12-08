@@ -25,7 +25,7 @@ Limits: 50 guests per room, 4 KB per message (larger closes the socket with 1009
 cd relay
 npx wrangler dev            # http://127.0.0.1:8787
 npx wrangler login          # once
-npx wrangler deploy         # prints https://nota-listen.<account>.workers.dev
+npx wrangler deploy         # https://nota-listen.notaplayer.workers.dev
 ```
 
-After the first deploy, put the printed URL into `DEFAULT_RELAY` in `src/listen.rs` (or set `"listen_relay"` in Nota's `config.json` to use your own relay without rebuilding).
+The deployed relay is `https://nota-listen.notaplayer.workers.dev` (`DEFAULT_RELAY` in `src/listen.rs`). A fork deploying its own copy gets `https://nota-listen.<its subdomain>.workers.dev` – put that into `DEFAULT_RELAY`, or set `"listen_relay"` in Nota's `config.json` to use it without rebuilding.

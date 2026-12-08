@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::header::AUTHORIZATION, Message};
 
 /// Вбудований relay; `listen_relay` у config.json – лише перевизначення.
-pub(crate) const DEFAULT_RELAY: &str = "https://nota-listen.whysxserixus.workers.dev";
+pub(crate) const DEFAULT_RELAY: &str = "https://nota-listen.notaplayer.workers.dev";
 /// Сторінка-посадка на GitHub Pages: відкриває Nota або веде на завантаження. Код – у fragment, на сервер він не йде.
 pub(crate) const LANDING: &str = "https://whysxserixus.github.io/nota/listen/#";
 /// Хост шле стан при кожній зміні, а це – страховка від дрейфу. Частіше не варто: кожне повідомлення
