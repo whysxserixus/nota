@@ -43,6 +43,18 @@ async function startListen() {
   renderListen();
 }
 
+async function resumeAutoListen() {
+  listenBusy = true;
+  renderListen();
+  try {
+    listenState = await invoke("listen_auto_resume");
+  } catch (error) {
+    if (String(error)) toast(String(error));
+  }
+  listenBusy = false;
+  renderListen();
+}
+
 const stopListen = () => invoke("listen_stop").catch((error) => toast(String(error)));
 
 async function joinListen(input) {
@@ -101,6 +113,16 @@ function renderListenDialog() {
     actions.push(h("button", { class: "text-btn", type: "button", text: t("Від'єднатися"), onclick: stopListen }));
   }
   if (s.mode !== "guest") body.push(listenAutoSwitch());
+  if (s.mode === "off" && listenAuto && s.autoPaused) {
+    body.push(
+      h(
+        "div",
+        { class: "listen-count listen-paused" },
+        h("span", { text: t("Автокімнату призупинено – відкриється, коли знову почнеш слухати") }),
+        h("button", { class: "secondary", type: "button", text: t("Відкрити зараз"), disabled: listenBusy, onclick: resumeAutoListen }),
+      ),
+    );
+  }
   actions.push(h("button", { class: "text-btn", type: "button", text: t("Готово"), onclick: () => hideAnimated($("listen-dialog")) }));
   $("listen-body").replaceChildren(...body);
   $("listen-actions").replaceChildren(...actions);

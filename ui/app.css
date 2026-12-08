@@ -2311,6 +2311,15 @@ body.fullscreen.idle .now-fullscreen {
   margin-top: 16px;
   text-align: left;
 }
+.listen-paused {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+.listen-paused span {
+  flex: 1;
+}
 /* Гість «Слухати разом» керує лише гучністю. */
 html.listen-guest :is(#pb-prev, #pb-next, #pb-play, #pb-shuffle, #pb-repeat, #pb-progress, #now-controls) {
   opacity: 0.38;

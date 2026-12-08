@@ -336,6 +336,11 @@
       "As soon as music plays, your Discord status gets “Listen along”. After 10 minutes of silence the room closes",
       "Как только заиграет музыка – в статусе Discord появляется «Listen along». После 10 мин тишины комната закрывается",
     ],
+    "Автокімнату призупинено – відкриється, коли знову почнеш слухати": [
+      "Auto room paused – it opens when you start listening again",
+      "Автокомната приостановлена – откроется, когда снова начнёшь слушать",
+    ],
+    "Відкрити зараз": ["Open now", "Открыть сейчас"],
   };
 
   const P = {

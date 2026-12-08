@@ -287,7 +287,8 @@ fn main() {
             listen::listen_stop,
             listen::listen_join,
             listen::listen_auto_get,
-            listen::listen_auto_set
+            listen::listen_auto_set,
+            listen::listen_auto_resume
         ])
         .setup(|app| {
             let handle = app.handle().clone();

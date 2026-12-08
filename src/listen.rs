@@ -26,6 +26,8 @@ const COOLDOWN: Duration = Duration::from_secs(3);
 const AUTO_IDLE: Duration = Duration::from_secs(10 * 60);
 /// Relay не створив автокімнату – наступна спроба не раніше.
 const AUTO_RETRY: Duration = Duration::from_secs(5 * 60);
+/// Ручне «Завершити» призупиняє автокімнату до нового сеансу: тиша не коротша за це, а потім знову грає.
+const AUTO_SESSION_GAP: Duration = Duration::from_secs(2 * 60);
 const BACKOFF_MAX: u64 = 30;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -53,11 +55,13 @@ pub(crate) struct Status {
     host_online: bool,
     /// Гість: назва треку хоста, який не вдалося ввімкнути.
     unavailable: String,
+    /// Автокімнату призупинено ручним «Завершити».
+    auto_paused: bool,
 }
 
 impl Default for Status {
     fn default() -> Self {
-        Self { mode: "off", url: String::new(), listeners: 0, connected: false, host_name: String::new(), host_online: false, unavailable: String::new() }
+        Self { mode: "off", url: String::new(), listeners: 0, connected: false, host_name: String::new(), host_online: false, unavailable: String::new(), auto_paused: false }
     }
 }
 
@@ -196,8 +200,10 @@ struct Guest {
 /// Автохост (`listen_auto_host`).
 #[derive(Default)]
 struct Auto {
-    /// Користувач сам завершив кімнату – до перезапуску Nota або перемикання настройки не відкриваємо.
+    /// Користувач сам завершив кімнату – не відкриваємо до нового сеансу слухання (`pause_holds`), перезапуску чи перемикання настройки.
     suppressed: bool,
+    /// Відколи музика не грає, поки призупинено.
+    quiet_since: Option<Instant>,
     retry_at: Option<Instant>,
     /// Поточну кімнату відкрито автоматично – її й закриваємо після тиші.
     room: bool,
@@ -218,9 +224,15 @@ fn alive(app: &AppHandle, session: u64) -> bool {
     app.state::<Listen>().session.load(Ordering::Relaxed) == session
 }
 
+/// Статус для UI: `auto_paused` береться з `Auto`, бо він переживає зміну режиму.
+fn current(listen: &Listen) -> Status {
+    let mut status = listen.status.locked().clone();
+    status.auto_paused = listen.auto.locked().suppressed;
+    status
+}
+
 fn emit(app: &AppHandle) {
-    let status = app.state::<Listen>().status.locked().clone();
-    let _ = app.emit("listen", &status);
+    let _ = app.emit("listen", &current(&app.state::<Listen>()));
 }
 
 /// Змінює статус, лише якщо сесія ще та сама.
@@ -292,7 +304,7 @@ struct Created {
 
 #[tauri::command]
 pub(crate) fn listen_get(listen: State<'_, Listen>) -> Status {
-    listen.status.locked().clone()
+    current(&listen)
 }
 
 #[tauri::command]
@@ -346,6 +358,8 @@ async fn create_room(app: &AppHandle, auto: bool) -> Result<Status, String> {
         let mut state = listen.auto.locked();
         state.room = auto;
         state.idle_since = None;
+        state.suppressed = false;
+        state.quiet_since = None;
     }
     let status = Status { mode: "host", url: format!("{LANDING}{}", created.room), ..Default::default() };
     *listen.status.locked() = status.clone();
@@ -361,10 +375,26 @@ pub(crate) fn listen_stop(app: AppHandle) {
     let listen = app.state::<Listen>();
     let host = listen.status.locked().mode == "host";
     if host && app.state::<Shared>().config.locked().listen_auto_host {
-        listen.auto.locked().suppressed = true;
-        log::info!("«Слухати разом»: кімнату завершено вручну – сам не відкриваю до перезапуску");
+        let mut auto = listen.auto.locked();
+        auto.suppressed = true;
+        auto.quiet_since = None;
+        log::info!("«Слухати разом»: кімнату завершено вручну – сам не відкриваю, поки не почнеться новий сеанс слухання");
     }
     stop(&app, true);
+}
+
+/// «Відкрити зараз»: знімає призупинення автокімнати й одразу її створює.
+#[tauri::command]
+pub(crate) async fn listen_auto_resume(app: AppHandle) -> Result<Status, String> {
+    {
+        let listen = app.state::<Listen>();
+        let mut auto = listen.auto.locked();
+        auto.suppressed = false;
+        auto.quiet_since = None;
+        auto.retry_at = None;
+    }
+    emit(&app);
+    start_host(&app, true).await
 }
 
 #[tauri::command]
@@ -385,19 +415,45 @@ pub(crate) fn listen_auto_set(app: AppHandle, on: bool) {
         let listen = app.state::<Listen>();
         let mut auto = listen.auto.locked();
         auto.suppressed = false;
+        auto.quiet_since = None;
         auto.retry_at = None;
         if !on {
             auto.room = false;
             auto.idle_since = None;
         }
     }
+    emit(&app);
     if on {
         maybe_auto_start(&app, &now_playing(&shared));
     }
 }
 
+/// Чи лишається автокімната призупиненою: тиша (не грає) запам'ятовується в `quiet_since`;
+/// знову грає після тиші ≥ `AUTO_SESSION_GAP` – новий сеанс, призупинення знімається.
+fn pause_holds(quiet_since: &mut Option<Instant>, playing: bool, now: Instant) -> bool {
+    if !playing {
+        quiet_since.get_or_insert(now);
+        return true;
+    }
+    !quiet_since.take().is_some_and(|since| now.saturating_duration_since(since) >= AUTO_SESSION_GAP)
+}
+
 /// Автохост: музика заграла, кімнати нема, ми не гість і не в приватному режимі – відкриваємо.
 fn maybe_auto_start(app: &AppHandle, np: &NowPlaying) {
+    let listen = app.state::<Listen>();
+    {
+        let mut auto = listen.auto.locked();
+        if auto.suppressed {
+            let playing = matches!(np.status.as_str(), "playing" | "buffering");
+            if pause_holds(&mut auto.quiet_since, playing, Instant::now()) {
+                return;
+            }
+            auto.suppressed = false;
+            drop(auto);
+            log::info!("«Слухати разом»: новий сеанс слухання – автокімнату знову ввімкнено");
+            emit(app);
+        }
+    }
     if np.status != "playing" {
         return;
     }
@@ -408,15 +464,11 @@ fn maybe_auto_start(app: &AppHandle, np: &NowPlaying) {
             return;
         }
     }
-    let listen = app.state::<Listen>();
     if listen.status.locked().mode != "off" || listen.starting.load(Ordering::Relaxed) {
         return;
     }
-    {
-        let auto = listen.auto.locked();
-        if auto.suppressed || auto.retry_at.is_some_and(|t| Instant::now() < t) {
-            return;
-        }
+    if listen.auto.locked().retry_at.is_some_and(|t| Instant::now() < t) {
+        return;
     }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -1032,5 +1084,21 @@ mod tests {
     fn host_name_is_short_and_never_empty() {
         assert_eq!(host_name(" Оля "), "Оля");
         assert_eq!(host_name(&"я".repeat(50)).chars().count(), 32);
+    }
+
+    #[test]
+    fn auto_pause_lasts_until_a_new_listening_session() {
+        let start = Instant::now();
+        let mut quiet = None;
+        // Наступний трек без довгої паузи – досі призупинено.
+        assert!(pause_holds(&mut quiet, true, start));
+        assert!(pause_holds(&mut quiet, false, start));
+        assert!(pause_holds(&mut quiet, false, start + Duration::from_secs(60)));
+        assert!(pause_holds(&mut quiet, true, start + Duration::from_secs(119)));
+        assert_eq!(quiet, None);
+        // Пауза ≥ 2 хв і знову грає – призупинення знімається.
+        assert!(pause_holds(&mut quiet, false, start + Duration::from_secs(200)));
+        assert!(pause_holds(&mut quiet, false, start + Duration::from_secs(250)));
+        assert!(!pause_holds(&mut quiet, true, start + Duration::from_secs(320)));
     }
 }
