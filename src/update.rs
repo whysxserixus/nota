@@ -52,7 +52,19 @@ struct Asset {
     browser_download_url: String,
 }
 
-static FOUND: Mutex<Option<Available>> = Mutex::new(None);
+/// Стан перевірки для UI: `update_get` на старті вікна, подія `update` після кожної зміни.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    current: &'static str,
+    available: Option<Available>,
+    error: Option<String>,
+    checking: bool,
+    checked: bool,
+}
+
+static STATE: Mutex<Status> =
+    Mutex::new(Status { current: env!("CARGO_PKG_VERSION"), available: None, error: None, checking: false, checked: false });
 
 fn client() -> reqwest::Client {
     reqwest::Client::builder()
@@ -107,44 +119,84 @@ pub fn start(app: &AppHandle, enabled: bool) {
         let _ = std::fs::remove_file(sibling(&exe.with_file_name(LOADER), ".old"));
     }
     if !enabled {
+        log::info!("оновлення: автоперевірку вимкнено (check_updates у config.json)");
         return;
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(15)).await;
         loop {
-            if let Some(found) = check().await {
-                let fresh = FOUND.locked().as_ref().map_or(true, |f| f.version != found.version);
-                if fresh {
-                    *FOUND.locked() = Some(found.clone());
-                    let _ = app.emit("update", found);
-                }
-            }
+            refresh(&app).await;
             tokio::time::sleep(CHECK_EVERY).await;
         }
     });
 }
 
-/// Реліз без підпису архіву не пропонується: встановити його однаково не можна.
-async fn check() -> Option<Available> {
-    let release: Release = client().get(LATEST).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
-    if !newer(&release.tag_name, env!("CARGO_PKG_VERSION")) {
-        return None;
+/// Одна перевірка за раз: якщо вона вже йде, повертає поточний стан, а результат прийде подією `update`.
+async fn refresh(app: &AppHandle) -> Status {
+    let started = {
+        let mut state = STATE.locked();
+        if state.checking {
+            return state.clone();
+        }
+        state.checking = true;
+        state.clone()
+    };
+    let _ = app.emit("update", started);
+    let result = check(LATEST, env!("CARGO_PKG_VERSION")).await;
+    let status = {
+        let mut state = STATE.locked();
+        state.checking = false;
+        state.checked = true;
+        match result {
+            Ok(found) => {
+                match &found {
+                    Some(found) => log::info!("оновлення: вийшла Nota {} (зараз {})", found.version, state.current),
+                    None => log::info!("оновлення: Nota {} – остання версія", state.current),
+                }
+                state.available = found;
+                state.error = None;
+            }
+            Err(error) => {
+                log::warn!("оновлення: перевірка не вдалась: {error}");
+                state.error = Some(error);
+            }
+        }
+        state.clone()
+    };
+    let _ = app.emit("update", status.clone());
+    status
+}
+
+/// `Ok(None)` – новішого релізу нема. Реліз без підпису архіву – помилка: встановити його однаково не можна.
+async fn check(url: &str, local: &str) -> Result<Option<Available>, String> {
+    let response = client().get(url).send().await.map_err(|e| trf("нема зв'язку з GitHub: {error}", &[("error", &e)]))?;
+    let status = response.status();
+    if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Err(tr("GitHub тимчасово обмежив перевірки – спробуй за годину").to_string());
+    }
+    if !status.is_success() {
+        return Err(trf("GitHub відповів {status}", &[("status", &status)]));
+    }
+    let release: Release = response.json().await.map_err(|e| trf("незрозуміла відповідь GitHub: {error}", &[("error", &e)]))?;
+    if !newer(&release.tag_name, local) {
+        return Ok(None);
     }
     let signed = |wanted: &dyn Fn(&str) -> bool| {
         let asset = release.assets.iter().find(|a| wanted(&a.name))?;
         let signature = release.assets.iter().find(|a| a.name == format!("{}.sig", asset.name))?;
         Some(Signed { url: asset.browser_download_url.clone(), signature: signature.browser_download_url.clone() })
     };
-    let zip = signed(&|name| name.ends_with("-windows.zip"))?;
+    let zip = signed(&|name| name.ends_with("-windows.zip"))
+        .ok_or_else(|| trf("у релізі {version} нема підписаного архіву для Windows", &[("version", &release.tag_name)]))?;
     let apk = signed(&|name| name == "Nota-mobile.apk");
-    Some(Available {
+    Ok(Some(Available {
         version: release.tag_name.trim_start_matches('v').to_string(),
         notes: release.body.unwrap_or_default(),
         page: release.html_url,
         zip,
         apk,
-    })
+    }))
 }
 
 async fn download(http: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
@@ -203,19 +255,33 @@ fn roll_back(path: &Path) {
 
 #[tauri::command]
 pub fn update_open() {
-    if let Some(found) = FOUND.locked().as_ref() {
+    if let Some(found) = STATE.locked().available.as_ref() {
         let _ = std::process::Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(&found.page).spawn();
     }
 }
 
 #[tauri::command]
-pub fn update_get() -> Option<Available> {
-    FOUND.locked().clone()
+pub fn update_get() -> Status {
+    STATE.locked().clone()
+}
+
+#[tauri::command]
+pub async fn update_check(app: AppHandle) -> Status {
+    refresh(&app).await
 }
 
 #[tauri::command]
 pub async fn update_install(app: AppHandle) -> Result<(), String> {
-    let found = FOUND.locked().clone().ok_or_else(|| tr("Оновлення не знайдено").to_string())?;
+    let result = install(&app).await;
+    if let Err(error) = &result {
+        log::warn!("оновлення: {error}");
+    }
+    result
+}
+
+async fn install(app: &AppHandle) -> Result<(), String> {
+    let found = STATE.locked().available.clone().ok_or_else(|| tr("Оновлення не знайдено").to_string())?;
+    log::info!("оновлення: завантажую Nota {}", found.version);
     let failed = |error: String| trf("Не вдалося оновити: {error}", &[("error", &error)]);
     let exe = std::env::current_exe().map_err(|e| failed(e.to_string()))?;
     let http = client();
@@ -246,7 +312,8 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
         .arg(std::process::id().to_string())
         .spawn()
         .map_err(|e| trf("Оновлення встановлено, але Nota не перезапустилась: {error}", &[("error", &e)]))?;
-    crate::quit_app(&app);
+    log::info!("оновлення: Nota {} встановлено, перезапускаюсь", found.version);
+    crate::quit_app(app);
     Ok(())
 }
 
@@ -263,14 +330,86 @@ mod tests {
         assert!(!newer("v0.3.9", "0.4.0"));
     }
 
-    /// Підпис зроблено тим самим способом, що й у release.yml: `openssl pkeyutl -sign -rawin`.
+    /// Підпис `Nota update test\n` зроблено тим самим способом, що й у release.yml: `openssl pkeyutl -sign -rawin`.
+    fn test_signature() -> Vec<u8> {
+        let hex = "3e81d1cb4f257bc2c10553f65903336d9a601c2c7194da02202b681ab84302ccc7f5812c5448bb8e54883d44edca447c503114cf57259a64758b28ef15fad406";
+        (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+    }
+
     #[test]
     fn openssl_signature_verifies() {
-        let hex = "3e81d1cb4f257bc2c10553f65903336d9a601c2c7194da02202b681ab84302ccc7f5812c5448bb8e54883d44edca447c503114cf57259a64758b28ef15fad406";
-        let signature: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let signature = test_signature();
         assert!(verify(b"Nota update test\n", &signature).is_ok());
         assert!(verify(b"Nota update test!\n", &signature).is_err());
         assert!(verify(b"Nota update test\n", &signature[..63]).is_err());
+    }
+
+    /// HTTP-сервер на випадковому порту: шлях → (статус, тіло); живе до кінця процесу тестів.
+    fn serve(routes: Vec<(&'static str, u16, Vec<u8>)>) -> String {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut request = String::new();
+                let _ = reader.read_line(&mut request);
+                let mut header = String::new();
+                while reader.read_line(&mut header).unwrap_or(0) > 2 {
+                    header.clear();
+                }
+                let path = request.split_whitespace().nth(1).unwrap_or_default();
+                let (status, body) = routes.iter().find(|r| r.0 == path).map_or((404, &[][..]), |r| (r.1, &r.2[..]));
+                let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(body);
+            }
+        });
+        base
+    }
+
+    fn release_json(base: &str, names: &[&str]) -> Vec<u8> {
+        let assets: Vec<_> =
+            names.iter().map(|n| serde_json::json!({ "name": n, "browser_download_url": format!("{base}/{n}") })).collect();
+        serde_json::json!({ "tag_name": "v0.6.0", "body": "notes", "html_url": format!("{base}/page"), "assets": assets }).to_string().into_bytes()
+    }
+
+    #[test]
+    fn check_offers_only_signed_newer_release() {
+        let (full, unsigned, limited) = ("/full", "/unsigned", "/limited");
+        let names = ["Nota-0.6.0-windows.zip", "Nota-0.6.0-windows.zip.sig", "Nota-mobile.apk"];
+        let placeholder = "http://127.0.0.1:1";
+        let base = serve(vec![
+            (full, 200, release_json(placeholder, &names)),
+            (unsigned, 200, release_json(placeholder, &names[..1])),
+            (limited, 403, b"{\"message\":\"API rate limit exceeded\"}".to_vec()),
+        ]);
+        let run = |path: &str, local: &str| tauri::async_runtime::block_on(check(&format!("{base}{path}"), local));
+
+        let found = run(full, "0.5.0").unwrap().expect("0.6.0 новіша за 0.5.0");
+        assert_eq!(found.version, "0.6.0");
+        assert_eq!(found.zip.url, format!("{placeholder}/Nota-0.6.0-windows.zip"));
+        assert_eq!(found.zip.signature, format!("{placeholder}/Nota-0.6.0-windows.zip.sig"));
+        assert!(found.apk.is_none(), "APK без підпису не пропонується");
+        assert!(run(full, "0.6.0").unwrap().is_none());
+        assert!(run(unsigned, "0.5.0").is_err());
+        assert!(run(unsigned, "0.6.0").unwrap().is_none());
+        assert!(run(limited, "0.5.0").is_err());
+        assert!(run("/missing", "0.5.0").is_err());
+    }
+
+    #[test]
+    fn signed_download_rejects_tampered_file() {
+        let base = serve(vec![
+            ("/Nota.zip", 200, b"Nota update test\n".to_vec()),
+            ("/Nota.zip.sig", 200, test_signature()),
+            ("/Bad.zip", 200, b"Nota update test!\n".to_vec()),
+        ]);
+        let http = client();
+        let file = |name: &str| Signed { url: format!("{base}/{name}"), signature: format!("{base}/Nota.zip.sig") };
+        let get = |name: &str| tauri::async_runtime::block_on(download_signed(&http, &file(name)));
+        assert_eq!(get("Nota.zip").unwrap(), b"Nota update test\n");
+        assert!(get("Bad.zip").is_err());
+        assert!(get("Missing.zip").is_err());
     }
 
     #[test]

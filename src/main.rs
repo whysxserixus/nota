@@ -280,6 +280,7 @@ fn main() {
             language_get,
             language_set,
             update::update_get,
+            update::update_check,
             update::update_install,
             update::update_open,
             listen::listen_get,

@@ -55,6 +55,7 @@ fn main() {
             "language_get",
             "language_set",
             "update_get",
+            "update_check",
             "update_install",
             "update_open",
             "listen_get",

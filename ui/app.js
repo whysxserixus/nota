@@ -139,6 +139,9 @@ invoke("get_snapshot")
   .catch(() => {});
 
 let update = null;
+let updateDismissed = "";
+let updateStatus = null;
+let updateManual = false;
 function renderUpdate() {
   const box = $("update");
   box.hidden = !update;
@@ -162,23 +165,56 @@ function renderUpdate() {
       { class: "update-actions" },
       install,
       h("button", { class: "text-btn", type: "button", text: t("Що нового"), onclick: () => invoke("update_open").catch(() => {}) }),
-      h("button", { class: "text-btn", type: "button", text: t("Пізніше"), onclick: () => ((update = null), renderUpdate()) }),
+      h("button", { class: "text-btn", type: "button", text: t("Пізніше"), onclick: () => ((updateDismissed = update.version), (update = null), renderUpdate()) }),
     ),
   );
 }
-function showUpdate(found) {
-  if (!found) return;
-  update = found;
-  renderUpdate();
-  toast(t("Вийшла Nota {version}", { version: found.version }));
+function renderUpdateStatus() {
+  const status = updateStatus;
+  if (!status) return;
+  $("update-status").textContent = status.checking
+    ? t("Перевіряю оновлення…")
+    : status.error
+      ? t("Не вдалося перевірити оновлення: {error}", { error: status.error })
+      : status.available
+        ? t("Вийшла Nota {version}", { version: status.available.version })
+        : status.checked
+          ? t("Встановлено останню версію – {version}", { version: status.current })
+          : t("Версія {version}", { version: status.current });
+  $("update-check").disabled = status.checking;
 }
-invoke("update_get").then(showUpdate).catch(() => {});
-listen("update", (event) => showUpdate(event.payload));
+function applyUpdate(status) {
+  updateStatus = status;
+  renderUpdateStatus();
+  if (status.checking) return;
+  const manual = updateManual;
+  updateManual = false;
+  const found = status.available;
+  if (found && (manual || (found.version !== update?.version && found.version !== updateDismissed))) {
+    update = found;
+    renderUpdate();
+    toast(t("Вийшла Nota {version}", { version: found.version }));
+  } else if (manual) {
+    toast(status.error ? t("Не вдалося перевірити оновлення: {error}", { error: status.error }) : t("Встановлено останню версію – {version}", { version: status.current }));
+  }
+}
+invoke("update_get").then(applyUpdate).catch(() => {});
+listen("update", (event) => applyUpdate(event.payload));
+$("update-check").addEventListener("click", () => {
+  updateManual = true;
+  invoke("update_check")
+    .then(applyUpdate)
+    .catch((error) => {
+      updateManual = false;
+      toast(String(error));
+    });
+});
 
 i18n.onChange(() => {
   const at = receivedAt;
   applyPlayer(player);
   renderUpdate();
+  renderUpdateStatus();
   receivedAt = at;
   const account = loggedIn;
   loggedIn = null;

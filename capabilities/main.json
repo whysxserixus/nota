@@ -53,6 +53,7 @@
     "allow-language-get",
     "allow-language-set",
     "allow-update-get",
+    "allow-update-check",
     "allow-update-install",
     "allow-update-open",
     "allow-listen-get",

@@ -147,6 +147,17 @@ const DICT: &[(&str, [&str; 2])] = &[
         "Оновлення встановлено, але Nota не перезапустилась: {error}",
         ["The update is installed, but Nota did not restart: {error}", "Обновление установлено, но Nota не перезапустилась: {error}"],
     ),
+    ("нема зв'язку з GitHub: {error}", ["no connection to GitHub: {error}", "нет связи с GitHub: {error}"]),
+    (
+        "GitHub тимчасово обмежив перевірки – спробуй за годину",
+        ["GitHub is temporarily limiting checks – try again in an hour", "GitHub временно ограничил проверки – попробуй через час"],
+    ),
+    ("GitHub відповів {status}", ["GitHub replied {status}", "GitHub ответил {status}"]),
+    ("незрозуміла відповідь GitHub: {error}", ["unexpected reply from GitHub: {error}", "непонятный ответ GitHub: {error}"]),
+    (
+        "у релізі {version} нема підписаного архіву для Windows",
+        ["release {version} has no signed Windows archive", "в релизе {version} нет подписанного архива для Windows"],
+    ),
     ("Ти вийшов із «Слухати разом»", ["You left Listen along", "Ты вышел из «Слушать вместе»"]),
     ("Не вдалося створити кімнату: {error}", ["Couldn't create a room: {error}", "Не удалось создать комнату: {error}"]),
     ("Сервер «Слухати разом» відповів щось незрозуміле", ["The Listen along server sent an unexpected reply", "Сервер «Слушать вместе» ответил что-то непонятное"]),
