@@ -1449,6 +1449,8 @@ svg.solid {
   text-align: left;
 }
 
+/* Смуга прогресу рухається лише через transform/translate від --ratio: без перерахунку розмітки й
+   перемальовування на кожному кадрі. 100cqw – ширина .bar (і доріжки). */
 .bar {
   --ratio: 0;
   position: relative;
@@ -1459,6 +1461,7 @@ svg.solid {
   cursor: pointer;
   border-radius: var(--r-sm);
   touch-action: none;
+  container-type: inline-size;
 }
 .bar-track {
   position: relative;
@@ -1466,8 +1469,20 @@ svg.solid {
   height: 12px;
   display: flex;
   align-items: center;
-  background: linear-gradient(90deg, transparent calc(var(--ratio) * 100%), var(--secondary-container) 0) center / 100% 4px no-repeat;
   border-radius: var(--r-full);
+  clip-path: inset(4px 0 round 2px);
+  transition: clip-path var(--t) var(--spring);
+}
+.bar-track::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 0;
+  width: 100%;
+  height: 4px;
+  background: var(--secondary-container);
+  translate: calc(var(--ratio) * 100%) 0;
+  will-change: translate;
 }
 .bar-track::after {
   content: "";
@@ -1480,29 +1495,49 @@ svg.solid {
 }
 .bar-fill {
   position: relative;
-  width: 0;
+  flex: none;
+  width: 100%;
   height: 4px;
+  overflow: hidden;
   border-radius: var(--r-full);
   background: var(--primary);
+  transform: translateX(calc((var(--ratio) - 1) * 100%));
+  will-change: transform;
   transition: height var(--t) var(--spring);
 }
-.playerbar:has(#pb-play [data-shown="pause"]) .bar-fill {
+.pb-center:has(#pb-play [data-shown="pause"]) .bar-track {
+  clip-path: inset(0);
+}
+.pb-center:has(#pb-play [data-shown="pause"]) .bar-fill {
   height: 12px;
   border-radius: 0;
+  background: none;
+}
+/* Хвиля ширша за доріжку на один період (24px) і зсунута назад на --ratio, щоб стояти на місці, поки смуга росте. */
+.pb-center:has(#pb-play [data-shown="pause"]) .bar-fill::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -24px;
+  width: calc(100cqw + 24px);
+  background: var(--primary);
   -webkit-mask: var(--wave) 0 50% / 24px 12px repeat-x;
   mask: var(--wave) 0 50% / 24px 12px repeat-x;
+  translate: calc((1 - var(--ratio)) * 100cqw) 0;
   animation: wave 1.1s linear infinite;
+  will-change: transform;
 }
 .bar::after {
   content: "";
   position: absolute;
   top: 50%;
-  left: calc(var(--ratio) * 100% - 2px);
+  left: -2px;
   width: 4px;
   height: 0;
   border-radius: var(--r-full);
   background: var(--primary);
-  transform: translateY(-50%);
+  transform: translate(calc(var(--ratio) * 100cqw), -50%);
   transition: height var(--t-fast) var(--spring-fast);
 }
 .bar:hover::after,
@@ -1850,12 +1885,11 @@ body.fullscreen .now-controls .pb-timeline {
 body.fullscreen .now-controls .pb-timeline .time {
   display: block;
 }
-body:has(#pb-play [data-shown="pause"]) .now-controls .bar-fill {
-  height: 12px;
-  border-radius: 0;
-  -webkit-mask: var(--wave) 0 50% / 24px 12px repeat-x;
-  mask: var(--wave) 0 50% / 24px 12px repeat-x;
-  animation: wave 1.1s linear infinite;
+/* Великий blur дорогий: дрейф фону стоїть, поки трек на паузі або вікно сховане. */
+body.fullscreen:has(#pb-play [data-shown="play"]) .now-bg,
+html.page-hidden .now-bg,
+html.page-hidden .bar-fill::before {
+  animation-play-state: paused;
 }
 body.fullscreen .now.no-lyrics .now-body {
   grid-template-columns: minmax(300px, 560px);

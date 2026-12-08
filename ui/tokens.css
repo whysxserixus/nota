@@ -81,10 +81,13 @@
   accent-color: var(--primary);
 }
 
+/* Хвиля рухається через transform, а не mask-position: так кадри малює композитор, без перемальовування. */
 @keyframes wave {
+  from {
+    transform: translateX(0);
+  }
   to {
-    -webkit-mask-position: 24px 50%;
-    mask-position: 24px 50%;
+    transform: translateX(24px);
   }
 }
 
