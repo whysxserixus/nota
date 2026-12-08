@@ -90,6 +90,7 @@ pub(crate) fn emit_player(app: &AppHandle) {
             started_at: discord::now_unix() - np.position.round() as i64,
             duration: np.duration.round() as i64,
             line,
+            listen: listen::share_url(app).unwrap_or_default(),
         }),
         _ => None,
     };
@@ -97,6 +98,7 @@ pub(crate) fn emit_player(app: &AppHandle) {
     #[cfg(windows)]
     taskbar::update(app, np.track.is_some(), np.paused, &np.status, np.position, np.duration);
     let _ = app.emit("player-state", &np);
+    listen::on_player(app, &np);
 }
 
 /// Повна черга йде в інтерфейс лише тоді, коли змінився її склад. Зміну поточного треку
@@ -136,6 +138,11 @@ pub(crate) fn load_track(app: &AppHandle, from: Option<(f64, bool)>) {
         pb.current().map(|t| t.video_id.clone())
     };
     let Some(id) = id else { return };
+    // Гість «Слухати разом» грає рівно те, що хост (його Nota вже вибрала аудіоверсію): інша версія – інший таймінг.
+    if listen::is_guest(app) {
+        start_track(app, from, None);
+        return;
+    }
     let cached = shared.audio.locked().get(&id).cloned();
     if let Some(song) = cached {
         start_track(app, from, song);
@@ -575,6 +582,10 @@ fn save_prefs_later(app: &AppHandle) {
 pub(crate) fn do_control(app: &AppHandle, action: &str, value: Option<f64>) {
     let shared = app.state::<Shared>();
     let value = value.filter(|v| v.is_finite());
+    // Гість «Слухати разом» керує лише гучністю: решту вирішує хост.
+    if action != "volume" && listen::is_guest(app) {
+        return;
+    }
     match action {
         "toggle" => toggle_play(app),
         "pause" => engine_cmd(app, "pause", &Value::Null),

@@ -56,6 +56,10 @@ fn main() {
             "update_get",
             "update_install",
             "update_open",
+            "listen_get",
+            "listen_start",
+            "listen_stop",
+            "listen_join",
         ])),
     )
     .expect("tauri-build");

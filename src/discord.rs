@@ -19,6 +19,8 @@ pub struct Presence {
     pub started_at: i64,
     pub duration: i64,
     pub line: String,
+    /// Посилання «Слухати разом», поки ми хост; порожнє – кнопки нема.
+    pub listen: String,
 }
 
 #[derive(Clone)]
@@ -50,6 +52,9 @@ fn default_buttons() -> Vec<DiscordButton> {
         url: "https://music.youtube.com/watch?v={videoId}".into(),
     }]
 }
+
+/// Підпис кнопки бачать інші в Discord, тож англійською (≤32 байти).
+const LISTEN_LABEL: &str = "Listen along";
 
 impl Handle {
     pub fn start(client_id_override: &str, buttons: &[DiscordButton]) -> Self {
@@ -129,6 +134,7 @@ impl Handle {
                     && a.artist == b.artist
                     && a.line == b.line
                     && a.video_id == b.video_id
+                    && a.listen == b.listen
                     && a.cover == b.cover
                     && a.duration == b.duration
                     && (a.started_at - b.started_at).abs() <= 3
@@ -217,15 +223,27 @@ fn build<'a>(p: &Presence, buttons: &'a [DiscordButton]) -> Activity<'a> {
         .state(fit(&state))
         .assets(assets)
         .timestamps(stamps);
-    let buttons: Vec<Button> = buttons
-        .iter()
-        .filter(|b| !b.url.contains("{videoId}") || !p.video_id.is_empty())
-        .map(|b| Button::new(b.label.as_str(), b.url.replace("{videoId}", &p.video_id)))
-        .collect();
-    if !buttons.is_empty() {
-        activity = activity.buttons(buttons);
+    let links = links(p, buttons);
+    if !links.is_empty() {
+        activity = activity.buttons(links.into_iter().map(|(label, url)| Button::new(label, url)).collect());
     }
     activity
+}
+
+/// «Listen along» – першою, далі кнопки з конфігу (або на YouTube Music); Discord показує максимум дві.
+/// Party secrets (кнопка «Join» самого Discord) несумісні з buttons, тому їх не шлемо.
+fn links(p: &Presence, buttons: &[DiscordButton]) -> Vec<(String, String)> {
+    let listen = (!p.listen.is_empty() && p.listen.len() <= 512).then(|| (LISTEN_LABEL.to_string(), p.listen.clone()));
+    listen
+        .into_iter()
+        .chain(
+            buttons
+                .iter()
+                .filter(|b| !b.url.contains("{videoId}") || !p.video_id.is_empty())
+                .map(|b| (b.label.clone(), b.url.replace("{videoId}", &p.video_id))),
+        )
+        .take(2)
+        .collect()
 }
 
 #[cfg(test)]
@@ -267,5 +285,32 @@ mod tests {
     #[test]
     fn default_button_is_valid() {
         assert_eq!(valid_buttons(&default_buttons()), default_buttons());
+    }
+
+    fn presence(listen: &str) -> Presence {
+        Presence {
+            title: "t".into(),
+            artist: "a".into(),
+            album: String::new(),
+            cover: String::new(),
+            video_id: "dQw4w9WgXcQ".into(),
+            started_at: 0,
+            duration: 0,
+            line: String::new(),
+            listen: listen.into(),
+        }
+    }
+
+    #[test]
+    fn listen_along_goes_first_and_keeps_two() {
+        let url = "https://whysxserixus.github.io/nota/listen/#AbCdEfGhIjKlMnOpQrSt_-";
+        let custom = [button("me", "https://example.com/me"), button("b", "https://b.example")];
+        let labels = |list: Vec<(String, String)>| list.into_iter().map(|(label, _)| label).collect::<Vec<_>>();
+        assert_eq!(labels(links(&presence(url), &custom)), [LISTEN_LABEL, "me"]);
+        assert_eq!(labels(links(&presence(""), &custom)), ["me", "b"]);
+        let with_default = links(&presence(url), &default_buttons());
+        assert_eq!(with_default[0].1, url);
+        assert_eq!(with_default[1].1, "https://music.youtube.com/watch?v=dQw4w9WgXcQ");
+        assert!(LISTEN_LABEL.len() <= 32);
     }
 }

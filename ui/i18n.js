@@ -304,6 +304,28 @@
     "Пізніше": ["Later", "Позже"],
     "Що нового": ["What's new", "Что нового"],
     "Завантажую оновлення…": ["Downloading update…", "Скачиваю обновление…"],
+    "Слухати разом": ["Listen along", "Слушать вместе"],
+    "Посилання скопійовано": ["Link copied", "Ссылка скопирована"],
+    "Слухають разом: {n}": ["Listening along: {n}", "Слушают вместе: {n}"],
+    "Слухаю разом з {name}": ["Listening along with {name}", "Слушаю вместе с {name}"],
+    "Немає зв'язку з сервером – перепідключаюсь": ["No connection to the server – reconnecting", "Нет связи с сервером – переподключаюсь"],
+    "Хост зник – чекаю…": ["The host is gone – waiting…", "Хост пропал – жду…"],
+    "Трек недоступний: {title} – чекаю наступного": ["Track unavailable: {title} – waiting for the next one", "Трек недоступен: {title} – жду следующий"],
+    "Друзі з Nota чутимуть те саме, що й ти, в ту саму секунду. Хто ще без Nota, за посиланням отримає сторінку завантаження.": [
+      "Friends with Nota hear the same thing you do, at the same second. Anyone without Nota gets a download page from the link.",
+      "Друзья с Nota услышат то же, что и ты, в ту же секунду. Кто ещё без Nota, по ссылке получит страницу загрузки.",
+    ],
+    "Створюю кімнату…": ["Creating a room…", "Создаю комнату…"],
+    "Почати й скопіювати посилання": ["Start and copy the link", "Начать и скопировать ссылку"],
+    "Посилання або код від друга": ["Link or code from a friend", "Ссылка или код от друга"],
+    "Приєднатися": ["Join", "Присоединиться"],
+    "Надішли посилання друзям. Поки ти ведеш, у статусі Discord є кнопка «Listen along».": [
+      "Send the link to your friends. While you host, your Discord status has a “Listen along” button.",
+      "Отправь ссылку друзьям. Пока ты ведёшь, в статусе Discord есть кнопка «Listen along».",
+    ],
+    "Скопіювати посилання": ["Copy link", "Скопировать ссылку"],
+    "Завершити": ["End", "Завершить"],
+    "Від'єднатися": ["Disconnect", "Отключиться"],
   };
 
   const P = {

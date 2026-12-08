@@ -74,6 +74,10 @@ pub struct Config {
     pub crossfade: u32,
     pub language: String,
     pub check_updates: bool,
+    /// Свій relay для «Слухати разом» (`https://…`); порожній → вбудований `listen::DEFAULT_RELAY`.
+    pub listen_relay: String,
+    /// Ім'я в «Слухаю разом з …»; порожнє → ім'я користувача Windows.
+    pub listen_name: String,
 }
 
 impl Default for Config {
@@ -103,6 +107,8 @@ impl Default for Config {
             crossfade: 3,
             language: String::new(),
             check_updates: true,
+            listen_relay: String::new(),
+            listen_name: String::new(),
         }
     }
 }

@@ -53,6 +53,10 @@
     "allow-language-set",
     "allow-update-get",
     "allow-update-install",
-    "allow-update-open"
+    "allow-update-open",
+    "allow-listen-get",
+    "allow-listen-start",
+    "allow-listen-stop",
+    "allow-listen-join"
   ]
 }

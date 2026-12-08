@@ -7,6 +7,7 @@ mod engine;
 mod files;
 mod i18n;
 mod lastfm;
+mod listen;
 mod logs;
 mod lyrics;
 mod playback;
@@ -181,12 +182,35 @@ struct Resume {
     sent: bool,
 }
 
+/// `nota://listen/<код>`: схему пишемо в HKCU на кожному старті (portable exe міг переїхати),
+/// посилання з командного рядка – одразу, від другої копії – через single-instance → deep-link.
+fn open_listen_links(app: &AppHandle) {
+    use tauri_plugin_deep_link::DeepLinkExt;
+    let links = app.deep_link();
+    #[cfg(windows)]
+    if let Err(err) = links.register("nota") {
+        log::warn!("не вдалося зареєструвати nota:// у реєстрі: {err}");
+    }
+    let handle = app.clone();
+    links.on_open_url(move |event| {
+        for url in event.urls() {
+            listen::open_link(&handle, url.as_str());
+        }
+    });
+    if let Ok(Some(urls)) = links.get_current() {
+        for url in urls {
+            listen::open_link(app, url.as_str());
+        }
+    }
+}
+
 fn main() {
     update::wait_for_parent();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
         }))
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -256,7 +280,11 @@ fn main() {
             language_set,
             update::update_get,
             update::update_install,
-            update::update_open
+            update::update_open,
+            listen::listen_get,
+            listen::listen_start,
+            listen::listen_stop,
+            listen::listen_join
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -275,6 +303,7 @@ fn main() {
                 ..Default::default()
             };
 
+            app.manage(listen::Listen::default());
             app.manage(Shared {
                 engine: Mutex::new(EngineState::default()),
                 engine_seen: Mutex::new(None),
@@ -315,6 +344,7 @@ fn main() {
             update::start(&handle, cfg.check_updates);
             watch_engine(&handle);
             retry_scrobbles(&handle);
+            open_listen_links(&handle);
             Ok(())
         })
         .on_window_event(|window, event| match event {

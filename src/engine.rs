@@ -134,6 +134,7 @@ pub(crate) fn engine_state(app: AppHandle, shared: State<'_, Shared>, state: Eng
         request_lyrics(&app, &track, duration);
     }
     match step {
+        Step::Next | Step::Skip | Step::Failed if listen::guest_hold(&app, !matches!(step, Step::Next)) => {}
         Step::Next => advance(&app, true),
         Step::Skip => {
             let _ = app.emit("playback-error", "skip");

@@ -120,6 +120,7 @@ pub(crate) fn eq_set(app: AppHandle, shared: State<'_, Shared>, preset: String) 
 
 #[tauri::command]
 pub(crate) fn play_tracks(app: AppHandle, shared: State<'_, Shared>, tracks: Vec<Track>, start: usize) {
+    listen::leave_guest(&app);
     let ok = shared.playback.locked().replace(tracks, start);
     if ok {
         load_current(&app);
@@ -260,6 +261,7 @@ fn stale_queue(app: &AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub(crate) fn queue_play(app: AppHandle, shared: State<'_, Shared>, index: usize, video_id: String) -> Result<(), String> {
+    listen::leave_guest(&app);
     let jumped = {
         let mut pb = shared.playback.locked();
         if !same_slot(&pb, index, &video_id) {
@@ -470,6 +472,7 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
             let tracks: Vec<Track> = arg(&args, "tracks")?;
             let start: usize = arg(&args, "start")?;
             let position: f64 = arg::<f64>(&args, "position")?.max(0.0);
+            listen::leave_guest(app);
             if app.state::<Shared>().playback.locked().replace(tracks, start) {
                 app.state::<Shared>().resume.locked().take();
                 load_track(app, Some((position, false)));

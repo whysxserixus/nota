@@ -2222,6 +2222,69 @@ body.fullscreen.idle .now-fullscreen {
   outline-offset: 0;
 }
 
+.listen-banner {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--bar-h) - var(--gap) / 2);
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(680px, calc(100vw - 32px));
+  padding: 6px 8px 6px 16px;
+  transform: translateX(-50%);
+  border-radius: var(--r-xl);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.22);
+  font-size: 13px;
+}
+.listen-banner > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.listen-banner-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin-right: 4px;
+}
+.listen-banner-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.listen-banner small {
+  opacity: 0.8;
+}
+.listen-banner .text-btn {
+  flex: none;
+  color: inherit;
+}
+.listen-start {
+  margin-top: 16px;
+}
+.listen-join {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+.listen-join .pl-input {
+  flex: 1;
+  min-width: 0;
+}
+.listen-count {
+  margin-top: 8px;
+  color: var(--on-surface-variant);
+  font-size: 13px;
+}
+/* Гість «Слухати разом» керує лише гучністю. */
+html.listen-guest :is(#pb-prev, #pb-next, #pb-play, #pb-shuffle, #pb-repeat, #pb-progress, #now-controls) {
+  opacity: 0.38;
+  pointer-events: none;
+}
+
 html.remote .remote-open,
 html.remote .settings-open,
 html.remote #pb-mini {

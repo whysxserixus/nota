@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-listen-join"
+description = "Enables the listen_join command without any pre-configured scope."
+commands.allow = ["listen_join"]
+
+[[permission]]
+identifier = "deny-listen-join"
+description = "Denies the listen_join command without any pre-configured scope."
+commands.deny = ["listen_join"]
