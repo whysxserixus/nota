@@ -13,6 +13,8 @@ static MINI_EXPANDED: AtomicBool = AtomicBool::new(false);
 static MAIN_HIDDEN_BY_MINI: AtomicBool = AtomicBool::new(false);
 /// Головне вікно згорнуте: його сторінку ховаємо так само, як при закритті в трей.
 static MAIN_MINIMIZED: AtomicBool = AtomicBool::new(false);
+/// Міні-плеєр створюється при першому відкритті; прапорець не дає створити два.
+static MINI_BUILDING: AtomicBool = AtomicBool::new(false);
 /// Прапорці спільні для всіх вікон: WebView2 з одним профілем – один браузерний процес.
 /// `--disable-backgrounding-occluded-windows` потрібен двигуну: його вікно сховане, і без прапорця
 /// Chromium вважав би сторінку невидимою й пригальмовував її таймери (сторож тоді бачить «мертвий» двигун).
@@ -79,10 +81,26 @@ pub(crate) fn hide_window(window: &WebviewWindow) {
 }
 
 /// `Webview::hide` – це `controller.SetIsVisible(false)`: сторінка отримує `document.hidden`,
-/// кадри, rAF і CSS-анімації зупиняються.
+/// кадри, rAF і CSS-анімації зупиняються. Схованій сторінці ще й кажемо віддати пам'ять.
 fn set_page_shown(window: &WebviewWindow, shown: bool) {
     let page: &tauri::Webview = window.as_ref();
     let _ = if shown { page.show() } else { page.hide() };
+    #[cfg(windows)]
+    memory_level(window, !shown);
+}
+
+#[cfg(windows)]
+fn memory_level(window: &WebviewWindow, low: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use ::windows::core::Interface;
+    let _ = window.with_webview(move |webview| unsafe {
+        let Ok(core) = webview.controller().CoreWebView2() else { return };
+        let Ok(core) = core.cast::<ICoreWebView2_19>() else { return };
+        let level = if low { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+        let _ = core.SetMemoryUsageTargetLevel(level);
+    });
 }
 
 /// Згортання головного вікна ховає його сторінку, розгортання – показує.
@@ -97,13 +115,24 @@ pub(crate) fn main_resized(window: &Window) {
 }
 
 fn toggle_mini(app: &AppHandle) {
-    let Some(mini) = app.get_webview_window("mini") else {
-        return;
-    };
-    if mini.is_visible().unwrap_or(false) {
-        hide_mini(app);
-    } else {
-        open_mini(app, &mini);
+    match app.get_webview_window("mini") {
+        Some(mini) if mini.is_visible().unwrap_or(false) => hide_mini(app),
+        Some(mini) => open_mini(app, &mini),
+        None => {
+            if MINI_BUILDING.swap(true, Ordering::Relaxed) {
+                return;
+            }
+            // WebView2 не створюється з потоку подій (трей, гаряча клавіша, синхронна команда):
+            // він чекає на той самий цикл повідомлень, тож будуємо вікно з окремого потоку.
+            let app = app.clone();
+            std::thread::spawn(move || {
+                match build_mini_window(&app) {
+                    Ok(mini) => open_mini(&app, &mini),
+                    Err(err) => log::warn!("міні-плеєр не створено: {err}"),
+                }
+                MINI_BUILDING.store(false, Ordering::Relaxed);
+            });
+        }
     }
 }
 
@@ -397,7 +426,9 @@ pub(crate) fn build_engine_window(app: &AppHandle, cfg: &config::Config) -> taur
 }
 
 /// Позицію й розмір у пікселях монітора ставить `place_mini` при кожному відкритті.
-pub(crate) fn build_mini_window(app: &AppHandle, cfg: &config::Config) -> tauri::Result<()> {
+/// Створюється лише при першому відкритті (`toggle_mini`) – і не з потоку подій.
+fn build_mini_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let on_top = app.state::<Shared>().config.locked().mini_always_on_top;
     WebviewWindowBuilder::new(app, "mini", WebviewUrl::App("mini.html".into()))
         .title(tr("Nota – міні-плеєр"))
         .inner_size(MINI_W, MINI_H)
@@ -408,11 +439,10 @@ pub(crate) fn build_mini_window(app: &AppHandle, cfg: &config::Config) -> tauri:
         .transparent(true)
         .shadow(false)
         .skip_taskbar(true)
-        .always_on_top(cfg.mini_always_on_top)
+        .always_on_top(on_top)
         .visible(false)
         .additional_browser_args(BROWSER_ARGS)
-        .build()?;
-    Ok(())
+        .build()
 }
 
 pub(crate) fn tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {

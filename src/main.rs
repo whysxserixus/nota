@@ -342,7 +342,6 @@ fn main() {
 
             build_engine_window(&handle, &cfg)?;
             build_main_window(&handle)?;
-            build_mini_window(&handle, &cfg)?;
             build_tray(&handle)?;
             register_hotkeys(&handle, &cfg.hotkeys);
             remote::start(&handle, cfg.remote_port);
