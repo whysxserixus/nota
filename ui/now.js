@@ -237,11 +237,10 @@ function paintLyrics(time) {
     }
   }
   if (index < 0) return;
-  // Прогрес слів – не частіше ~30 к/с і лише там, де значення змінилось (тобто фактично на активному слові).
-  const now = performance.now();
-  if (index === wordsLine && now - wordsPaintedAt < 33) return;
-  wordsLine = index;
-  wordsPaintedAt = now;
+  // Заливка слів – кожен кадр, але DOM пишемо лише там, де значення змінилось (фактично активне слово).
+  // Нова позиція з двигуна буває трохи позаду інтерполяції – такий крок назад не показуємо, щоб заливка не смикалась.
+  if (time < wordsTime && wordsTime - time < 0.4) time = wordsTime;
+  wordsTime = time;
   for (const item of lineModels[index].words) {
     const span = item.to - item.from;
     const progress = span > 0 ? Math.min(1, Math.max(0, (time - item.from) / span)) : 1;
@@ -251,8 +250,7 @@ function paintLyrics(time) {
     item.node.style.setProperty("--p", value);
   }
 }
-let wordsLine = -1;
-let wordsPaintedAt = 0;
+let wordsTime = 0;
 
 function applyLyrics(next) {
   if (lyrics && next && lyrics.key === next.key && lyrics.status === next.status && JSON.stringify(lyrics.lines) === JSON.stringify(next.lines)) return;
