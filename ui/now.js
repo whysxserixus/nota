@@ -290,9 +290,6 @@ function setFullscreen(on) {
   button.replaceChildren(icon(on ? "fullscreenExit" : "fullscreen"));
   button.title = on ? t("Вийти з повного екрана (F11)") : t("Текст на весь екран (F11)");
   if (appWindow) appWindow.setFullscreen(on).catch(() => {});
-  invoke("visualizer_set", { on }).catch(() => {});
-  levels = null;
-  if (on) startVisualizer();
   activeLine = -2;
 }
 $("now-fullscreen").addEventListener("click", () => setFullscreen(!fullscreen));
@@ -302,62 +299,6 @@ document.addEventListener("mousemove", () => {
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => document.body.classList.add("idle"), 2500);
 });
-
-let levels = null;
-let shownLevels = new Array(24).fill(0);
-listen("levels", (event) => {
-  levels = event.payload;
-});
-// Колір смуг читаємо зі стилів лише після зміни теми, а не в кожному кадрі.
-let visualizerColor = "";
-new MutationObserver(() => (visualizerColor = "")).observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
-let visualizerFrame = 0;
-let shownPulse = "";
-function startVisualizer() {
-  if (!visualizerFrame && fullscreen && !document.hidden) visualizerFrame = requestAnimationFrame(drawVisualizer);
-}
-function drawVisualizer() {
-  visualizerFrame = 0;
-  if (!fullscreen || document.hidden) return;
-  const canvas = $("now-visualizer");
-  const ratio = window.devicePixelRatio || 1;
-  const width = canvas.clientWidth * ratio;
-  const height = canvas.clientHeight * ratio;
-  if (canvas.width !== width || canvas.height !== height) {
-    canvas.width = width;
-    canvas.height = height;
-  }
-  const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, width, height);
-  const target = levels && !player.paused ? levels : null;
-  shownLevels = shownLevels.map((v, i) => {
-    const want = target ? target[i] || 0 : 0;
-    return want > v ? v + (want - v) * 0.5 : v + (want - v) * 0.12;
-  });
-  if (!visualizerColor) visualizerColor = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() || "#d0bcff";
-  const color = visualizerColor;
-  const count = shownLevels.length;
-  const gap = width / count;
-  const bar = gap * 0.55;
-  ctx.fillStyle = color;
-  ctx.globalAlpha = 0.22;
-  shownLevels.forEach((v, i) => {
-    const h = Math.max(4 * ratio, v * height);
-    const x = i * gap + (gap - bar) / 2;
-    ctx.beginPath();
-    ctx.roundRect(x, height - h, bar, h + bar, bar / 2);
-    ctx.fill();
-  });
-  const bass = (shownLevels[0] + shownLevels[1] + shownLevels[2] + shownLevels[3]) / 4;
-  const pulse = (1 + bass * 0.08).toFixed(3);
-  if (pulse !== shownPulse) {
-    shownPulse = pulse;
-    $("now-bg").style.setProperty("--pulse", pulse);
-  }
-  // На паузі смуги згасають до нуля, і далі малювати нічого; frame() запустить знову, коли заграє.
-  if (player.paused && shownLevels.every((v) => v < 0.002)) return;
-  visualizerFrame = requestAnimationFrame(drawVisualizer);
-}
 
 const offsetKey = () => `lyricOffset:${currentId()}`;
 function lyricOffset() {
@@ -402,7 +343,6 @@ function frame() {
   if (totalText !== shown.total) $("pb-total").textContent = shown.total = totalText;
   if (!$("now").hidden) paintLyrics(time + lyricOffset());
   startLoop();
-  if (!player.paused) startVisualizer();
 }
 
 // rAF-цикл тексту пісні крутиться лише тоді, коли текст відкрито, трек грає і вікно видно.
@@ -424,15 +364,8 @@ document.addEventListener("visibilitychange", () => {
   document.documentElement.classList.toggle("page-hidden", document.hidden);
   if (document.hidden) {
     cancelAnimationFrame(loopFrame);
-    cancelAnimationFrame(visualizerFrame);
-    loopFrame = visualizerFrame = 0;
-    if (fullscreen) invoke("visualizer_set", { on: false }).catch(() => {});
+    loopFrame = 0;
     return;
-  }
-  if (fullscreen) {
-    invoke("visualizer_set", { on: true }).catch(() => {});
-    levels = null;
-    startVisualizer();
   }
   frame();
 });

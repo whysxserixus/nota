@@ -323,21 +323,6 @@ pub(crate) fn wake_engine(app: &AppHandle) {
     }
 }
 
-pub(crate) static VISUALIZER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-#[tauri::command]
-pub(crate) fn engine_levels(app: AppHandle, levels: Vec<f32>) {
-    if VISUALIZER.load(std::sync::atomic::Ordering::Relaxed) {
-        let _ = app.emit_to("main", "levels", levels);
-    }
-}
-
-#[tauri::command]
-pub(crate) fn visualizer_set(app: AppHandle, on: bool) {
-    VISUALIZER.store(on, std::sync::atomic::Ordering::Relaxed);
-    engine_cmd(&app, "levels", &Value::from(on));
-}
-
 #[tauri::command]
 pub(crate) fn engine_media(app: AppHandle, action: String) {
     if matches!(action.as_str(), "next" | "previous" | "toggle") {

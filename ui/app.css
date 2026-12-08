@@ -1805,19 +1805,6 @@ body:has(#pb-play [data-shown="pause"]) .now-cover {
 .lyric-offset-value:hover {
   background: var(--hover);
 }
-.now-visualizer {
-  display: none;
-}
-body.fullscreen .now-visualizer {
-  display: block;
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  width: 100%;
-  height: 38vh;
-  pointer-events: none;
-}
 
 .now-fullscreen {
   position: absolute;
@@ -1836,7 +1823,6 @@ body.fullscreen .playerbar {
   display: none;
 }
 body.fullscreen .now-bg {
-  scale: var(--pulse, 1);
   opacity: 0.6;
   filter: blur(120px) saturate(1.8);
   animation: drift 40s ease-in-out infinite alternate;

@@ -380,7 +380,7 @@
     else p.loadVideoById(id, start);
   };
 
-  const audio = { ctx: null, source: null, comp: null, makeup: null, video: null, compressor: false, eq: "off", bands: null, pre: null, levels: false, timer: 0, tap: null, tapVideo: null, analyser: null, bins: null };
+  const audio = { ctx: null, source: null, comp: null, makeup: null, video: null, compressor: false, eq: "off", bands: null, pre: null };
   const EQ = {
     bass: [6, 0, 0, 0],
     vocal: [-2, 2, 4, 1],
@@ -450,57 +450,9 @@
     }
     route();
   };
-  const levelsTap = () => {
-    const video = document.querySelector("video");
-    if (!video || !video.captureStream) return false;
-    if (audio.tapVideo === video && audio.tap) return true;
-    try {
-      const stream = video.captureStream();
-      if (!stream.getAudioTracks().length) return false;
-      const ctx = context();
-      if (audio.tap) audio.tap.disconnect();
-      audio.tap = ctx.createMediaStreamSource(stream);
-      audio.tapVideo = video;
-      audio.analyser = audio.analyser || ctx.createAnalyser();
-      audio.analyser.fftSize = 512;
-      audio.analyser.smoothingTimeConstant = 0.7;
-      audio.bins = audio.bins || new Uint8Array(audio.analyser.frequencyBinCount);
-      audio.tap.connect(audio.analyser);
-      return true;
-    } catch (_) {
-      return false;
-    }
-  };
-  const sendLevels = () => {
-    if (!audio.levels || !levelsTap()) return;
-    if (audio.ctx.state === "suspended") audio.ctx.resume().catch(() => {});
-    audio.analyser.getByteFrequencyData(audio.bins);
-    const count = audio.bins.length;
-    const bands = 24;
-    const out = [];
-    for (let b = 0; b < bands; b += 1) {
-      const from = Math.floor(Math.pow(count, b / bands));
-      const to = Math.max(from + 1, Math.floor(Math.pow(count, (b + 1) / bands)));
-      let peak = 0;
-      for (let i = from; i < to && i < count; i += 1) peak = Math.max(peak, audio.bins[i]);
-      out.push(Math.round((peak / 255) * 100) / 100);
-    }
-    invoke("engine_levels", { levels: out });
-  };
   const setAudio = (key, value) => {
     audio[key] = key === "eq" ? (EQ[value] ? value : "off") : Boolean(value);
-    if (key === "compressor" || key === "eq") {
-      if (audio.compressor || EQ[audio.eq] || audio.source) soundGraph();
-    }
-    if (key === "levels") {
-      clearInterval(audio.timer);
-      audio.timer = audio.levels ? setInterval(sendLevels, 50) : 0;
-      if (!audio.levels && audio.tap) {
-        audio.tap.disconnect();
-        audio.tap = null;
-        audio.tapVideo = null;
-      }
-    }
+    if (audio.compressor || EQ[audio.eq] || audio.source) soundGraph();
   };
 
   const cmd = (action, value) => {
@@ -563,7 +515,6 @@
           break;
         case "compressor":
         case "eq":
-        case "levels":
           setAudio(action, value);
           break;
       }

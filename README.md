@@ -33,7 +33,7 @@ Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The inte
 
 ## Features
 
-- **Lyrics** – word-synced when available, source shown under the text, optional translation, timing offset, full-screen mode (F11) with a blurred bass-reactive cover background and a spectrum visualizer.
+- **Lyrics** – word-synced when available, source shown under the text, optional translation, timing offset, full-screen mode (F11) with a blurred cover background.
 - **Queue** – play next, add to queue, drag to reorder, shuffle, repeat, save as playlist; radio continues with similar tracks when the queue runs out and skips what you heard in the last few hours.
 - **Home** – YouTube Music shelves and moods, Quick picks, new releases from your most played artists and mixes built from your own history ("Mix of the day", "Discover", "Haven't heard in a while").
 - **Library** – playlists, liked songs, albums, artists, subscriptions, history; like / dislike, add to playlist, save albums and playlists.
@@ -81,7 +81,7 @@ nota/
 │   ├── components.js        #   track rows, cards, stats and Wrapped widgets
 │   ├── views.js             #   navigation and pages
 │   ├── player.js            #   sidebar, account, player bar, queue
-│   ├── now.js               #   track stats, lyrics, Now playing, visualizer, frame loop
+│   ├── now.js               #   track stats, lyrics, Now playing, frame loop
 │   ├── controls.js          #   search, player buttons, remote and pairing dialogs
 │   ├── settings.js          #   settings, party, privacy, Last.fm
 │   ├── app.js               #   progress/volume, shortcuts, Rust events, startup
@@ -330,6 +330,7 @@ Release files are signed with Ed25519 (`<file>.sig`, raw 64-byte signature made 
 - Lighter in the background: hidden and minimized windows stop drawing, the mini player is created only when first opened, the hidden engine page skips covers, fonts and telemetry, and after 15 minutes on pause with every window hidden the engine page is unloaded (about 130 MB) until the next play action – media keys keep working while it sleeps.
 - Mini player opens on the same monitor as Nota and is never cut off on scaled (125–175 %) or mixed-DPI monitors; its spot is remembered and kept inside the screen. New settings: which monitor the mini player opens on, and whether the main window hides while it is open.
 - Songs from search and from song shelves on Home (e.g. song mixes) play the clicked song followed by a mix from it, like YouTube Music, instead of queueing the whole list; albums, playlists, library and artist top songs still play in order.
+- Full-screen lyrics drop the spectrum visualizer and the bass pulse: the blurred cover background just drifts slowly, and the engine page no longer samples audio levels.
 
 **v0.5.0**
 

@@ -233,7 +233,6 @@ fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Trac
         engine_cmd(app, "compressor", &Value::from(shared.config.locked().compressor));
         engine_cmd(app, "eq", &Value::from(shared.config.locked().eq.clone()));
         engine_cmd(app, "crossfade", &Value::from(shared.config.locked().crossfade));
-        engine_cmd(app, "levels", &Value::from(VISUALIZER.load(std::sync::atomic::Ordering::Relaxed)));
         engine_cmd(app, "lang", &Value::from(i18n::current()));
         let mut load = serde_json::json!({ "id": track.video_id, "title": track.title, "duration": track.duration });
         if let Some((start, paused)) = from {
