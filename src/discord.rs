@@ -202,21 +202,24 @@ fn valid_buttons(buttons: &[DiscordButton]) -> Vec<DiscordButton> {
 }
 
 const RETRY: Duration = Duration::from_secs(15);
-/// Discord пропускає не більше 5 оновлень статусу за 20 с. Рівний темп – раз на `MIN_GAP`, але після
-/// спокійного оновлення наступне може піти вже через `QUICK_GAP`: так «Listen along» з'являється
-/// за секунду після старту треку (кімната створюється вже після першого статусу), а не через 4 с.
-const MIN_GAP: Duration = Duration::from_secs(4);
+/// Discord пропускає не більше 5 оновлень статусу за 20 с. На старті треку їх кілька поспіль (трек,
+/// тривалість, а за ~1 с – «Listen along» новоствореної кімнати), тому пускаємо до 3 за 8 с з
+/// інтервалом від 1 с: кнопка з'являється одразу, а не через 4–5 с.
 const QUICK_GAP: Duration = Duration::from_secs(1);
+const BURST: usize = 3;
+const BURST_WINDOW: Duration = Duration::from_secs(8);
 const WINDOW: Duration = Duration::from_secs(20);
 const WINDOW_SENDS: usize = 5;
 
 /// Коли можна слати наступне оновлення; `sent` – час останніх відправлень (не більше `WINDOW_SENDS`).
 fn next_send(sent: &VecDeque<Instant>) -> Option<Instant> {
-    let last = *sent.back()?;
-    let calm = sent.len() < 2 || last - sent[sent.len() - 2] >= MIN_GAP;
-    let mut at = last + if calm { QUICK_GAP } else { MIN_GAP };
-    if sent.len() >= WINDOW_SENDS {
-        at = at.max(sent[sent.len() - WINDOW_SENDS] + WINDOW);
+    let nth_last = |n: usize| (sent.len() >= n).then(|| sent[sent.len() - n]);
+    let mut at = *sent.back()? + QUICK_GAP;
+    if let Some(t) = nth_last(BURST) {
+        at = at.max(t + BURST_WINDOW);
+    }
+    if let Some(t) = nth_last(WINDOW_SENDS) {
+        at = at.max(t + WINDOW);
     }
     Some(at)
 }
@@ -348,13 +351,15 @@ mod tests {
     }
 
     #[test]
-    fn one_quick_update_then_the_steady_pace_and_never_more_than_five_in_20_s() {
+    fn short_burst_then_at_most_five_updates_in_20_s() {
         let t = Instant::now();
+        let at = |s: u64| Some(t + Duration::from_secs(s));
         assert_eq!(next_send(&VecDeque::new()), None);
-        assert_eq!(next_send(&sends(t, &[0])), Some(t + Duration::from_secs(1)));
-        assert_eq!(next_send(&sends(t, &[0, 1])), Some(t + Duration::from_secs(5)));
-        assert_eq!(next_send(&sends(t, &[0, 10])), Some(t + Duration::from_secs(11)));
-        assert_eq!(next_send(&sends(t, &[0, 1, 5, 6, 10])), Some(t + Duration::from_secs(20)));
-        assert_eq!(next_send(&sends(t, &[0, 4, 8, 12, 16])), Some(t + Duration::from_secs(20)));
+        assert_eq!(next_send(&sends(t, &[0])), at(1));
+        assert_eq!(next_send(&sends(t, &[0, 1])), at(2));
+        assert_eq!(next_send(&sends(t, &[0, 1, 2])), at(8));
+        assert_eq!(next_send(&sends(t, &[0, 30, 31])), at(32));
+        assert_eq!(next_send(&sends(t, &[0, 1, 2, 8, 9])), at(20));
+        assert_eq!(next_send(&sends(t, &[0, 4, 8, 12, 16])), at(20));
     }
 }
