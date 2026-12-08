@@ -21,6 +21,7 @@ const el = {
   lyricsButton: $("btn-lyrics"),
   like: $("btn-like"),
   volume: $("volume"),
+  volumeValue: $("volume-value"),
 };
 
 const message = (status) =>
@@ -237,10 +238,15 @@ document.addEventListener("keydown", (event) => {
 document.addEventListener("contextmenu", (event) => event.preventDefault());
 
 let volumeHeld = false;
+// Відсоток поруч і підказка; DOM чіпаємо лише при зміні значення чи мови.
 function showVolume(value) {
-  el.volume.value = String(value);
+  if (el.volume.value !== String(value)) el.volume.value = String(value);
+  const label = t("Гучність: {value}\u00a0%", { value });
+  if (el.volume.title === label) return;
+  el.volume.title = label;
+  el.volume.setAttribute("aria-valuetext", label);
   el.volume.style.setProperty("--fill", `${value}%`);
-  el.volume.title = t("Гучність: {value}%", { value });
+  el.volumeValue.textContent = t("{value}\u00a0%", { value });
 }
 function setVolume(value) {
   showVolume(value);

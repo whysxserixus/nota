@@ -1584,6 +1584,21 @@ svg.solid {
 .volume:active::-webkit-slider-thumb {
   width: 2px;
 }
+/* Гучність у відсотках поруч із повзунком: фіксована ширина й табличні цифри, щоб нічого не стрибало. */
+.vol-value {
+  flex: none;
+  width: 38px;
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  padding-left: 4px;
+  white-space: nowrap;
+}
+.now-volume .vol-value {
+  width: 42px;
+  font-size: 13px;
+}
 
 .now {
   position: fixed;
@@ -2928,6 +2943,7 @@ html.remote #pb-mini {
   }
   .pb-right .vol-icon,
   .pb-right .volume,
+  .pb-right .vol-value,
   #pb-mini {
     display: none;
   }

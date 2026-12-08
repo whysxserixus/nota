@@ -40,7 +40,7 @@ function setVolume(value) {
   const next = Math.min(100, Math.max(0, Math.round(value)));
   for (const slider of volumeSliders()) {
     slider.value = String(next);
-    slider.style.setProperty("--fill", `${next}%`);
+    paintVolume(slider);
   }
   control("volume", next);
 }

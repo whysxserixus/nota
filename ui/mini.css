@@ -222,6 +222,17 @@ button:focus-visible {
 .volume:active::-webkit-slider-thumb {
   width: 2px;
 }
+.vol-value {
+  flex: none;
+  width: 34px;
+  margin-right: 4px;
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  padding-left: 4px;
+  white-space: nowrap;
+}
 .ctl {
   width: 40px;
   height: 40px;

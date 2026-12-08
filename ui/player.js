@@ -63,6 +63,18 @@ function applyAccount(next) {
 
 let shownOnce = false;
 
+// Заливка, відсоток поруч (.vol-value) і підказка повзунка; DOM чіпаємо лише при зміні значення чи мови.
+function paintVolume(slider) {
+  const value = slider.value;
+  const label = t("Гучність: {value}\u00a0%", { value });
+  if (slider.title === label) return;
+  slider.title = label;
+  slider.setAttribute("aria-valuetext", label);
+  slider.style.setProperty("--fill", `${value}%`);
+  const output = slider.nextElementSibling;
+  if (output && output.classList.contains("vol-value")) output.textContent = t("{value}\u00a0%", { value });
+}
+
 function applyPlayer(next) {
   const trackChanged = ((next.track && next.track.videoId) || "") !== currentId() || !shownOnce;
   shownOnce = true;
@@ -92,8 +104,7 @@ function applyPlayer(next) {
   for (const slider of volumeSliders()) {
     const volume = String(next.volume);
     if (document.activeElement !== slider && slider.value !== volume) slider.value = volume;
-    const fill = `${slider.value}%`;
-    if (slider.style.getPropertyValue("--fill") !== fill) slider.style.setProperty("--fill", fill);
+    paintVolume(slider);
   }
   const showRate = Boolean(track) && Boolean(next.loggedIn) && next.status !== "ad";
   for (const box of document.querySelectorAll(".pb-left [data-rate], .now-rate")) {
