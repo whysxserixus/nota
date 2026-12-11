@@ -2,8 +2,8 @@
 
 use crate::*;
 
-const MINI_W: f64 = 440.0;
-const MINI_H: f64 = 148.0;
+const MINI_W: f64 = 480.0;
+const MINI_H: f64 = 156.0;
 const MINI_H_EXPANDED: f64 = 560.0;
 /// Відступ міні-плеєра від країв робочої області (логічні пікселі).
 const MINI_MARGIN: f64 = 24.0;
@@ -15,6 +15,13 @@ static MAIN_HIDDEN_BY_MINI: AtomicBool = AtomicBool::new(false);
 static MAIN_MINIMIZED: AtomicBool = AtomicBool::new(false);
 /// Міні-плеєр створюється при першому відкритті; прапорець не дає створити два.
 static MINI_BUILDING: AtomicBool = AtomicBool::new(false);
+/// Програмне позиціонування міні-плеєра: не записуємо проміжну геометрію в `window.json`.
+static MINI_PLACING: AtomicBool = AtomicBool::new(false);
+/// Коефіцієнт системного масштабування тексту (WebView2 `devicePixelRatio / scale_factor`, у проміле).
+static MINI_TEXT_SCALE: AtomicU64 = AtomicU64::new(1000);
+/// Фактично потрібні логічні розміри згорнутого міні-плеєра після рендера шрифтів.
+static MINI_FIT_W: AtomicU64 = AtomicU64::new(0);
+static MINI_FIT_H: AtomicU64 = AtomicU64::new(0);
 /// Вікно двигуна на екрані (вхід в акаунт): фільтр сторінки пропускає картинки й шрифти.
 static ENGINE_TRIM: AtomicBool = AtomicBool::new(true);
 /// Прапорці спільні для всіх вікон: WebView2 з одним профілем – один браузерний процес.
@@ -36,7 +43,8 @@ pub(crate) fn toggle_mini_player(app: AppHandle) {
 pub(crate) fn mini_set_expanded(window: WebviewWindow, expanded: bool) {
     MINI_EXPANDED.store(expanded, Ordering::Relaxed);
     let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) else {
-        let _ = window.set_size(LogicalSize::new(MINI_W, mini_size().1));
+        let (w, h) = mini_size();
+        let _ = window.set_size(LogicalSize::new(w, h));
         return;
     };
     let (w, h) = placement::physical(mini_size(), window.scale_factor().unwrap_or(1.0));
@@ -47,6 +55,40 @@ pub(crate) fn mini_set_expanded(window: WebviewWindow, expanded: bool) {
     let rect = placement::screen_at(now, &screens).map_or(rect, |screen| placement::keep_inside(rect, screen));
     let _ = window.set_position(PhysicalPosition::new(rect.x, rect.y));
     let _ = window.set_size(PhysicalSize::new(rect.w, rect.h));
+}
+
+#[tauri::command]
+pub(crate) fn mini_sync_size(window: WebviewWindow, width: f64, height: f64, dpr: f64) {
+    if MINI_EXPANDED.load(Ordering::Relaxed) || !width.is_finite() || !height.is_finite() {
+        return;
+    }
+    let win_scale = window.scale_factor().unwrap_or(1.0);
+    if dpr.is_finite() && dpr > 0.0 && win_scale > 0.0 {
+        let ratio = (dpr / win_scale).clamp(1.0, 2.0);
+        MINI_TEXT_SCALE.store((ratio * 1000.0).round() as u64, Ordering::Relaxed);
+    }
+    let fit_w = width.ceil().clamp(MINI_W, 640.0) as u64;
+    let fit_h = height.ceil().clamp(MINI_H, 260.0) as u64;
+    MINI_FIT_W.store(fit_w, Ordering::Relaxed);
+    MINI_FIT_H.store(fit_h, Ordering::Relaxed);
+
+    let (w, h) = placement::physical(mini_size(), win_scale);
+    let Ok(cur) = window.inner_size() else { return };
+    if cur.width.abs_diff(w) <= 1 && cur.height.abs_diff(h) <= 1 {
+        return;
+    }
+    if let Ok(pos) = window.outer_position() {
+        let now = placement::Rect { x: pos.x, y: pos.y, w: cur.width, h: cur.height };
+        let rect = placement::Rect { x: pos.x, y: pos.y + cur.height as i32 - h as i32, w, h };
+        let screens = screens(&window);
+        let rect = placement::screen_at(now, &screens).map_or(rect, |screen| placement::keep_inside(rect, screen));
+        MINI_PLACING.store(true, Ordering::Relaxed);
+        let _ = window.set_position(PhysicalPosition::new(rect.x, rect.y));
+        let _ = window.set_size(PhysicalSize::new(rect.w, rect.h));
+        MINI_PLACING.store(false, Ordering::Relaxed);
+    } else {
+        let _ = window.set_size(PhysicalSize::new(w, h));
+    }
 }
 
 #[tauri::command]
@@ -143,11 +185,21 @@ fn toggle_mini(app: &AppHandle) {
 }
 
 fn open_mini(app: &AppHandle, mini: &WebviewWindow) {
+    MINI_PLACING.store(true, Ordering::Relaxed);
     place_mini(mini);
     show_window(mini);
-    // Ще раз після показу: якщо Windows змінила DPI вікна лише зараз, розмір і позиція знову точні.
-    place_mini(mini);
-    let _ = mini.set_focus();
+    // Повторне вирівнювання в головному потоці після показу, щоб Windows/WebView2 встигли застосувати DPI.
+    let mini_again = mini.clone();
+    if mini
+        .run_on_main_thread(move || {
+            place_mini(&mini_again);
+            let _ = mini_again.set_focus();
+            MINI_PLACING.store(false, Ordering::Relaxed);
+        })
+        .is_err()
+    {
+        MINI_PLACING.store(false, Ordering::Relaxed);
+    }
     if app.state::<Shared>().config.locked().mini_hides_main {
         if let Some(main) = app.get_webview_window("main").filter(|main| main.is_visible().unwrap_or(false)) {
             hide_window(&main);
@@ -166,7 +218,14 @@ pub(crate) fn hide_mini(app: &AppHandle) {
 }
 
 fn mini_size() -> (f64, f64) {
-    (MINI_W, if MINI_EXPANDED.load(Ordering::Relaxed) { MINI_H_EXPANDED } else { MINI_H })
+    let text_scale = (MINI_TEXT_SCALE.load(Ordering::Relaxed) as f64 / 1000.0).clamp(1.0, 2.0);
+    let w = (MINI_FIT_W.load(Ordering::Relaxed) as f64).max(MINI_W);
+    let h = if MINI_EXPANDED.load(Ordering::Relaxed) {
+        MINI_H_EXPANDED
+    } else {
+        (MINI_FIT_H.load(Ordering::Relaxed) as f64).max(MINI_H)
+    };
+    (w * text_scale, h * text_scale)
 }
 
 /// Де головне вікно зараз (або де було востаннє, якщо згорнуте) – фізичні пікселі.
@@ -324,7 +383,7 @@ pub(crate) fn remember_main(window: &Window) {
 }
 
 pub(crate) fn remember_mini(window: &Window) {
-    if !window.is_visible().unwrap_or(false) {
+    if MINI_PLACING.load(Ordering::Relaxed) || !window.is_visible().unwrap_or(false) {
         return;
     }
     let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) else { return };

@@ -9,6 +9,7 @@
     "allow-get-snapshot",
     "allow-control",
     "allow-mini-set-expanded",
+    "allow-mini-sync-size",
     "allow-mini-hide",
     "allow-show-main",
     "allow-rate",

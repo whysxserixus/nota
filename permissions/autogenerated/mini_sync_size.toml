@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mini-sync-size"
+description = "Enables the mini_sync_size command without any pre-configured scope."
+commands.allow = ["mini_sync_size"]
+
+[[permission]]
+identifier = "deny-mini-sync-size"
+description = "Denies the mini_sync_size command without any pre-configured scope."
+commands.deny = ["mini_sync_size"]
