@@ -245,6 +245,7 @@ fn main() {
             open_login,
             toggle_mini_player,
             mini_set_expanded,
+            mini_sync_size,
             mini_hide,
             show_main,
             remote_info,

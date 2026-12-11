@@ -119,6 +119,7 @@ body:has(#icon-play[hidden]) .cover-wrap {
 .artist {
   margin-top: 2px;
   font-size: 13px;
+  line-height: 16px;
   color: var(--primary);
   font-weight: 550;
   white-space: nowrap;
@@ -191,10 +192,10 @@ button:focus-visible {
   gap: 4px;
 }
 .volume {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 64px;
+  min-width: 56px;
   height: 28px;
-  margin: 0 8px;
+  margin: 0 4px;
   appearance: none;
   background: none;
   cursor: pointer;
@@ -225,7 +226,7 @@ button:focus-visible {
 .vol-value {
   flex: none;
   width: 34px;
-  margin-right: 4px;
+  margin-right: 2px;
   color: var(--on-surface-variant);
   font-size: 12px;
   font-weight: 550;
@@ -234,22 +235,23 @@ button:focus-visible {
   white-space: nowrap;
 }
 .ctl {
-  width: 40px;
-  height: 40px;
+  flex: none;
+  width: 36px;
+  height: 36px;
   color: var(--on-surface);
 }
 .ctl:hover {
   background: var(--hover);
 }
 .ctl.play {
-  width: 56px;
-  height: 40px;
+  width: 48px;
+  height: 36px;
   border-radius: var(--r-md);
   color: var(--on-primary);
   background: var(--primary);
 }
 .ctl.play:has(#icon-play[hidden]) {
-  width: 44px;
+  width: 40px;
   border-radius: var(--r-full);
 }
 .ctl.play:hover {
@@ -371,18 +373,18 @@ html.page-hidden .fill-bar::before {
 }
 
 .line {
-  flex: 1;
-  min-height: 20px;
-  margin-top: 2px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  flex: 1 0 auto;
+  min-height: 22px;
+  margin-top: 4px;
+  display: block;
+  text-align: center;
   font-size: 13.5px;
-  line-height: 20px;
+  line-height: 22px;
   font-weight: 650;
   color: var(--on-surface);
   white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 .line.muted {
   color: var(--on-surface-variant);
