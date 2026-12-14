@@ -464,7 +464,8 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
     match command {
         "yt" => yt(app.clone(), arg(&args, "method")?, arg(&args, "args")?).await,
         "play_tracks" => {
-            play_tracks(app.clone(), app.state(), arg(&args, "tracks")?, arg(&args, "start")?, arg(&args, "radio")?);
+            let radio = args.get("radio").and_then(Value::as_bool).unwrap_or(false);
+            play_tracks(app.clone(), app.state(), arg(&args, "tracks")?, arg(&args, "start")?, radio);
             Ok(Value::Null)
         }
         "queue_add" => serde_json::to_value(queue_add(app.clone(), app.state(), arg(&args, "tracks")?, arg(&args, "next")?))
