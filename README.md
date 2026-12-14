@@ -324,6 +324,11 @@ Release files are signed with Ed25519 (`<file>.sig`, raw 64-byte signature made 
 
 ### Changelog
 
+**v0.5.7**
+
+- Phone remote: playing a song from the Home screen while controlling the PC now works again (the PC was silently rejecting the request), so the first song and the following skips respond without the long delay.
+- Mini player: fixed extra empty space below the lyrics line on mixed-DPI, scaled multi-monitor setups.
+
 **v0.5.6**
 
 - Resume where you left off on another device: with one sync key on every device, Nota picks up the same track and position. The PC publishes on track/pause change, every 15 seconds and on exit, and resumes paused on start; the Android app mirrors it. It reuses the listen-along relay (a `/sync` endpoint keyed by the shared key) – turn it on in Settings → "Sync across devices".
