@@ -327,10 +327,21 @@ const controls = document.querySelector(".controls");
 function syncMiniSize() {
   if (expanded || document.hidden) return;
   const padBottom = parseFloat(getComputedStyle(card).paddingBottom) || 0;
-  const neededH = Math.ceil(el.line.getBoundingClientRect().bottom + padBottom);
+  const neededH = Math.ceil(el.line.getBoundingClientRect().bottom - card.getBoundingClientRect().top + padBottom);
   const controlsOverflow = controls ? Math.max(0, controls.scrollWidth - controls.clientWidth) : 0;
   const neededW = controlsOverflow > 0 ? Math.ceil(window.innerWidth + controlsOverflow) : 0;
   invoke("mini_sync_size", { width: neededW, height: neededH, dpr: window.devicePixelRatio || 1 }).catch(() => {});
 }
+function watchDpr() {
+  matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener(
+    "change",
+    () => {
+      requestAnimationFrame(syncMiniSize);
+      watchDpr();
+    },
+    { once: true },
+  );
+}
+watchDpr();
 document.fonts?.ready.then(() => requestAnimationFrame(syncMiniSize));
 window.addEventListener("load", () => requestAnimationFrame(syncMiniSize));

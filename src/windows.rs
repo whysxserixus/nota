@@ -3,7 +3,7 @@
 use crate::*;
 
 const MINI_W: f64 = 480.0;
-const MINI_H: f64 = 156.0;
+const MINI_H: f64 = 152.0;
 const MINI_H_EXPANDED: f64 = 560.0;
 /// Відступ міні-плеєра від країв робочої області (логічні пікселі).
 const MINI_MARGIN: f64 = 24.0;
@@ -63,10 +63,11 @@ pub(crate) fn mini_sync_size(window: WebviewWindow, width: f64, height: f64, dpr
         return;
     }
     let win_scale = window.scale_factor().unwrap_or(1.0);
-    if dpr.is_finite() && dpr > 0.0 && win_scale > 0.0 {
-        let ratio = (dpr / win_scale).clamp(1.0, 2.0);
-        MINI_TEXT_SCALE.store((ratio * 1000.0).round() as u64, Ordering::Relaxed);
+    if !dpr.is_finite() || dpr <= 0.0 || win_scale <= 0.0 || dpr < win_scale - 0.01 {
+        return;
     }
+    let ratio = (dpr / win_scale).clamp(1.0, 2.0);
+    MINI_TEXT_SCALE.store((ratio * 1000.0).round() as u64, Ordering::Relaxed);
     let fit_w = width.ceil().clamp(MINI_W, 640.0) as u64;
     let fit_h = height.ceil().clamp(MINI_H, 260.0) as u64;
     MINI_FIT_W.store(fit_w, Ordering::Relaxed);

@@ -373,8 +373,8 @@ html.page-hidden .fill-bar::before {
 }
 
 .line {
-  flex: 1 0 auto;
-  min-height: 22px;
+  flex: none;
+  height: 22px;
   margin-top: 4px;
   display: block;
   text-align: center;
