@@ -220,14 +220,12 @@ const RETRY: Duration = Duration::from_secs(15);
 /// Discord пропускає не більше 5 оновлень статусу за 20 с. Темп залежить від типу оновлення:
 /// зміна треку чи поява кнопок («Listen along» новоствореної кімнати) йде кластером – до 3 за 8 с
 /// з інтервалом від 1 с, щоб кнопка з'явилася одразу. Проста зміна рядка тексту того самого треку
-/// йде рівним кроком `STEP`, без кластера, щоб presence не завмирав довше за нього.
+/// йде eager – мінімальний зазор `QUICK_GAP`, щоб презенс вирівнювався на реальний старт рядка.
 const QUICK_GAP: Duration = Duration::from_secs(1);
 const BURST: usize = 3;
 const BURST_WINDOW: Duration = Duration::from_secs(8);
 const WINDOW: Duration = Duration::from_secs(20);
 const WINDOW_SENDS: usize = 5;
-/// Рівний крок для оновлень лише рядка тексту: один з `WINDOW_SENDS` слотів вікна `WINDOW` (≈4 с).
-const STEP: Duration = Duration::from_secs(WINDOW.as_secs() / WINDOW_SENDS as u64);
 
 /// Чи однакові всі поля, крім рядка тексту (і `started_at`): тоді оновлення – лише зміна `line`.
 fn line_only(prev: &Presence, next: &Presence) -> bool {
@@ -240,10 +238,12 @@ fn line_only(prev: &Presence, next: &Presence) -> bool {
 }
 
 /// Коли можна слати наступне оновлення; `sent` – час останніх відправлень (не більше `WINDOW_SENDS`).
-/// `burst` – дозволити кластер (зміна треку / поява кнопок); інакше рівний крок `STEP` без кластера.
+/// Базовий зазор – завжди `QUICK_GAP`: зміна рядка тексту йде eager, вирівнюючись на реальний старт
+/// рядка. `burst == true` (зміна треку / поява кнопок) додає кластер – до `BURST` за `BURST_WINDOW`.
+/// Жорсткий ліміт Discord – `WINDOW_SENDS` за `WINDOW` – діє завжди, в обох режимах.
 fn next_send(sent: &VecDeque<Instant>, burst: bool) -> Option<Instant> {
     let nth_last = |n: usize| (sent.len() >= n).then(|| sent[sent.len() - n]);
-    let mut at = *sent.back()? + if burst { QUICK_GAP } else { STEP };
+    let mut at = *sent.back()? + QUICK_GAP;
     if burst {
         if let Some(t) = nth_last(BURST) {
             at = at.max(t + BURST_WINDOW);
@@ -396,13 +396,13 @@ mod tests {
     }
 
     #[test]
-    fn line_only_keeps_even_step_without_burst() {
+    fn line_only_is_eager_without_burst() {
         let t = Instant::now();
         let at = |s: u64| Some(t + Duration::from_secs(s));
-        // Рівний крок STEP=4 с замість кластера: після 3 відправлень наступна через 4 с, а не 8.
-        assert_eq!(next_send(&sends(t, &[0]), false), at(4));
-        assert_eq!(next_send(&sends(t, &[0, 1, 2]), false), at(6));
-        // Жорсткий ліміт 5 за 20 с лишається і без кластера.
+        // Зміна рядка – eager: наступна дозволена через QUICK_GAP=1 с, без кластера й сітки STEP.
+        assert_eq!(next_send(&sends(t, &[0]), false), at(1));
+        assert_eq!(next_send(&sends(t, &[0, 1, 2]), false), at(3));
+        // Жорсткий ліміт 5 за 20 с лишається і без кластера: 6-та блокується до звільнення вікна.
         assert_eq!(next_send(&sends(t, &[0, 1, 2, 8, 9]), false), at(20));
         assert_eq!(next_send(&sends(t, &[0, 4, 8, 12, 16]), false), at(20));
     }
