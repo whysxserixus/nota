@@ -13,6 +13,7 @@ class Remote(
     private val pc: Transfer.Pc,
     private val onEvent: (String, String) -> Unit,
     private val onUnpaired: () -> Unit,
+    private val onUnreachable: () -> Unit,
 ) {
     private val io = Executors.newSingleThreadExecutor()
     private val sse = Executors.newSingleThreadExecutor()
@@ -40,6 +41,13 @@ class Remote(
         if (!running) return
         stop()
         onUnpaired()
+    }
+
+    /** ПК недосяжний (не 401): тимчасова втрата зв'язку, пару НЕ розриваємо. */
+    private fun unreachable() {
+        if (!running) return
+        stop()
+        onUnreachable()
     }
 
     fun invoke(command: String, args: JSONObject, done: (Boolean, Any?) -> Unit, post: (Runnable) -> Unit) {
@@ -77,14 +85,19 @@ class Remote(
         }
     }
 
-    /** Перепідключення з паузою 2 → 30 с; на 401 – зупинка й `onUnpaired`. */
+    /** Перепідключення з короткою паузою. На 401 – розрив пари (`onUnpaired`). На стійкій
+     *  недосяжності (не 401): ПК не відповів за дедлайн на старті або кілька спроб поспіль після
+     *  розриву – м'який fallback у локальний режим (`onUnreachable`), пару зберігаємо. */
     private fun listen() {
-        var connectedOnce = false
-        var pause = 2000L
+        var everConnected = false
+        var pause = 500L
+        var failures = 0
+        val startedAt = System.currentTimeMillis()
         while (running) {
+            var opened = false
             try {
-                if (connectedOnce) snapshot()
-                read { pause = 2000L }
+                if (everConnected) snapshot()
+                read { opened = true; everConnected = true; pause = 500L; failures = 0 }
             } catch (_: Unpaired) {
                 unpaired()
                 return
@@ -92,13 +105,18 @@ class Remote(
                 if (running) Log.w("Nota", "пульт: зв'язок з ПК перервався", e)
             }
             if (!running) return
-            connectedOnce = true
+            if (!opened) failures++
+            val startupDead = !everConnected && System.currentTimeMillis() - startedAt > 4_000
+            if (startupDead || (everConnected && failures >= 2)) {
+                unreachable()
+                return
+            }
             if (quick) {
                 quick = false
-                pause = 2000L
+                pause = 500L
             } else {
                 try { Thread.sleep(pause) } catch (_: InterruptedException) { return }
-                pause = (pause * 2).coerceAtMost(30_000L)
+                pause = (pause * 2).coerceAtMost(5_000L)
             }
         }
     }
@@ -107,8 +125,9 @@ class Remote(
         val connection = Transfer.open("${pc.base}/api/events")
         stream = connection
         try {
-            connection.connectTimeout = 3000
-            connection.readTimeout = 60_000
+            connection.connectTimeout = 2500
+            // Короткий readTimeout + heartbeat сервера (keep-alive ~3 с) → «мертвий» ПК ловимо за секунди.
+            connection.readTimeout = 6_000
             connection.setRequestProperty("Cookie", "${Transfer.COOKIE}=${pc.token}")
             connection.setRequestProperty("Accept", "text/event-stream")
             when (val code = connection.responseCode) {

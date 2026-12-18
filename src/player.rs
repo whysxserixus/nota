@@ -54,6 +54,7 @@ pub(crate) fn now_playing(shared: &Shared) -> NowPlaying {
         if rating.0 == track.video_id {
             out.rating = rating.1.clone();
         }
+        out.offset = offsets::get(shared, &track.video_id);
         out.track = Some(track);
     }
     out
@@ -72,7 +73,9 @@ pub(crate) fn emit_player(app: &AppHandle) {
         let lyrics = shared.lyrics.locked();
         let key = np.track.as_ref().map(|t| t.video_id.as_str()).unwrap_or_default();
         if lyrics.status == "synced" && lyrics.key == key {
-            lyrics.lines.iter().rev().find(|l| l.t <= np.position + 0.3).map(|l| l.text.trim().to_string()).unwrap_or_default()
+            // Ефективний час тексту = позиція + ручний офсет (той самий знак/формула, що в ui/now.js).
+            let at = np.position + np.offset + 0.3;
+            lyrics.lines.iter().rev().find(|l| l.t <= at).map(|l| l.text.trim().to_string()).unwrap_or_default()
         } else {
             String::new()
         }
@@ -769,13 +772,16 @@ async fn fetch_lyrics(app: &AppHandle, http: &reqwest::Client, key: &str, query:
     });
     let words = Box::pin(lyrics::better(http, key, query));
     match select(words, lines).await {
-        Either::Left((Some(words), _)) => words,
+        // Пословний прийшов перший: показуємо одразу, лише якщо він узгоджений з треком. Інакше
+        // чекаємо рядковий і, якщо то YTM-synced, віддаємо перевагу йому (чужий майстеринг зсуває текст).
+        Either::Left((Some(found), _lines)) if lyrics::fits(&found, query.duration) => found,
+        Either::Left((Some(found), lines)) => lyrics::prefer(Some(found), lines.await, query.duration),
         Either::Left((None, lines)) => lines.await,
         Either::Right((lines, words)) => {
             if !lines.lines.is_empty() || !lines.plain.is_empty() {
                 publish_lyrics(app, lines.clone());
             }
-            words.await.unwrap_or(lines)
+            lyrics::prefer(words.await, lines, query.duration)
         }
     }
 }

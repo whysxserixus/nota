@@ -54,6 +54,7 @@ function cleanSyncState(raw, now) {
   const positionMs = Number(raw.positionMs);
   if (!VIDEO_ID.test(videoId) || !Number.isFinite(positionMs) || positionMs < 0 || positionMs > 86_400_000) return null;
   const durationMs = Number(raw.durationMs);
+  const offsetMs = Number(raw.offsetMs);
   const cover = typeof raw.cover === "string" && raw.cover.startsWith("https://") && raw.cover.length <= 512 ? raw.cover : "";
   return {
     videoId,
@@ -63,6 +64,7 @@ function cleanSyncState(raw, now) {
     positionMs: Math.round(positionMs),
     durationMs: Number.isFinite(durationMs) && durationMs >= 0 ? Math.round(durationMs) : 0,
     paused: raw.paused === true,
+    offsetMs: Number.isFinite(offsetMs) ? Math.round(Math.max(-60_000, Math.min(60_000, offsetMs))) : 0,
     device: text(raw.device, 32),
     updatedAt: now,
   };

@@ -73,6 +73,8 @@
     "allow-listen-auto-resume",
     "allow-sync-get",
     "allow-sync-set",
-    "allow-sync-generate"
+    "allow-sync-generate",
+    "allow-lyric-offset-get",
+    "allow-lyric-offset-set"
   ]
 }

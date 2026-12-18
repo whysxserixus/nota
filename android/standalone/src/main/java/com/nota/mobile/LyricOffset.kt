@@ -18,7 +18,18 @@ object LyricOffset {
 
     fun shift(videoId: String?, delta: Double) {
         if (videoId.isNullOrEmpty()) return
-        val next = Math.round((of(videoId) + delta) * 10) / 10.0
+        store(videoId, Math.round((of(videoId) + delta) * 10) / 10.0)
+        Sync.onOffsetChanged(videoId)
+    }
+
+    /** Застосувати офсет, отриманий ззовні (sync) – без зворотного пушу. */
+    fun set(videoId: String?, value: Double) {
+        if (videoId.isNullOrEmpty()) return
+        val next = Math.round(value * 10) / 10.0
+        if (of(videoId) != next) store(videoId, next)
+    }
+
+    private fun store(videoId: String, next: Double) {
         cache[videoId] = next
         prefs.edit().apply { if (next == 0.0) remove("lyricOffset:$videoId") else putFloat("lyricOffset:$videoId", next.toFloat()) }.apply()
         version++

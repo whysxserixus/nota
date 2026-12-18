@@ -33,6 +33,9 @@ object Discovery {
         return discover(context).map { pc.copy(base = it.base) }.firstOrNull { probe(it.base, it.token) }
     }
 
+    /** Швидка перевірка, чи живий збережений ПК за відомою адресою – без сканування мережі. */
+    fun reachable(pc: Transfer.Pc): Boolean = probe(pc.base, pc.token)
+
     /** Пейринг у два кроки: ПК і телефон показують однаковий код, далі чекаємо «Дозволити» на ПК. */
     fun pair(found: Found, phone: String, onCode: (String) -> Unit): Transfer.Pc {
         val start = call("${found.base}/api/pair", JSONObject().put("name", phone), 10_000)

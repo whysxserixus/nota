@@ -48,15 +48,13 @@ fun DevicesSheet(ctx: Ctx, onDismiss: () -> Unit, onSwitched: () -> Unit) {
 
     fun switchToPhone() {
         if (!ctx.remoteMode) return onDismiss()
-        busy = "phone"
-        scope.launch {
-            if (UiState.playing) Handoff.pending = Handoff.current()
-            withContext(Dispatchers.IO) {
-                savedPc(prefs)?.let { pc -> runCatching { Discovery.post(pc, "control", JSONObject().put("action", "pause")) } }
-            }
-            prefs.edit().putString("mode", "local").apply()
-            onSwitched()
+        if (UiState.playing) Handoff.pending = Handoff.current()
+        // Пауза на ПК – fire-and-forget: не чекаємо відповіді (ПК міг зникнути), без подвійного очікування.
+        savedPc(prefs)?.let { pc ->
+            Thread { runCatching { Discovery.post(pc, "control", JSONObject().put("action", "pause")) } }.start()
         }
+        prefs.edit().putString("mode", "local").apply()
+        onSwitched()
     }
 
     fun switchToPc(pc: Discovery.Found) {

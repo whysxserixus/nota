@@ -409,6 +409,19 @@ pub(crate) fn open_login(app: AppHandle, shared: State<'_, Shared>) {
     }
 }
 
+/// Ручний зсув тексту (секунди) для треку; 0 – немає.
+#[tauri::command]
+pub(crate) fn lyric_offset_get(shared: State<'_, Shared>, video_id: String) -> f64 {
+    offsets::get(&shared, &video_id)
+}
+
+/// Зберігає зсув і одразу оновлює Discord-статус; за ввімкненої синхронізації його підхопить sync.
+#[tauri::command]
+pub(crate) fn lyric_offset_set(app: AppHandle, shared: State<'_, Shared>, video_id: String, offset: f64) {
+    offsets::set(&shared, &video_id, offset);
+    emit_player(&app);
+}
+
 #[tauri::command]
 pub(crate) fn pair_answer(id: u64, allow: bool) {
     remote::answer(id, allow);
@@ -539,6 +552,11 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
         }
         "language_get" => Ok(language_get(app.state())),
         "language_set" => language_set(app.clone(), app.state(), arg(&args, "lang")?).map(|_| Value::Null),
+        "lyric_offset_get" => Ok(serde_json::json!(lyric_offset_get(app.state(), arg(&args, "videoId")?))),
+        "lyric_offset_set" => {
+            lyric_offset_set(app.clone(), app.state(), arg(&args, "videoId")?, arg(&args, "offset")?);
+            Ok(Value::Null)
+        }
         _ => Err(tr("ця дія доступна лише на ПК").into()),
     }
 }

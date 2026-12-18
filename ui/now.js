@@ -310,20 +310,44 @@ document.addEventListener("mousemove", () => {
   idleTimer = setTimeout(() => document.body.classList.add("idle"), 2500);
 });
 
-const offsetKey = () => `lyricOffset:${currentId()}`;
+// Офсети тексту (с) per-videoId живуть у застосунку (їх бачить Rust → Discord, і вони синхронізуються
+// на телефон). Тут тримаємо кеш, бо lyricOffset() кличе синхронний rAF-цикл frame().
+const offsetCache = {};
+const offsetLoaded = new Set();
 function lyricOffset() {
-  const value = Number(localStorage.getItem(offsetKey()));
-  return Number.isFinite(value) ? value : 0;
+  return offsetCache[currentId()] || 0;
+}
+async function loadOffset(id) {
+  if (!id || offsetLoaded.has(id)) return;
+  offsetLoaded.add(id);
+  let value = 0;
+  try {
+    value = await invoke("lyric_offset_get", { videoId: id });
+  } catch (_) {
+    offsetLoaded.delete(id);
+    return;
+  }
+  // Не затираємо значення, яке користувач щойно змінив, поки летів запит.
+  if (!(id in offsetCache)) offsetCache[id] = Number.isFinite(value) ? value : 0;
+  if (currentId() === id) {
+    activeLine = -2;
+    paintOffset();
+    frame();
+  }
 }
 function shiftLyrics(delta) {
-  const next = Math.round((lyricOffset() + delta) * 10) / 10;
-  if (next) localStorage.setItem(offsetKey(), String(next));
-  else localStorage.removeItem(offsetKey());
+  const id = currentId();
+  if (!id) return;
+  offsetLoaded.add(id);
+  const next = Math.round(((offsetCache[id] || 0) + delta) * 10) / 10;
+  offsetCache[id] = next;
+  invoke("lyric_offset_set", { videoId: id, offset: next }).catch(() => {});
   paintOffset();
   activeLine = -2;
   frame();
 }
 function paintOffset() {
+  loadOffset(currentId());
   const value = lyricOffset();
   $("lyric-offset-value").textContent = t("{n} с", { n: value ? `${value > 0 ? "+" : "−"}${Math.abs(value).toFixed(1)}` : "0" });
   $("lyric-offset").hidden = lyrics.status !== "synced";

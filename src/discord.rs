@@ -71,8 +71,15 @@ impl Handle {
                 let mut sent: VecDeque<Instant> = VecDeque::new();
                 // Кнопки, які Discord востаннє підтвердив: пишемо в журнал лише зміну набору.
                 let mut shown_buttons: Option<String> = None;
+                // Останній показаний стан: за ним відрізняємо просту зміну рядка тексту (рівний крок)
+                // від зміни треку чи появи кнопок (кластер швидких оновлень).
+                let mut last_shown: Option<Presence> = None;
                 loop {
-                    let wait = match (&pending, next_send(&sent)) {
+                    let burst = match (&pending, &last_shown) {
+                        (Some(Msg::Show(p)), Some(prev)) => !line_only(prev, p),
+                        _ => true,
+                    };
+                    let wait = match (&pending, next_send(&sent, burst)) {
                         (Some(_), Some(at)) if client.is_some() => at.saturating_duration_since(Instant::now()).max(Duration::from_millis(50)),
                         _ => RETRY,
                     };
@@ -85,7 +92,12 @@ impl Handle {
                         pending = Some(msg);
                     }
                     let Some(msg) = pending.clone() else { continue };
-                    if next_send(&sent).is_some_and(|at| Instant::now() < at) {
+                    // Міг надійти новіший pending, поки чекали – класифікуємо саме той стан, що шлемо.
+                    let burst = match (&msg, &last_shown) {
+                        (Msg::Show(p), Some(prev)) => !line_only(prev, p),
+                        _ => true,
+                    };
+                    if next_send(&sent, burst).is_some_and(|at| Instant::now() < at) {
                         continue;
                     }
                     if client.is_none() {
@@ -114,12 +126,15 @@ impl Handle {
                             }
                             if reply.get("evt").and_then(|e| e.as_str()) == Some("ERROR") {
                                 log::warn!("Discord відхилив статус: {}", reply.get("data").unwrap_or(&reply));
-                            } else if let Msg::Show(_) = &msg {
+                            } else if let Msg::Show(p) = &msg {
+                                last_shown = Some(p.clone());
                                 let labels = reply.pointer("/data/buttons").map(|b| b.to_string()).unwrap_or_else(|| "[]".into());
                                 if shown_buttons.as_deref() != Some(labels.as_str()) {
                                     log::info!("Discord прийняв статус, кнопки: {labels}");
                                     shown_buttons = Some(labels);
                                 }
+                            } else {
+                                last_shown = None;
                             }
                         }
                         Err(_) => {
@@ -202,22 +217,39 @@ fn valid_buttons(buttons: &[DiscordButton]) -> Vec<DiscordButton> {
 }
 
 const RETRY: Duration = Duration::from_secs(15);
-/// Discord пропускає не більше 5 оновлень статусу за 20 с. На старті треку їх кілька поспіль (трек,
-/// тривалість, а за ~1 с – «Listen along» новоствореної кімнати), тому пускаємо до 3 за 8 с з
-/// інтервалом від 1 с: кнопка з'являється одразу, а не через 4–5 с.
+/// Discord пропускає не більше 5 оновлень статусу за 20 с. Темп залежить від типу оновлення:
+/// зміна треку чи поява кнопок («Listen along» новоствореної кімнати) йде кластером – до 3 за 8 с
+/// з інтервалом від 1 с, щоб кнопка з'явилася одразу. Проста зміна рядка тексту того самого треку
+/// йде рівним кроком `STEP`, без кластера, щоб presence не завмирав довше за нього.
 const QUICK_GAP: Duration = Duration::from_secs(1);
 const BURST: usize = 3;
 const BURST_WINDOW: Duration = Duration::from_secs(8);
 const WINDOW: Duration = Duration::from_secs(20);
 const WINDOW_SENDS: usize = 5;
+/// Рівний крок для оновлень лише рядка тексту: один з `WINDOW_SENDS` слотів вікна `WINDOW` (≈4 с).
+const STEP: Duration = Duration::from_secs(WINDOW.as_secs() / WINDOW_SENDS as u64);
+
+/// Чи однакові всі поля, крім рядка тексту (і `started_at`): тоді оновлення – лише зміна `line`.
+fn line_only(prev: &Presence, next: &Presence) -> bool {
+    prev.video_id == next.video_id
+        && prev.listen == next.listen
+        && prev.title == next.title
+        && prev.artist == next.artist
+        && prev.cover == next.cover
+        && prev.duration == next.duration
+}
 
 /// Коли можна слати наступне оновлення; `sent` – час останніх відправлень (не більше `WINDOW_SENDS`).
-fn next_send(sent: &VecDeque<Instant>) -> Option<Instant> {
+/// `burst` – дозволити кластер (зміна треку / поява кнопок); інакше рівний крок `STEP` без кластера.
+fn next_send(sent: &VecDeque<Instant>, burst: bool) -> Option<Instant> {
     let nth_last = |n: usize| (sent.len() >= n).then(|| sent[sent.len() - n]);
-    let mut at = *sent.back()? + QUICK_GAP;
-    if let Some(t) = nth_last(BURST) {
-        at = at.max(t + BURST_WINDOW);
+    let mut at = *sent.back()? + if burst { QUICK_GAP } else { STEP };
+    if burst {
+        if let Some(t) = nth_last(BURST) {
+            at = at.max(t + BURST_WINDOW);
+        }
     }
+    // Жорсткий ліміт Discord – 5 за 20 с, діє в обох режимах.
     if let Some(t) = nth_last(WINDOW_SENDS) {
         at = at.max(t + WINDOW);
     }
@@ -354,12 +386,24 @@ mod tests {
     fn short_burst_then_at_most_five_updates_in_20_s() {
         let t = Instant::now();
         let at = |s: u64| Some(t + Duration::from_secs(s));
-        assert_eq!(next_send(&VecDeque::new()), None);
-        assert_eq!(next_send(&sends(t, &[0])), at(1));
-        assert_eq!(next_send(&sends(t, &[0, 1])), at(2));
-        assert_eq!(next_send(&sends(t, &[0, 1, 2])), at(8));
-        assert_eq!(next_send(&sends(t, &[0, 30, 31])), at(32));
-        assert_eq!(next_send(&sends(t, &[0, 1, 2, 8, 9])), at(20));
-        assert_eq!(next_send(&sends(t, &[0, 4, 8, 12, 16])), at(20));
+        assert_eq!(next_send(&VecDeque::new(), true), None);
+        assert_eq!(next_send(&sends(t, &[0]), true), at(1));
+        assert_eq!(next_send(&sends(t, &[0, 1]), true), at(2));
+        assert_eq!(next_send(&sends(t, &[0, 1, 2]), true), at(8));
+        assert_eq!(next_send(&sends(t, &[0, 30, 31]), true), at(32));
+        assert_eq!(next_send(&sends(t, &[0, 1, 2, 8, 9]), true), at(20));
+        assert_eq!(next_send(&sends(t, &[0, 4, 8, 12, 16]), true), at(20));
+    }
+
+    #[test]
+    fn line_only_keeps_even_step_without_burst() {
+        let t = Instant::now();
+        let at = |s: u64| Some(t + Duration::from_secs(s));
+        // Рівний крок STEP=4 с замість кластера: після 3 відправлень наступна через 4 с, а не 8.
+        assert_eq!(next_send(&sends(t, &[0]), false), at(4));
+        assert_eq!(next_send(&sends(t, &[0, 1, 2]), false), at(6));
+        // Жорсткий ліміт 5 за 20 с лишається і без кластера.
+        assert_eq!(next_send(&sends(t, &[0, 1, 2, 8, 9]), false), at(20));
+        assert_eq!(next_send(&sends(t, &[0, 4, 8, 12, 16]), false), at(20));
     }
 }

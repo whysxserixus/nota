@@ -302,6 +302,10 @@
         return;
       }
 
+      // Свіже завантаження: GeckoView ще мить віддає id попереднього треку. Не чіпаємо його
+      // перші ~1.2 с, щоб застарілий id не спричинив зайвий reload і паузу вже коректного треку.
+      if (Date.now() - want.loadedAt < 1200) return;
+
       mute(p);
       if (fresh && want.reloads < 1) {
         want.reloads += 1;
@@ -338,12 +342,15 @@
       const cued = code === 5 && isWanted(now.id);
       base.status =
         code === 1 && fadingOut ? "paused" : code === 1 ? "playing" : code === 2 || cued ? "paused" : code === 3 ? "buffering" : code === 0 ? "ended" : "idle";
-      if (!base.duration && isWanted(now.id)) base.duration = want.length;
+      if (!base.duration && want.id && !base.ad) base.duration = want.length;
       if (want.ended && want.id && !isWanted(now.id) && !base.ad) {
         return { ...base, videoId: want.id, status: "ended", position: want.lastDuration, duration: want.lastDuration };
       }
       const stuck = want.id && code === -1 && !base.ad && base.position === 0 && Date.now() - want.waitFrom > 12000;
-      if (stuck) base.status = "error";
+      // Трек завантажено, але сторінка так і не впізнала його й нічого не почала грати (не грає,
+      // не буферизує, без тривалості) – це помилка завантаження, а не пауза користувача.
+      const stalled = want.id && !base.ad && !isWanted(now.id) && !want.lastDuration && code !== 1 && code !== 3 && Date.now() - want.loadedAt > 12000;
+      if (stuck || stalled) base.status = "error";
     } catch (_) {}
     return base;
   };

@@ -65,13 +65,16 @@ object Player {
             if (!settled && gen == generation && current?.let { id(it) } == vid) start(i, at, song, paused)
             settled = true
         }
-        main.postDelayed({ finish(null) }, 8_000)
+        main.postDelayed({ finish(null) }, 2_500)
         audioVersion(vid) { finish(it) }
     }
 
     private fun start(i: Int, at: Double, song: JSONObject?, paused: Boolean = false) {
         var from = at
         if (song != null && id(song) != id(queue[i])) {
+            // Audio-версія інколи приходить без тривалості – не втрачаємо її з оригіналу,
+            // інакше UI показує «--:--», поки двигун не віддасть власну тривалість.
+            if (duration(song) <= 0.0 && duration(queue[i]) > 0.0) song.put("duration", duration(queue[i]))
             queue = queue.toMutableList().also { it[i] = song }
             from = 0.0
         }
@@ -196,15 +199,21 @@ object Player {
             .put("track", JSONObject.NULL)
         val track = current ?: return out
         out.put("track", track)
-        val same = engine.optString("videoId") == id(track)
+        val engineId = engine.optString("videoId")
+        val engineStatus = engine.optString("status")
+        val hasMedia = engineStatus in setOf("playing", "buffering", "paused")
+        // Двигун рапортує want.id (з урахуванням alias), коли впізнав трек; під час переходу
+        // GeckoView ще мить віддає попередній id. Довіряємо позиції/тривалості двигуна, коли він
+        // явно на нашому треку: є медіа (грає/буферизує/на паузі) і цей id не належить іншому треку з черги.
+        val same = engineId == id(track) ||
+            (hasMedia && engineId.isNotEmpty() && queue.withIndex().none { (i, t) -> i != index && id(t) == engineId })
         var duration = duration(track)
         when {
             engine.optBoolean("ad") -> { out.put("status", "ad").put("paused", false) }
             same -> {
                 out.put("position", engine.optDouble("position", 0.0))
                 if (engine.optDouble("duration", 0.0) > 0) duration = engine.optDouble("duration", 0.0)
-                val status = engine.optString("status")
-                val s = if (status in setOf("playing", "buffering", "paused")) status else "paused"
+                val s = if (hasMedia) engineStatus else "paused"
                 out.put("status", s).put("paused", s != "playing" && s != "buffering")
             }
             else -> out.put("status", "loading").put("paused", false)

@@ -69,6 +69,8 @@ fn main() {
             "sync_get",
             "sync_set",
             "sync_generate",
+            "lyric_offset_get",
+            "lyric_offset_set",
         ])),
     )
     .expect("tauri-build");

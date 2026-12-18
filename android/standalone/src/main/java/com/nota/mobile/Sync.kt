@@ -76,6 +76,15 @@ object Sync {
         }
     }
 
+    /** Користувач змінив офсет треку, що зараз грає – терміново публікуємо (щоб ПК/інший телефон підхопив). */
+    fun onOffsetChanged(videoId: String) {
+        if (!enabled() || UiState.remote) return
+        if (Player.current?.let { Player.id(it) } == videoId) {
+            lastMark = null
+            pushNow()
+        }
+    }
+
     /** Фінальний PUT при згортанні застосунку. */
     fun pushFinal() = pushNow()
 
@@ -97,6 +106,7 @@ object Sync {
             .put("positionMs", positionMs.coerceAtLeast(0))
             .put("durationMs", (durationSec * 1000).toLong().coerceAtLeast(0))
             .put("paused", !Player.playing)
+            .put("offsetMs", (LyricOffset.of(vid) * 1000).toLong())
             .put("device", device())
         val key = key()
         thread {
@@ -148,7 +158,9 @@ object Sync {
                 .put("cover", remote.optString("cover").let { if (it.startsWith("https://")) it else "" })
                 .put("duration", remote.optDouble("durationMs", 0.0) / 1000.0)
             val at = remote.optDouble("positionMs", 0.0) / 1000.0
+            val offset = remote.optDouble("offsetMs", 0.0) / 1000.0
             main.post {
+                LyricOffset.set(vid, offset)
                 if (Player.current == null && Handoff.pending == null) {
                     Handoff.pending = Handoff.Queue(listOf(track), 0, at, paused = true)
                 }

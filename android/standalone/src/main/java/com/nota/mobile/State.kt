@@ -160,15 +160,21 @@ class LocalBackend(private val context: Context) : Backend {
     private val listener = { push() }
     private var lyricsFor = ""
     private var ticker: Runnable? = null
+    private var warmup: Runnable? = null
 
     override fun start() {
         Player.init()
         Engine.start(context)
-        StatsSync.withPairedPc(context)
         Stats.init(context)
         Player.listeners.add(listener)
         push()
-        Sync.start()
+        // Фонову мережу (пошук ПК для статистики, підхоплення «де зупинився») відкладаємо на кілька
+        // секунд, щоб вона не конкурувала із завантаженням сторінки двигуна на холодному старті.
+        warmup = Runnable {
+            warmup = null
+            StatsSync.withPairedPc(context)
+            Sync.start()
+        }.also { main.postDelayed(it, 4_000) }
         ticker = object : Runnable {
             override fun run() {
                 if (UiState.playing) UiState.tick = System.currentTimeMillis()
@@ -180,6 +186,7 @@ class LocalBackend(private val context: Context) : Backend {
     override fun stop() {
         Player.listeners.remove(listener)
         ticker?.let { main.removeCallbacks(it) }
+        warmup?.let { main.removeCallbacks(it); warmup = null }
         Sync.pushFinal()
         Sync.stop()
         Engine.cmd("pause")
@@ -221,26 +228,32 @@ class LocalBackend(private val context: Context) : Backend {
     }
 
     private fun resolveLyrics(id: String, track: JSONObject, done: (JSONObject) -> Unit) {
+        val duration = Player.duration(track)
         var ytm: JSONObject? = null
         var ytmDone = false
         var lrclib: JSONObject? = null
+        var words: JSONObject? = null
+        var wordsDone = false
+        // Пословний не узгоджений з треком (або його нема) – беремо рядкові й через prefer віддаємо
+        // перевагу YTM-synced над чужим майстерингом BetterLyrics.
         fun finish() {
             val synced = lrclib ?: return
-            if (!ytmDone) return
-            done(Lyrics.combine(ytm, synced))
+            if (!ytmDone || !wordsDone) return
+            done(Lyrics.prefer(words, Lyrics.combine(ytm, synced), duration))
         }
         yt("lyrics", JSONArray().put(id)) { data -> ytm = data; ytmDone = true; finish() }
         val album = track.optJSONObject("album")?.optString("name").orEmpty()
         val title = track.optString("title")
         val artist = track.optString("artist")
         Thread {
-            val words = Lyrics.better(title, artist, Player.duration(track))
-            if (words != null) {
-                main.post { done(words) }
+            val found = Lyrics.better(title, artist, duration)
+            // Пословний узгоджений – показуємо одразу, не чекаючи рядкових (латентність як раніше).
+            if (found != null && Lyrics.fits(found, duration)) {
+                main.post { done(found) }
                 return@Thread
             }
-            val found = Lyrics.lrclib(title, artist, album, Player.duration(track))
-            main.post { lrclib = found; finish() }
+            val lines = Lyrics.lrclib(title, artist, album, duration)
+            main.post { words = found; wordsDone = true; lrclib = lines; finish() }
         }.start()
     }
 
@@ -286,7 +299,6 @@ class LocalBackend(private val context: Context) : Backend {
 class RemoteBackend(
     private val context: Context,
     private val pc: Transfer.Pc,
-    private val onResolved: (Transfer.Pc) -> Unit,
 ) : Backend {
     private val main = Handler(Looper.getMainLooper())
     private var ticker: Runnable? = null
@@ -322,19 +334,21 @@ class RemoteBackend(
         }
     }
 
+    /** ПК тимчасово недосяжний (не 401): повертаємось у локальний режим, пару зберігаємо.
+     *  MainActivity.connect() перевірить ПК і, щойно той з'явиться, авто-перепідключиться. */
+    private fun unreachable() {
+        main.post { Backends.switched?.invoke() }
+    }
+
     override fun start() {
         RemoteService.start(context)
-        Thread {
-            val resolved = Discovery.find(context, pc) ?: pc
-            main.post {
-                if (resolved.base != pc.base) onResolved(resolved)
-                val connected = Remote(resolved, ::sink, ::unpaired).also { it.start() }
-                remote = connected
-                Thread { StatsSync.with(context, resolved) }.start()
-                val waiting = synchronized(pending) { pending.toList().also { pending.clear() } }
-                waiting.forEach { it(connected) }
-            }
-        }.start()
+        // Під'єднуємось одразу за відомою адресою (її щойно підтвердив швидкий probe на старті) –
+        // без блокуючого сканування мережі. Зміну IP та недосяжність бере на себе listen().
+        val connected = Remote(pc, ::sink, ::unpaired, ::unreachable).also { it.start() }
+        remote = connected
+        val waiting = synchronized(pending) { pending.toList().also { pending.clear() } }
+        waiting.forEach { it(connected) }
+        Thread { StatsSync.with(context, pc) }.start()
         ticker = object : Runnable {
             override fun run() {
                 if (UiState.playing) UiState.tick = System.currentTimeMillis()

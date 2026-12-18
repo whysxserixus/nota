@@ -436,8 +436,43 @@ pub fn combine(key: &str, ytm: Option<&Ytm>, lrclib: Lyrics) -> Lyrics {
     ytm.and_then(|y| y.plain(key)).unwrap_or(lrclib)
 }
 
+/// Чи це synced-текст з YouTube Music (мітка «YouTube Music…» ставить `Ytm::label`).
+fn is_ytm_synced(l: &Lyrics) -> bool {
+    l.status == "synced" && l.source.starts_with("YouTube Music")
+}
+
+/// Запас для перевірки узгодженості пословного тексту з треком.
+const FITS_GRACE: f64 = 5.0;
+
+/// Чи узгоджений пословний BetterLyrics з треком: останній рядок не виходить за тривалість більше
+/// ніж на `FITS_GRACE`, а перший – починається в межах треку. Інший майстеринг дає сталий зсув,
+/// і такий текст краще поступитися YTM-synced. Без відомої тривалості не судимо.
+pub fn fits(words: &Lyrics, duration: f64) -> bool {
+    if duration <= 0.0 {
+        return true;
+    }
+    let mut last = 0.0_f64;
+    let mut first = f64::MAX;
+    for line in words.lines.iter().filter(|l| !l.text.is_empty()) {
+        let end = line.words.last().map(|w| w.t + w.d).unwrap_or(line.t);
+        last = last.max(end);
+        first = first.min(line.t);
+    }
+    last <= duration + FITS_GRACE && first <= duration
+}
+
+/// Якщо є YTM synced-текст, а пословний BetterLyrics не узгоджений з треком (інший реліз, сталий
+/// зсув) – віддаємо перевагу YTM-synced; інакше показуємо пословний. Нема пословного – беремо `lines`.
+pub fn prefer(words: Option<Lyrics>, lines: Lyrics, duration: f64) -> Lyrics {
+    match words {
+        Some(w) if !is_ytm_synced(&lines) || fits(&w, duration) => w,
+        _ => lines,
+    }
+}
+
 fn pick(records: &[Record], duration: f64) -> Option<&Record> {
-    let close = |r: &&Record| duration <= 0.0 || (r.duration - duration).abs() <= 6.0;
+    // Допуск тривалості ±2 с: у ширші межі (раніше ±6) легко потрапляв інший майстеринг і давав зсув.
+    let close = |r: &&Record| duration <= 0.0 || (r.duration - duration).abs() <= 2.0;
     let by_diff = |a: &&Record, b: &&Record| {
         (a.duration - duration)
             .abs()
@@ -640,5 +675,38 @@ mod tests {
         assert_eq!(combine("id", ytm_plain.as_ref(), lrc("plain")).source, "YouTube Music · LyricFind");
         assert_eq!(combine("id", None, lrc("instrumental")).status, "instrumental");
         assert_eq!(combine("id", ytm_plain.as_ref(), lrc("error")).status, "plain");
+    }
+
+    fn better_lyrics(first: f64, last_end: f64) -> Lyrics {
+        let word = |t: f64, text: &str| Word { t, d: 1.0, text: text.into(), space: false };
+        Lyrics {
+            key: "id".into(),
+            status: "synced".into(),
+            plain: String::new(),
+            source: BETTER.into(),
+            lines: vec![
+                Line { t: first, text: "a".into(), words: vec![word(first, "a")] },
+                Line { t: last_end - 1.0, text: "b".into(), words: vec![word(last_end - 1.0, "b")] },
+            ],
+        }
+    }
+
+    #[test]
+    fn fits_flags_lyrics_beyond_duration() {
+        assert!(fits(&better_lyrics(2.0, 100.0), 200.0));
+        assert!(fits(&better_lyrics(2.0, 203.0), 200.0)); // +3 ≤ запас 5
+        assert!(!fits(&better_lyrics(2.0, 210.0), 200.0)); // останній рядок на +10
+        assert!(!fits(&better_lyrics(250.0, 260.0), 200.0)); // перший рядок за межами треку
+        assert!(fits(&better_lyrics(2.0, 999.0), 0.0)); // тривалість невідома – не судимо
+    }
+
+    #[test]
+    fn prefer_keeps_words_unless_ytm_synced_and_mismatched() {
+        let ytm = || Lyrics { source: "YouTube Music · X".into(), ..Lyrics::with_status("id", "synced") };
+        let lrclib = || Lyrics { source: LRCLIB.into(), ..Lyrics::with_status("id", "synced") };
+        assert_eq!(prefer(Some(better_lyrics(2.0, 100.0)), ytm(), 200.0).source, BETTER);
+        assert_eq!(prefer(Some(better_lyrics(2.0, 300.0)), ytm(), 200.0).source, "YouTube Music · X");
+        assert_eq!(prefer(Some(better_lyrics(2.0, 300.0)), lrclib(), 200.0).source, BETTER);
+        assert_eq!(prefer(None, ytm(), 200.0).source, "YouTube Music · X");
     }
 }

@@ -27,6 +27,7 @@ const FINAL_TIMEOUT: Duration = Duration::from_secs(3);
 struct Mark {
     video_id: String,
     paused: bool,
+    offset_ms: i64,
 }
 
 #[derive(Default)]
@@ -43,6 +44,7 @@ struct Snap {
     position_ms: i64,
     duration_ms: i64,
     paused: bool,
+    offset_ms: i64,
 }
 
 #[derive(Serialize)]
@@ -55,6 +57,7 @@ struct Body<'a> {
     position_ms: i64,
     duration_ms: i64,
     paused: bool,
+    offset_ms: i64,
     device: &'a str,
 }
 
@@ -68,6 +71,7 @@ struct Remote {
     position_ms: f64,
     duration_ms: f64,
     paused: bool,
+    offset_ms: f64,
     device: String,
     updated_at: i64,
 }
@@ -109,6 +113,7 @@ fn snap(np: &NowPlaying) -> Option<Snap> {
         position_ms: ms(np.position),
         duration_ms: ms(if np.duration > 0.0 { np.duration } else { track.duration }),
         paused: np.paused,
+        offset_ms: if np.offset.is_finite() { (np.offset * 1000.0).round() as i64 } else { 0 },
     })
 }
 
@@ -121,6 +126,7 @@ async fn put(http: &reqwest::Client, relay: &str, key: &str, device: &str, snap:
         position_ms: snap.position_ms,
         duration_ms: snap.duration_ms,
         paused: snap.paused,
+        offset_ms: snap.offset_ms,
         device,
     };
     let result = http
@@ -149,7 +155,7 @@ pub(crate) fn start(app: &AppHandle) {
             let Some(state) = snap(&np) else { continue };
             let device = device_name();
             put(&shared.http, &relay, &key, &device, &state).await;
-            *app.state::<Sync>().last.locked() = Mark { video_id: state.video_id, paused: state.paused };
+            *app.state::<Sync>().last.locked() = Mark { video_id: state.video_id, paused: state.paused, offset_ms: state.offset_ms };
         }
     });
 }
@@ -160,7 +166,7 @@ pub(crate) fn on_player(app: &AppHandle, np: &NowPlaying) {
     let shared = app.state::<Shared>();
     let Some((key, relay)) = creds(&shared) else { return };
     let Some(state) = snap(np) else { return };
-    let mark = Mark { video_id: state.video_id.clone(), paused: state.paused };
+    let mark = Mark { video_id: state.video_id.clone(), paused: state.paused, offset_ms: state.offset_ms };
     let sync = app.state::<Sync>();
     {
         let mut last = sync.last.locked();
@@ -192,6 +198,7 @@ pub(crate) fn push_final(app: &AppHandle) {
         position_ms: state.position_ms,
         duration_ms: state.duration_ms,
         paused: state.paused,
+        offset_ms: state.offset_ms,
         device: &device,
     };
     let result = tauri::async_runtime::block_on(async {
@@ -250,6 +257,10 @@ pub(crate) fn pull(app: &AppHandle) {
         // Власне відлуння або локально вже є свіжіше – нічого не підхоплюємо.
         if remote.device == device || remote.updated_at <= local_ms {
             return;
+        }
+        // Підхоплюємо й ручний зсув тексту для цього треку (той самий знак, що й усюди).
+        if remote.offset_ms.is_finite() {
+            offsets::set(&shared, &remote.video_id, remote.offset_ms / 1000.0);
         }
         let title = if remote.title.trim().is_empty() { remote.video_id.clone() } else { remote.title.clone() };
         let position = if remote.position_ms.is_finite() && remote.position_ms > 0.0 { remote.position_ms / 1000.0 } else { 0.0 };

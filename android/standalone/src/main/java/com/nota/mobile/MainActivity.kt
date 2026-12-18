@@ -70,8 +70,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import org.json.JSONArray
@@ -123,23 +127,60 @@ class MainActivity : ComponentActivity() {
 
     private var session by mutableStateOf<Pair<Backend, Boolean>?>(null)
     private val switched = { connect() }
+    private var pcWatch: Job? = null
 
     override fun onDestroy() {
         if (Backends.switched === switched) Backends.switched = null
+        pcWatch?.cancel()
         super.onDestroy()
     }
 
-    private fun connect() {
-        val remotePc = if (prefs().getString("mode", "local") == "remote") savedPc() else null
-        val remote = remotePc != null
-        remoteMode = remote
-        UiState.remote = remote
-        backend = Backends.obtain(if (remote) "remote:${remotePc!!.token}" else "local") {
-            if (remote) RemoteBackend(applicationContext, remotePc!!) { pc ->
-                prefs().edit().putString("pc_base", pc.base).apply()
-            } else LocalBackend(applicationContext)
+    private fun bind(remotePc: Transfer.Pc?) {
+        remoteMode = remotePc != null
+        UiState.remote = remoteMode
+        backend = Backends.obtain(remotePc?.let { "remote:${it.token}" } ?: "local") {
+            remotePc?.let { RemoteBackend(applicationContext, it) } ?: LocalBackend(applicationContext)
         }
-        session = backend to remote
+        session = backend to remoteMode
+    }
+
+    /**
+     * Вибір бекенду. Локальний режим – одразу. Режим «керувати ПК» – спершу швидка перевірка
+     * досяжності ПК: живий → remote майже миттєво; офлайн → граємо локально (пару зберігаємо) і у
+     * фоні чекаємо появи ПК, щоб авто-перепідключитись. Так само спрацьовує soft-fallback із RemoteBackend.
+     */
+    private fun connect() {
+        pcWatch?.cancel()
+        pcWatch = null
+        val remotePc = if (prefs().getString("mode", "local") == "remote") savedPc() else null
+        if (remotePc == null) { bind(null); return }
+        pcWatch = uiScope.launch {
+            if (withContext(Dispatchers.IO) { Discovery.reachable(remotePc) }) { bind(remotePc); return@launch }
+            bind(null)
+            var wait = 5_000L
+            var tries = 0
+            while (isActive) {
+                delay(wait)
+                wait = (wait * 2).coerceAtMost(30_000L)
+                tries += 1
+                val found = withContext(Dispatchers.IO) {
+                    when {
+                        Discovery.reachable(remotePc) -> remotePc
+                        tries % 4 == 0 -> Discovery.find(applicationContext, remotePc) // зрідка повний пошук – раптом змінився IP
+                        else -> null
+                    }
+                }
+                if (!isActive) return@launch
+                if (found != null) {
+                    // Spotify Connect-стиль: не перехоплюємо активне локальне відтворення. ПК лишається
+                    // доступним для ручного вибору в «Де грати»; авто-повертаємось, щойно музика на паузі.
+                    if (UiState.playing) { wait = 5_000L; continue }
+                    if (found.base != remotePc.base) prefs().edit().putString("pc_base", found.base).apply()
+                    connect()
+                    return@launch
+                }
+            }
+        }
     }
 
     private fun buildUi() {
@@ -153,7 +194,16 @@ class MainActivity : ComponentActivity() {
             android.widget.Toast.makeText(this@MainActivity, tr("На ПК нова версія Nota – Налаштування → «Оновлення з ПК»"), android.widget.Toast.LENGTH_LONG).show()
         }
         setContent {
-            val (current, remote) = session ?: return@setContent
+            val active = session
+            if (active == null) {
+                NotaTheme {
+                    Box(Modifier.fillMaxSize().background(tone.surface), contentAlignment = Alignment.Center) {
+                        Spinner(Modifier.size(28.dp))
+                    }
+                }
+                return@setContent
+            }
+            val (current, remote) = active
             NotaTheme {
                 NotaApp(
                     backend = current,
@@ -167,7 +217,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (::backend.isInitialized) backend.refresh()
+        if (!::backend.isInitialized) return
+        val wantRemote = prefs().getString("mode", "local") == "remote" && savedPc() != null
+        // Повернулись у застосунок у fallback-режимі? Одразу перевіряємо, чи ПК вже з'явився.
+        if (wantRemote && !remoteMode) connect() else backend.refresh()
     }
 
     private fun prefs() = getSharedPreferences("nota", Context.MODE_PRIVATE)

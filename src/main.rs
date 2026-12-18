@@ -10,6 +10,7 @@ mod lastfm;
 mod listen;
 mod logs;
 mod lyrics;
+mod offsets;
 mod playback;
 mod placement;
 mod player;
@@ -113,6 +114,7 @@ struct NowPlaying {
     ready: bool,
     rating: String,
     offline: bool,
+    offset: f64,
 }
 
 #[derive(Clone, Serialize)]
@@ -159,6 +161,8 @@ struct Shared {
     window_moves: AtomicU64,
     audio: Mutex<HashMap<String, Option<Track>>>,
     load_generation: AtomicU64,
+    lyric_offsets: Mutex<HashMap<String, f64>>,
+    offsets_file: Option<std::path::PathBuf>,
 }
 
 /// Запит тексту для поточного треку: не дублюємо, а після помилки чекаємо дедалі довше.
@@ -296,7 +300,9 @@ fn main() {
             listen::listen_auto_resume,
             sync::sync_get,
             sync::sync_set,
-            sync::sync_generate
+            sync::sync_generate,
+            lyric_offset_get,
+            lyric_offset_set
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -307,6 +313,8 @@ fn main() {
             i18n::set(&cfg.language);
             let history = stats::History::new(data_dir.as_ref().map(|dir| dir.join("history.jsonl")));
             let session = data_dir.as_ref().map(|dir| dir.join("session.json"));
+            let offsets_file = data_dir.as_ref().map(|dir| dir.join("lyric_offsets.json"));
+            let lyric_offsets = offsets::load(offsets_file.as_deref());
             let window_file = data_dir.as_ref().map(|dir| dir.join("window.json"));
             let window_saved = window_file.as_deref().map(placement::load).unwrap_or_default();
             let (playback, listening, resume) = restore_session(&cfg, session.as_deref(), &history);
@@ -346,6 +354,8 @@ fn main() {
                 window_moves: AtomicU64::new(0),
                 audio: Mutex::new(HashMap::new()),
                 load_generation: AtomicU64::new(0),
+                lyric_offsets: Mutex::new(lyric_offsets),
+                offsets_file,
             });
 
             build_engine_window(&handle, &cfg)?;

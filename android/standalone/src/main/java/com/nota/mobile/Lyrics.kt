@@ -176,6 +176,34 @@ object Lyrics {
         return lrclib
     }
 
+    private const val FITS_GRACE = 5.0
+
+    private fun isYtmSynced(l: JSONObject) =
+        l.optString("status") == "synced" && l.optString("source").startsWith("YouTube Music")
+
+    /** Чи узгоджений пословний BetterLyrics з треком: останній рядок не виходить за тривалість більше
+     *  ніж на [FITS_GRACE], а перший – у межах треку. Чужий майстеринг дає сталий зсув. Без відомої
+     *  тривалості не судимо. */
+    fun fits(words: JSONObject, duration: Double): Boolean {
+        if (duration <= 0) return true
+        var last = 0.0
+        var first = Double.MAX_VALUE
+        objects(words.optJSONArray("lines")).forEach { line ->
+            if (line.optString("text").isEmpty()) return@forEach
+            val ws = line.optJSONArray("words")
+            val w = if (ws != null && ws.length() > 0) ws.optJSONObject(ws.length() - 1) else null
+            val end = if (w != null) w.optDouble("t") + w.optDouble("d") else line.optDouble("t")
+            last = maxOf(last, end)
+            first = minOf(first, line.optDouble("t"))
+        }
+        return last <= duration + FITS_GRACE && first <= duration
+    }
+
+    /** Є YTM synced-текст, а пословний не узгоджений з треком – віддаємо перевагу YTM-synced;
+     *  інакше показуємо пословний. Нема пословного – беремо [lines]. */
+    fun prefer(words: JSONObject?, lines: JSONObject, duration: Double): JSONObject =
+        if (words != null && (!isYtmSynced(lines) || fits(words, duration))) words else lines
+
     private fun status(value: String) = JSONObject().put("status", value).put("lines", JSONArray()).put("plain", "").put("source", "")
 
     private fun fromRecord(rec: JSONObject): JSONObject? {
@@ -191,7 +219,8 @@ object Lyrics {
     }
 
     private fun pick(records: List<JSONObject>, duration: Double): JSONObject? {
-        fun close(r: JSONObject) = duration <= 0 || abs(r.optDouble("duration", 0.0) - duration) <= 6
+        // Допуск тривалості ±2 с: у ширші межі (раніше ±6) легко потрапляв інший майстеринг і давав зсув.
+        fun close(r: JSONObject) = duration <= 0 || abs(r.optDouble("duration", 0.0) - duration) <= 2
         fun diff(r: JSONObject) = abs(r.optDouble("duration", 0.0) - duration)
         fun has(r: JSONObject, key: String) = !r.isNull(key) && r.optString(key).isNotBlank()
         return records.filter { has(it, "syncedLyrics") && close(it) }.minByOrNull(::diff)

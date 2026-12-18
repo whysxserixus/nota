@@ -565,7 +565,10 @@ async fn events_stream(State(ctx): State<Ctx>, headers: HeaderMap) -> Response {
     let Some((_, device)) = session(&ctx, &headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    Sse::new(updates(ctx.app.clone(), device, ctx.events.subscribe())).keep_alive(KeepAlive::default()).into_response()
+    // Heartbeat кожні 3 с: клієнт тримає короткий readTimeout і так ловить «мертвий» ПК за секунди.
+    Sse::new(updates(ctx.app.clone(), device, ctx.events.subscribe()))
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(3)))
+        .into_response()
 }
 
 /// Події для пульта; потік закривається, щойно пристрій відключили на ПК.
