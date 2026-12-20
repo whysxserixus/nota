@@ -481,7 +481,34 @@ const notaApi = (() => {
     return { playlistId, saved, own: false };
   };
 
+  // Радіо-мікси YouTube Music («Мій Мікс», «Супермікс», editorial RDCLAK…) мають id RD… і не
+  // віддаються через browse (HTTP 400) – їх треба брати через next, як звичайне радіо.
+  const mixPage = async (playlistId) => {
+    const data = await call("next", {
+      playlistId,
+      isAudioOnly: true,
+      enablePersistentPlaylistPanel: true,
+    });
+    const panel = findNode(data, "playlistPanelRenderer");
+    const tracks = collectSections(data)
+      .flatMap((section) => section.items)
+      .filter((item) => item.type === "track");
+    const header = {
+      title: textOf(panel && panel.title),
+      subtitle: textOf(panel && panel.subtitle),
+      secondSubtitle: "",
+      artist: "",
+      artists: [],
+      description: "",
+      cover: (tracks[0] && tracks[0].cover) || "",
+      library: null,
+    };
+    return { browseId: "VL" + playlistId, header, sections: [{ title: "", items: tracks }] };
+  };
+
   const page = async (browseId, { all = false } = {}) => {
+    const playlistId = /^VL/.test(browseId) ? browseId.slice(2) : browseId;
+    if (/^RD/.test(playlistId)) return mixPage(playlistId);
     let data = await call("browse", { browseId });
     const header = findHeader(data);
     if (header) header.library = libraryOf(data, browseId);
