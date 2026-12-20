@@ -159,14 +159,27 @@ fun playRadio(backend: Backend, track: JSONObject) {
     }
 }
 
+private fun tracksOf(data: JSONObject): List<JSONObject> =
+    objects(data.optJSONArray("sections")).flatMap { objects(it.optJSONArray("items")) }
+        .filter { it.optString("type").ifEmpty { "track" } == "track" && !it.optBoolean("unavailable") }
+
 fun playCollection(backend: Backend, item: ShelfItem, shuffle: Boolean = false) {
     uiScope.launch {
-        val data = backend.page(item.id, item.type) ?: return@launch
-        var tracks = objects(data.optJSONArray("sections")).flatMap { objects(it.optJSONArray("items")) }
-            .filter { it.optString("type").ifEmpty { "track" } == "track" && !it.optBoolean("unavailable") }
+        // Першу сторінку граємо одразу, не чекаючи всіх continuation: великий мікс/плейлист із all=true
+        // тягнув десятки запитів через двигун (до ~хвилини до старту).
+        val first = backend.obj("page", item.id) ?: return@launch
+        var tracks = tracksOf(first)
         if (tracks.isEmpty()) return@launch
         if (shuffle) tracks = tracks.shuffled()
         backend.play(tracks, 0)
+        // Решту плейлиста довантажуємо у фоні й доливаємо в чергу (без перемішування – порядок збережено).
+        if (item.type == "playlist" && !shuffle) {
+            uiScope.launch {
+                val full = backend.page(item.id, item.type) ?: return@launch
+                val rest = tracksOf(full).drop(tracks.size)
+                if (rest.isNotEmpty()) backend.queueAdd(rest, false)
+            }
+        }
     }
 }
 
