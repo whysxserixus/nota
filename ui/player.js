@@ -80,7 +80,7 @@ function applyPlayer(next) {
   shownOnce = true;
   player = next;
   receivedAt = performance.now();
-  if (next.ready) applyAccount(Boolean(next.loggedIn));
+  if (next.ready && next.service !== "spotify") applyAccount(Boolean(next.loggedIn));
   if ($("offline").hidden !== !next.offline) $("offline").hidden = !next.offline;
   if ((next.index ?? null) !== queue.index) {
     queue.index = next.index ?? null;
@@ -111,10 +111,12 @@ function applyPlayer(next) {
     hide(box, !showRate);
     for (const button of box.querySelectorAll("[data-rate-value]")) attr(button, "aria-pressed", String(button.dataset.rateValue === next.rating));
   }
-  const showPlaylist = Boolean(track) && next.status !== "ad";
+  const showPlaylist = Boolean(track) && next.status !== "ad" && next.service !== "spotify";
   for (const id of ["pb-playlist", "now-playlist"]) hide($(id), !showPlaylist);
   const radioOff = !track || next.status === "ad";
   if ($("side-radio").disabled !== radioOff) $("side-radio").disabled = radioOff;
+
+  paintSpotifyMark(track);
 
   if (trackChanged) {
     const cover = track ? track.cover : "";
@@ -131,7 +133,9 @@ function applyPlayer(next) {
     for (const id of ["pb-title", "pb-artist", "now-title", "now-artist"]) replay($(id), "text-swap");
     const ambient = $("ambient");
     NotaTheme.apply(cover ? sized(cover, 120) : "");
-    if (cover) {
+    // Обкладинки Spotify не можна розмивати чи обрізати, тож тла з них не робимо.
+    $("now-bg").hidden = next.service === "spotify";
+    if (cover && next.service !== "spotify") {
       ambient.style.backgroundImage = cssUrl(sized(cover, 240));
       $("now-bg").style.backgroundImage = cssUrl(sized(cover, 240));
       ambient.classList.add("on");

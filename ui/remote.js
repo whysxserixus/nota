@@ -42,6 +42,7 @@
     }
     invoke("get_snapshot")
       .then((snapshot) => {
+        dispatch("service", snapshot.player.service);
         dispatch("queue", snapshot.queue);
         dispatch("player-state", snapshot.player);
         dispatch("lyrics", snapshot.lyrics);

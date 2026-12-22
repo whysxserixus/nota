@@ -1,6 +1,7 @@
 package com.nota.mobile
 
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -49,6 +50,7 @@ fun DevicesSheet(ctx: Ctx, onDismiss: () -> Unit, onSwitched: () -> Unit) {
     fun switchToPhone() {
         if (!ctx.remoteMode) return onDismiss()
         if (UiState.playing) Handoff.pending = Handoff.current()
+        if (UiState.spotify) Toast.makeText(context, tr("Черга Spotify лишилась на ПК – на телефоні грає лише YouTube Music"), Toast.LENGTH_LONG).show()
         // Пауза на ПК – fire-and-forget: не чекаємо відповіді (ПК міг зникнути), без подвійного очікування.
         savedPc(prefs)?.let { pc ->
             Thread { runCatching { Discovery.post(pc, "control", JSONObject().put("action", "pause")) } }.start()
@@ -67,7 +69,11 @@ fun DevicesSheet(ctx: Ctx, onDismiss: () -> Unit, onSwitched: () -> Unit) {
                 runCatching {
                     val known = paired[pc.name]?.let { Discovery.find(context, Transfer.Pc(pc.base, it)) }
                     val ready = known ?: Discovery.pair(pc, Discovery.phoneName(context)) { code = it }.also { Discovery.remember(context, pc.name, it.token) }
-                    if (!ctx.remoteMode && UiState.playing) Handoff.current()?.let { Handoff.toPc(ready, it) }
+                    if (!ctx.remoteMode && UiState.playing) Handoff.current()?.let {
+                        // ПК у режимі Spotify чергу YouTube Music не візьме, але керувати ним можна. Старші Nota команди не знають.
+                        val service = runCatching { Discovery.post(ready, "service_get", JSONObject()) }.getOrNull()
+                        if (service != "spotify") Handoff.toPc(ready, it)
+                    }
                     ready
                 }
             }

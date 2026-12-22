@@ -11,6 +11,9 @@ pub(super) const TARGET: &str = if cfg!(debug_assertions) { "Nota debug/Spotify"
 pub(super) struct Stored {
     pub client_id: String,
     pub refresh: String,
+    /// Видані права: для імпорту вистачає читання, для режиму Spotify треба більше.
+    #[serde(default)]
+    pub scope: String,
     /// id акаунта: за ним відрізняємо власні плейлисти від чужих збережених.
     pub user: String,
     pub name: String,
@@ -91,7 +94,7 @@ mod tests {
     #[test]
     fn credential_manager_round_trip() {
         let target = format!("Nota/test-{}", std::process::id());
-        let stored = Stored { client_id: "c".repeat(32), refresh: "r".repeat(400), user: "listener".into(), name: "Слухач".into() };
+        let stored = Stored { client_id: "c".repeat(32), refresh: "r".repeat(400), scope: "streaming".into(), user: "listener".into(), name: "Слухач".into() };
         save(&target, &stored).ok().unwrap();
         assert!(load(&target).ok().unwrap() == Some(stored));
         clear(&target).ok().unwrap();

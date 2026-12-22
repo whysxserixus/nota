@@ -17,6 +17,8 @@ pub struct Presence {
     pub album: String,
     pub cover: String,
     pub video_id: String,
+    /// `video_id` – трек Spotify, а не відео YouTube.
+    pub spotify: bool,
     pub started_at: i64,
     pub duration: i64,
     pub line: String,
@@ -56,6 +58,7 @@ fn default_buttons() -> Vec<DiscordButton> {
 
 /// Підпис кнопки бачать інші в Discord, тож англійською (≤32 байти).
 const LISTEN_LABEL: &str = "Listen along";
+const SPOTIFY_LABEL: &str = "Listen on Spotify";
 
 impl Handle {
     pub fn start(client_id_override: &str, buttons: &[DiscordButton]) -> Self {
@@ -260,7 +263,7 @@ fn image_url(p: &Presence) -> Option<String> {
     if p.cover.starts_with("https://") && p.cover.len() <= 256 {
         return Some(p.cover.clone());
     }
-    (!p.video_id.is_empty()).then(|| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", p.video_id))
+    (!p.video_id.is_empty() && !p.spotify).then(|| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", p.video_id))
 }
 
 fn build<'a>(p: &Presence, buttons: &'a [DiscordButton]) -> Activity<'a> {
@@ -298,12 +301,14 @@ fn build<'a>(p: &Presence, buttons: &'a [DiscordButton]) -> Activity<'a> {
 /// Party secrets (кнопка «Join» самого Discord) несумісні з buttons, тому їх не шлемо.
 fn links(p: &Presence, buttons: &[DiscordButton]) -> Vec<(String, String)> {
     let listen = (!p.listen.is_empty() && p.listen.len() <= 512).then(|| (LISTEN_LABEL.to_string(), p.listen.clone()));
+    let spotify = p.spotify.then(|| (SPOTIFY_LABEL.to_string(), format!("https://open.spotify.com/track/{}", p.video_id)));
     listen
         .into_iter()
+        .chain(spotify)
         .chain(
             buttons
                 .iter()
-                .filter(|b| !b.url.contains("{videoId}") || !p.video_id.is_empty())
+                .filter(|b| !b.url.contains("{videoId}") || !(p.video_id.is_empty() || p.spotify))
                 .map(|b| (b.label.clone(), b.url.replace("{videoId}", &p.video_id))),
         )
         .take(2)
@@ -358,6 +363,7 @@ mod tests {
             album: String::new(),
             cover: String::new(),
             video_id: "dQw4w9WgXcQ".into(),
+            spotify: false,
             started_at: 0,
             duration: 0,
             line: String::new(),
@@ -376,6 +382,13 @@ mod tests {
         assert_eq!(with_default[0].1, url);
         assert_eq!(with_default[1].1, "https://music.youtube.com/watch?v=dQw4w9WgXcQ");
         assert!(LISTEN_LABEL.len() <= 32);
+    }
+
+    #[test]
+    fn spotify_track_links_to_spotify_only() {
+        let track = Presence { spotify: true, video_id: "4iV5W9uYEdYUVa79Axb7Rh".into(), ..presence("") };
+        assert_eq!(links(&track, &default_buttons()), [(SPOTIFY_LABEL.to_string(), "https://open.spotify.com/track/4iV5W9uYEdYUVa79Axb7Rh".to_string())]);
+        assert_eq!(image_url(&track), None);
     }
 
     fn sends(start: Instant, at: &[u64]) -> VecDeque<Instant> {

@@ -453,3 +453,8 @@ html.page-hidden .fill-bar::before {
 body.expanded .line {
   display: none;
 }
+.spotify-mark img {
+  display: block;
+  width: 21px;
+  height: 21px;
+}

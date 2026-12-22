@@ -46,16 +46,17 @@
           <button class="nav-item" data-route="home"><span data-icon="home"></span><span data-i18n>Головна</span></button>
           <button class="nav-item" data-route="search"><span data-icon="search"></span><span data-i18n>Пошук</span></button>
           <button class="nav-item" data-route="library"><span data-icon="library"></span><span data-i18n>Бібліотека</span></button>
-          <button class="nav-item" data-route="stats"><span data-icon="chart"></span><span data-i18n>Статистика</span></button>
+          <button class="nav-item yt-only" data-route="stats"><span data-icon="chart"></span><span data-i18n>Статистика</span></button>
         </nav>
+        <div class="service-switch" role="radiogroup" aria-label="Сервіс" data-i18n-aria-label data-service-switch></div>
         <div class="side-quick" aria-label="Швидкі переходи" data-i18n-aria-label>
           <button class="side-link side-quick-item" data-quick="songs" title="Улюблені треки" data-i18n-title><span data-icon="heart"></span><span data-i18n>Улюблені треки</span></button>
-          <button class="side-link side-quick-item" data-quick="history" title="Історія прослуховувань" data-i18n-title><span data-icon="history"></span><span data-i18n>Історія</span></button>
-          <button class="side-link side-quick-item" data-quick="releases" title="Нові релізи" data-i18n-title><span data-icon="sparkle"></span><span data-i18n>Нові релізи</span></button>
-          <button class="side-link side-quick-item" id="side-radio" data-quick="radio" title="Радіо від цього треку" data-i18n-title disabled><span data-icon="radio"></span><span data-i18n>Радіо від цього треку</span></button>
+          <button class="side-link side-quick-item yt-only" data-quick="history" title="Історія прослуховувань" data-i18n-title><span data-icon="history"></span><span data-i18n>Історія</span></button>
+          <button class="side-link side-quick-item yt-only" data-quick="releases" title="Нові релізи" data-i18n-title><span data-icon="sparkle"></span><span data-i18n>Нові релізи</span></button>
+          <button class="side-link side-quick-item yt-only" id="side-radio" data-quick="radio" title="Радіо від цього треку" data-i18n-title disabled><span data-icon="radio"></span><span data-i18n>Радіо від цього треку</span></button>
         </div>
-        <div class="side-title" data-i18n>Нещодавно слухали</div>
-        <div id="side-recent" class="side-recent"></div>
+        <div class="side-title yt-only" data-i18n>Нещодавно слухали</div>
+        <div id="side-recent" class="side-recent yt-only"></div>
         <div id="offline" class="account offline-card" role="status" hidden data-i18n>Немає зв'язку з YouTube Music – пробую знову</div>
         <div id="update" class="account update-card" hidden></div>
         <div id="account" class="account"></div>
@@ -71,8 +72,8 @@
             <div id="suggestions" class="suggestions" hidden></div>
           </form>
           <button id="private-open" class="icon-btn remote-open" title="Приватний режим" aria-label="Приватний режим" data-i18n-aria-label aria-pressed="false"><span data-icon="private"></span></button>
-          <button id="listen-open" class="icon-btn remote-open" title="Слухати разом" aria-label="Слухати разом" aria-pressed="false"><span data-icon="listen"></span></button>
-          <button id="party-open" class="icon-btn remote-open" title="Режим вечірки" aria-label="Режим вечірки" data-i18n-title data-i18n-aria-label><span data-icon="party"></span></button>
+          <button id="listen-open" class="icon-btn remote-open yt-only" title="Слухати разом" aria-label="Слухати разом" aria-pressed="false"><span data-icon="listen"></span></button>
+          <button id="party-open" class="icon-btn remote-open yt-only" title="Режим вечірки" aria-label="Режим вечірки" data-i18n-title data-i18n-aria-label><span data-icon="party"></span></button>
           <button id="remote-open" class="icon-btn remote-open" title="Пульт з телефона" aria-label="Пульт з телефона" data-i18n-title data-i18n-aria-label><span data-icon="phone"></span></button>
           <button id="settings-open" class="icon-btn settings-open" title="Налаштування" aria-label="Налаштування" data-i18n-title data-i18n-aria-label><span data-icon="settings"></span></button>
         </header>
@@ -82,7 +83,7 @@
       <aside id="queue-panel" class="queue-panel" hidden>
         <div class="queue-head">
           <h2 data-i18n>Черга</h2>
-          <button id="queue-save" class="text-btn" title="Зберегти чергу як приватний плейлист у YouTube Music" data-i18n-title data-i18n>Зберегти</button>
+          <button id="queue-save" class="text-btn yt-only" title="Зберегти чергу як приватний плейлист у YouTube Music" data-i18n-title data-i18n>Зберегти</button>
           <button id="queue-clear" class="text-btn" data-i18n>Очистити</button>
         </div>
         <div id="queue-list" class="queue-list"></div>
@@ -104,6 +105,7 @@
           <button class="icon-btn" data-rate-value="LIKE" title="Подобається" aria-label="Подобається" data-i18n-title data-i18n-aria-label aria-pressed="false"><span data-icon="thumbUp"></span></button>
           <button class="icon-btn" data-rate-value="DISLIKE" title="Не подобається" aria-label="Не подобається" data-i18n-title data-i18n-aria-label aria-pressed="false"><span data-icon="thumbDown"></span></button>
         </div>
+        <button id="pb-spotify" class="icon-btn spotify-mark" title="Відкрити в Spotify" aria-label="Відкрити в Spotify" data-i18n-title data-i18n-aria-label hidden><img src="spotify-icon.svg" alt="Spotify" draggable="false" /></button>
         <button id="pb-playlist" class="icon-btn pb-playlist" title="Додати в плейлист" aria-label="Додати в плейлист" data-i18n-title data-i18n-aria-label hidden><span data-icon="playlistAdd"></span></button>
       </div>
 
@@ -123,7 +125,7 @@
       </div>
 
       <div class="pb-right">
-        <button id="pb-lyrics" class="icon-btn" title="Текст" aria-label="Текст пісні" data-i18n-title data-i18n-aria-label><span data-icon="lyrics"></span></button>
+        <button id="pb-lyrics" class="icon-btn yt-only" title="Текст" aria-label="Текст пісні" data-i18n-title data-i18n-aria-label><span data-icon="lyrics"></span></button>
         <button id="pb-queue" class="icon-btn" title="Черга" aria-label="Черга" data-i18n-title data-i18n-aria-label aria-pressed="false"><span data-icon="queue"></span></button>
         <button id="pb-mini" class="icon-btn" title="Міні-плеєр" aria-label="Міні-плеєр" data-i18n-title data-i18n-aria-label><span data-icon="mini"></span></button>
         <span data-icon="volume" class="vol-icon"></span>
@@ -134,7 +136,7 @@
     <section id="now" class="now" hidden>
       <div id="now-bg" class="now-bg"></div>
       <button id="now-close" class="icon-btn now-close" title="Закрити" aria-label="Закрити" data-i18n-title data-i18n-aria-label><span data-icon="down"></span></button>
-      <button id="now-fullscreen" class="icon-btn now-fullscreen" title="Текст на весь екран (F11)" aria-label="На весь екран" data-i18n-aria-label><span data-icon="fullscreen"></span></button>
+      <button id="now-fullscreen" class="icon-btn now-fullscreen yt-only" title="Текст на весь екран (F11)" aria-label="На весь екран" data-i18n-aria-label><span data-icon="fullscreen"></span></button>
       <div class="now-body">
         <div class="now-left">
           <div class="now-cover"><img id="now-cover" alt="" hidden /></div>
@@ -146,9 +148,10 @@
               <button class="icon-btn" data-rate-value="LIKE" title="Подобається" aria-label="Подобається" data-i18n-title data-i18n-aria-label aria-pressed="false"><span data-icon="thumbUp"></span></button>
               <button class="icon-btn" data-rate-value="DISLIKE" title="Не подобається" aria-label="Не подобається" data-i18n-title data-i18n-aria-label aria-pressed="false"><span data-icon="thumbDown"></span></button>
             </div>
+            <button id="now-spotify" class="icon-btn spotify-mark" title="Відкрити в Spotify" aria-label="Відкрити в Spotify" data-i18n-title data-i18n-aria-label hidden><img src="spotify-icon.svg" alt="Spotify" draggable="false" /></button>
             <button id="now-playlist" class="icon-btn now-playlist" title="Додати в плейлист" aria-label="Додати в плейлист" data-i18n-title data-i18n-aria-label hidden><span data-icon="playlistAdd"></span></button>
-            <button id="now-translate" class="icon-btn now-playlist" title="Переклад тексту" aria-label="Переклад тексту" data-i18n-title data-i18n-aria-label aria-pressed="false"><span data-icon="translate"></span></button>
-            <div id="lyric-offset" class="lyric-offset" title="Зсув тексту для цього треку" data-i18n-title hidden>
+            <button id="now-translate" class="icon-btn now-playlist yt-only" title="Переклад тексту" aria-label="Переклад тексту" data-i18n-title data-i18n-aria-label aria-pressed="false"><span data-icon="translate"></span></button>
+            <div id="lyric-offset" class="lyric-offset yt-only" title="Зсув тексту для цього треку" data-i18n-title hidden>
               <button id="lyric-earlier" class="icon-btn" title="Текст раніше на 0.5 с" aria-label="Текст раніше на 0.5 секунди" data-i18n-title data-i18n-aria-label>−</button>
               <button id="lyric-offset-value" class="lyric-offset-value" title="Скинути зсув" data-i18n-title></button>
               <button id="lyric-later" class="icon-btn" title="Текст пізніше на 0.5 с" aria-label="Текст пізніше на 0.5 секунди" data-i18n-title data-i18n-aria-label>+</button>
@@ -159,7 +162,7 @@
         </div>
         <div id="now-lyrics" class="now-lyrics"></div>
         <aside class="now-queue">
-          <div class="now-queue-head"><span data-i18n>Черга</span><button id="now-queue-save" class="text-btn" title="Зберегти чергу як приватний плейлист у YouTube Music" data-i18n-title data-i18n>Зберегти як плейлист</button></div>
+          <div class="now-queue-head"><span data-i18n>Черга</span><button id="now-queue-save" class="text-btn yt-only" title="Зберегти чергу як приватний плейлист у YouTube Music" data-i18n-title data-i18n>Зберегти як плейлист</button></div>
           <div id="now-queue-list" class="queue-list"></div>
         </aside>
       </div>
@@ -229,15 +232,21 @@
           <span><span data-i18n>Мова</span><small data-i18n>Інтерфейс, трей і повідомлення</small></span>
           <div id="language-choice"></div>
         </div>
+        <div class="setting-choice">
+          <span><span data-i18n>Сервіс</span><small data-i18n>Працює лише один: черга, пошук і бібліотека в кожного свої</small></span>
+          <div class="service-switch" role="radiogroup" aria-label="Сервіс" data-i18n-aria-label data-service-switch></div>
+        </div>
+        <div id="spotify-account" class="spotify-account sp-only"></div>
+        <p class="sp-only sp-note" data-i18n>Звук Spotify захищений, тож еквалайзер, ефекти, вирівнювання гучності й спектр на нього не діють. Тексти пісень, плавний перехід, радіо, «Слухати разом», вечірка й статистика зі Spotify вимкнені – так вимагають його правила.</p>
         <label class="switch-row">
           <span><span data-i18n>Запускати разом з Windows</span><small data-i18n>Nota стартує згорнутою в трей</small></span>
           <input id="autostart" class="switch" type="checkbox" role="switch" />
         </label>
-        <label class="switch-row">
+        <label class="switch-row yt-only">
           <span><span data-i18n>Вирівнювати гучність</span><small data-i18n>Тихі й гучні треки звучать на одному рівні</small></span>
           <input id="compressor" class="switch" type="checkbox" role="switch" />
         </label>
-        <label class="switch-row">
+        <label class="switch-row yt-only">
           <span><span data-i18n>Однакова гучність треків</span><small data-i18n>Різні треки грають на однаковому рівні за даними YouTube</small></span>
           <input id="normalize" class="switch" type="checkbox" role="switch" />
         </label>
@@ -245,19 +254,19 @@
           <span><span data-i18n>Статус у Discord</span><small data-i18n>Що грає – у профілі Discord. Приватний режим (кнопка вгорі) теж його ховає</small></span>
           <input id="discord-enabled" class="switch" type="checkbox" role="switch" />
         </label>
-        <label class="switch-row" hidden>
+        <label class="switch-row yt-only" hidden>
           <span><span data-i18n>Рядок тексту в Discord</span><small data-i18n>Поточний рядок пісні в статусі Discord (не частіше разу на 4 с – так дозволяє Discord)</small></span>
           <input id="discord-lyrics" class="switch" type="checkbox" role="switch" />
         </label>
-        <div class="switch-row">
+        <div class="switch-row yt-only">
           <span>Last.fm<small id="lastfm-status"></small></span>
           <button id="lastfm-button" class="secondary" type="button"></button>
         </div>
-        <div class="setting-choice">
+        <div class="setting-choice yt-only">
           <span><span data-i18n>Еквалайзер</span><small data-i18n>Пресет звуку – діє одразу</small></span>
           <div id="eq-choice"></div>
         </div>
-        <div id="eq-panel" class="eq-panel">
+        <div id="eq-panel" class="eq-panel yt-only">
           <div id="eq-graph" class="eq-graph">
             <canvas id="eq-spectrum" class="eq-spectrum" aria-hidden="true"></canvas>
             <svg class="eq-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="eq-zero" d="M0 50H100" /><path id="eq-curve" class="eq-curve" /></svg>
@@ -269,11 +278,11 @@
           </form>
           <button id="eq-delete" class="text-btn" type="button" data-i18n hidden>Видалити пресет</button>
         </div>
-        <div class="setting-choice">
+        <div class="setting-choice yt-only">
           <span><span data-i18n>Звуковий ефект</span><small data-i18n>Накладається поверх еквалайзера</small></span>
           <div id="effect-choice"></div>
         </div>
-        <div class="setting-choice">
+        <div class="setting-choice yt-only">
           <span><span data-i18n>Плавний перехід між треками</span><small data-i18n>Кінець треку стихає, наступний наростає – без різких стиків</small></span>
           <div id="crossfade-choice"></div>
         </div>
@@ -337,6 +346,7 @@
     <script src="settings.js"></script>
     <script src="palette.js"></script>
     <script src="listen.js"></script>
+    <script src="service.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

@@ -348,7 +348,10 @@ internal fun NotaApp(
                         } else {
                             val route = nav.route
                             key(tab, nav.stack.size, route::class) {
-                                when (route) {
+                                // Статистика спільна з ПК і від увімкненого сервісу не залежить.
+                                if (UiState.spotify && route !is Route.Stats && route !is Route.Wrapped) {
+                                    StateBox(tr("На ПК увімкнено Spotify"), tr("Звідси можна керувати музикою й чергою. Пошук і бібліотека Spotify – у Nota на ПК."))
+                                } else when (route) {
                                     is Route.Home -> HomeView(ctx, route)
                                     is Route.Search -> SearchView(ctx, route)
                                     is Route.Library -> LibraryView(ctx, route)

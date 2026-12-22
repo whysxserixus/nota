@@ -31,7 +31,7 @@ use crate::Locked;
 use tauri::{AppHandle, Emitter, Listener, Manager};
 use tokio::sync::{broadcast, watch};
 
-const EVENTS: [&str; 6] = ["player-state", "queue", "lyrics", "account", "language", "playback-error"];
+const EVENTS: [&str; 8] = ["player-state", "queue", "lyrics", "account", "language", "playback-error", "service", "spotify-error"];
 const DISCOVER: &[u8] = b"NOTA?";
 const PAIR_WAIT: Duration = Duration::from_secs(60);
 const PAIR_GAP: Duration = Duration::from_secs(10);
@@ -181,10 +181,19 @@ fn hello_json(port: u16) -> Value {
     json!({ "app": "nota", "name": pc_name(), "port": port })
 }
 
+/// Debug-збірка з `NOTA_LOOPBACK` слухає лише цей ПК: перевіркам не потрібні ні мережа, ні дозвіл брандмауера.
+fn listen_ip() -> Ipv4Addr {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("NOTA_LOOPBACK").is_some() {
+        return Ipv4Addr::LOCALHOST;
+    }
+    Ipv4Addr::UNSPECIFIED
+}
+
 fn answer_discovery(port: u16) {
     let Some(udp_port) = port.checked_add(1) else { return };
     std::thread::spawn(move || {
-        let socket = match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, udp_port)) {
+        let socket = match UdpSocket::bind((listen_ip(), udp_port)) {
             Ok(socket) => socket,
             Err(err) => {
                 log::warn!("пошук ПК з телефона недоступний на порту {udp_port}: {err}");
@@ -243,7 +252,7 @@ pub fn start(app: &AppHandle, port: u16) {
             .route("/{*path}", get(asset))
             .layer(middleware::from_fn(host_guard))
             .with_state(ctx);
-        match tokio::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).await {
+        match tokio::net::TcpListener::bind((listen_ip(), port)).await {
             Ok(listener) => {
                 if let Err(err) = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await {
                     log::error!("пульт зупинився: {err}");

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "spotify-player",
+  "description": "Схований плеєр Spotify (Web Playback SDK): лише бере токен і повідомляє стан.",
+  "windows": ["spotify"],
+  "permissions": ["allow-spotify-token", "allow-spotify-event"]
+}

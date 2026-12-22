@@ -1,4 +1,4 @@
-use crate::{files, playback::Track};
+use crate::{files, playback::{Source, Track}};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -54,8 +54,24 @@ pub struct Spot {
     pub listen: Option<Listen>,
 }
 
+/// Файл черги сервісу. YouTube Music лишається в `session.json`, як у старих версіях Nota.
+pub fn path(youtube: &Path, service: Source) -> PathBuf {
+    match service {
+        Source::Youtube => youtube.to_path_buf(),
+        Source::Spotify => youtube.with_file_name("session-spotify.json"),
+    }
+}
+
+/// `session.json` → `position.json`, `session-spotify.json` → `position-spotify.json`.
 fn spot_path(path: &Path) -> PathBuf {
-    path.with_file_name("position.json")
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("session.json");
+    path.with_file_name(name.replacen("session", "position", 1))
+}
+
+/// Стирає чергу й позицію (вихід з акаунта).
+pub fn forget(path: &Path) {
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(spot_path(path));
 }
 
 fn overlay(mut saved: Saved, spot: Option<Spot>) -> Saved {
@@ -130,6 +146,42 @@ mod tests {
         let raw = serde_json::to_string(&saved).unwrap();
         assert_eq!(parse(&raw), saved);
         assert_eq!(parse(&raw).current().unwrap().video_id, "b");
+    }
+
+    #[test]
+    fn session_from_before_spotify_still_loads() {
+        let dir = temp("old");
+        let path = dir.join("session.json");
+        fs::create_dir_all(&dir).unwrap();
+        // Так писала Nota 0.5.7: без `source`.
+        let old = r#"{"queue":[
+            {"videoId":"dQw4w9WgXcQ","title":"A","artist":"X","artists":[{"name":"X","id":"UC1"}],"album":null,"duration":213.0,"cover":"https://i.ytimg.com/a.jpg","explicit":false},
+            {"videoId":"aaaaaaaaaaa","title":"B","artist":"Y","artists":[],"album":{"name":"Z","id":"MPRE"},"duration":100.0,"cover":"","explicit":true}
+        ],"index":1,"position":42.5,"listen":{"videoId":"aaaaaaaaaaa","at":5,"seconds":30.0}}"#;
+        fs::write(&path, old).unwrap();
+        let saved = load(&path);
+        assert_eq!((saved.queue.len(), saved.index, saved.position), (2, Some(1), 42.5));
+        assert!(saved.queue.iter().all(|t| !t.is_spotify()));
+        assert_eq!(saved.listen.as_ref().unwrap().seconds, 30.0);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn services_do_not_share_files() {
+        let dir = temp("services");
+        let youtube = dir.join("session.json");
+        let spotify = path(&youtube, Source::Spotify);
+        assert_eq!(path(&youtube, Source::Youtube), youtube);
+        for (file, id) in [(&youtube, "a"), (&spotify, "b")] {
+            save(file, &Saved { queue: vec![track(id, 100.0)], index: Some(0), ..Default::default() });
+            save_spot(file, &Spot { video_id: id.into(), position: if id == "a" { 10.0 } else { 20.0 }, listen: None });
+        }
+        assert_eq!((load(&youtube).position, load(&spotify).position), (10.0, 20.0));
+        assert!(dir.join("position.json").exists() && dir.join("position-spotify.json").exists());
+        forget(&spotify);
+        assert_eq!(load(&spotify), Saved::default());
+        assert_eq!(load(&youtube).position, 10.0);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

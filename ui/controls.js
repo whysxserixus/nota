@@ -41,20 +41,21 @@ function hideSuggestions() {
   suggestIndex = -1;
 }
 
-const SEARCH_HISTORY = "searchHistory";
+// Кожен сервіс пам'ятає свої запити.
+const searchKey = () => (onSpotify() ? "searchHistorySpotify" : "searchHistory");
 const searchHistory = () => {
   try {
-    return JSON.parse(localStorage.getItem(SEARCH_HISTORY)) || [];
+    return JSON.parse(localStorage.getItem(searchKey())) || [];
   } catch (_) {
     return [];
   }
 };
 function rememberSearch(query) {
   const list = searchHistory().filter((q) => q.toLowerCase() !== query.toLowerCase());
-  localStorage.setItem(SEARCH_HISTORY, JSON.stringify([query, ...list].slice(0, 15)));
+  localStorage.setItem(searchKey(), JSON.stringify([query, ...list].slice(0, 15)));
 }
 function forgetSearch(query) {
-  localStorage.setItem(SEARCH_HISTORY, JSON.stringify(searchHistory().filter((q) => q !== query)));
+  localStorage.setItem(searchKey(), JSON.stringify(searchHistory().filter((q) => q !== query)));
 }
 function showSuggestions(past, queries, entities = []) {
   const rows = [
@@ -118,6 +119,11 @@ function refreshSuggestions() {
     return;
   }
   const past = searchHistory().filter((q) => q.toLowerCase().startsWith(text.toLowerCase()) && q.toLowerCase() !== text.toLowerCase()).slice(0, 3);
+  // Підказок Spotify не віддає, а пошук на кожну літеру з'їв би квоту.
+  if (onSpotify()) {
+    suggestToken += 1;
+    return showSuggestions(past, []);
+  }
   suggestTimer = setTimeout(async () => {
     const token = ++suggestToken;
     let found = { queries: [], items: [] };

@@ -31,15 +31,15 @@ pub(crate) fn valid_id(id: &str) -> bool {
     id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-fn text(value: &Value) -> String {
+pub(super) fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().trim().to_string()
 }
 
-fn list(value: &Value) -> &[Value] {
+pub(super) fn list(value: &Value) -> &[Value] {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
-fn next(value: &Value) -> Option<u32> {
+pub(super) fn next(value: &Value) -> Option<u32> {
     let number = |name: &str| value[name].as_u64().map(|n| n as u32);
     let step = number("limit").unwrap_or(list(&value["items"]).len() as u32);
     (value["next"].is_string() && step > 0).then(|| number("offset").unwrap_or(0) + step)
@@ -87,6 +87,7 @@ fn fault(status: u16, body: &str, retry_after: Option<u64>) -> Fault {
     let message = reply["error"]["message"].as_str().unwrap_or(body).to_lowercase();
     match status {
         401 => Fault::Expired,
+        403 if reason == "PREMIUM_REQUIRED" => Fault::Premium,
         403 if message.contains("premium") => Fault::OwnerPremium,
         403 if message.contains("registered") => Fault::NotListed,
         403 => Fault::Forbidden,
@@ -98,7 +99,7 @@ fn fault(status: u16, body: &str, retry_after: Option<u64>) -> Fault {
     }
 }
 
-async fn get(app: &AppHandle, path: &str, offset: Option<u32>) -> Result<Value, Fault> {
+pub(super) async fn request(app: &AppHandle, method: reqwest::Method, path: &str, query: &[(&str, String)], body: Option<Value>) -> Result<Value, Fault> {
     let spotify = app.state::<Spotify>();
     let http = &app.state::<Shared>().http;
     let mut rejected: Option<String> = None;
@@ -109,14 +110,16 @@ async fn get(app: &AppHandle, path: &str, offset: Option<u32>) -> Result<Value, 
             return Err(Fault::Quota(left.as_secs().max(1)));
         }
         let token = auth::access_token(app, rejected.as_deref()).await?;
-        let mut call = http.get(format!("{}{path}", host(API, "/v1"))).bearer_auth(&token);
-        if let Some(offset) = offset {
-            call = call.query(&[("limit", PAGE), ("offset", offset)]);
+        let mut call = http.request(method.clone(), format!("{}{path}", host(API, "/v1"))).query(query).bearer_auth(&token);
+        if let Some(body) = &body {
+            call = call.json(body);
         }
         let response = call.send().await.map_err(|_| Fault::Offline)?;
         let status = response.status();
         if status.is_success() {
-            return response.json().await.map_err(|_| Fault::Offline);
+            // Команди плеєра відповідають порожнім тілом.
+            let raw = response.text().await.map_err(|_| Fault::Offline)?;
+            return Ok(serde_json::from_str(&raw).unwrap_or_default());
         }
         let retry_after = response.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
         let fault = fault(status.as_u16(), &response.text().await.unwrap_or_default(), retry_after);
@@ -130,11 +133,16 @@ async fn get(app: &AppHandle, path: &str, offset: Option<u32>) -> Result<Value, 
                 if let Fault::Quota(seconds) = fault {
                     *spotify.quota.locked() = Some(Instant::now() + Duration::from_secs(seconds.min(86_400)));
                 }
-                log::warn!("Spotify: HTTP {} – {fault}", status.as_u16());
+                log::warn!("Spotify {path}: HTTP {} – {fault}", status.as_u16());
                 return Err(fault);
             }
         }
     }
+}
+
+async fn get(app: &AppHandle, path: &str, offset: Option<u32>) -> Result<Value, Fault> {
+    let window = offset.map(|offset| vec![("limit", PAGE.to_string()), ("offset", offset.to_string())]).unwrap_or_default();
+    request(app, reqwest::Method::GET, path, &window, None).await
 }
 
 /// `(id, ім'я)`. Заразом перший справжній запит: саме він показує, чи пускає застосунок цей акаунт.
@@ -231,6 +239,7 @@ mod tests {
         let api = |status: u16, reason: &str| json!({ "error": { "status": status, "message": "x", "reason": reason } }).to_string();
         assert_eq!(fault(403, "Check settings on https://developer.spotify.com/dashboard, the user may not be registered.", None), Fault::NotListed);
         assert_eq!(fault(403, "Active premium subscription required for the owner of the app.", None), Fault::OwnerPremium);
+        assert_eq!(fault(403, &api(403, "PREMIUM_REQUIRED"), None), Fault::Premium);
         assert_eq!(fault(403, &api(403, ""), None), Fault::Forbidden);
         assert_eq!(fault(401, "", None), Fault::Expired);
         assert_eq!(fault(429, &api(429, "QUOTA_EXCEEDED"), Some(900)), Fault::Quota(900));

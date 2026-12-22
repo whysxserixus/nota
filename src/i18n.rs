@@ -237,6 +237,34 @@ const DICT: &[(&str, [&str; 2])] = &[
         "Це посилання входу вже не діє. Почни вхід у Nota знову.",
         ["This sign-in link no longer works. Start signing in from Nota again.", "Эта ссылка входа уже не действует. Начни вход в Nota заново."],
     ),
+    ("невідомий сервіс", ["unknown service", "неизвестный сервис"]),
+    (
+        "Зараз увімкнено Spotify – перемкнись на YouTube Music",
+        ["Spotify is on now – switch to YouTube Music", "Сейчас включён Spotify – переключись на YouTube Music"],
+    ),
+    (
+        "Зі Spotify це не працює – перемкнись на YouTube Music",
+        ["This doesn't work with Spotify – switch to YouTube Music", "Со Spotify это не работает – переключись на YouTube Music"],
+    ),
+    (
+        "Для режиму Spotify потрібен ще один вхід – з дозволом на відтворення",
+        ["Spotify mode needs one more sign-in, with permission to play", "Для режима Spotify нужен ещё один вход – с разрешением на воспроизведение"],
+    ),
+    ("Без Spotify Premium слухати в Nota не можна", ["Listening in Nota needs Spotify Premium", "Без Spotify Premium слушать в Nota нельзя"]),
+    (
+        "Без Spotify Premium слухати в Nota не можна – відкриваю трек у Spotify",
+        ["Listening in Nota needs Spotify Premium – opening the track in Spotify", "Без Spotify Premium слушать в Nota нельзя – открываю трек в Spotify"],
+    ),
+    (
+        "Плеєр Spotify не під'єднався – перевір інтернет і спробуй ще раз",
+        ["The Spotify player didn't connect – check your internet and try again", "Плеер Spotify не подключился – проверь интернет и попробуй ещё раз"],
+    ),
+    (
+        "Windows не підготувала захищене відтворення для Spotify – спробуй ще раз за хвилину",
+        ["Windows hasn't prepared protected playback for Spotify – try again in a minute", "Windows не подготовила защищённое воспроизведение для Spotify – попробуй ещё раз через минуту"],
+    ),
+    ("Spotify не бачить плеєр Nota – спробуй ще раз", ["Spotify can't see the Nota player – try again", "Spotify не видит плеер Nota – попробуй ещё раз"]),
+    ("Spotify не почав грати цей трек", ["Spotify didn't start this track", "Spotify не начал играть этот трек"]),
     ("Імпорт скасовано", ["Import cancelled", "Импорт отменён"]),
     ("Файл порожній", ["The file is empty", "Файл пустой"]),
     ("Файл завеликий для плейлиста", ["The file is too big for a playlist", "Файл слишком большой для плейлиста"]),

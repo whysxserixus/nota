@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-spotify-home"
+description = "Enables the spotify_home command without any pre-configured scope."
+commands.allow = ["spotify_home"]
+
+[[permission]]
+identifier = "deny-spotify-home"
+description = "Denies the spotify_home command without any pre-configured scope."
+commands.deny = ["spotify_home"]

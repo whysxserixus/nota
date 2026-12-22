@@ -36,11 +36,17 @@ pub(crate) async fn engine_call(app: &AppHandle, method: &str, args: Vec<Value>)
     if !METHODS.contains(&method) {
         return Err(tr("невідомий запит").into());
     }
-    wake_engine(app);
     let shared = app.state::<Shared>();
+    if service::is_spotify(&shared) {
+        return Err(tr("Зараз увімкнено Spotify – перемкнись на YouTube Music").into());
+    }
+    wake_engine(app);
 
     let mut waited = 0;
     loop {
+        if service::is_spotify(&shared) {
+            return Err(tr("Зараз увімкнено Spotify – перемкнись на YouTube Music").into());
+        }
         if shared.engine_down.load(Ordering::Relaxed) {
             return Err(tr("Немає зв'язку з YouTube Music – пробую знову").into());
         }
@@ -107,6 +113,16 @@ pub(crate) fn engine_state(app: AppHandle, shared: State<'_, Shared>, state: Eng
         let _ = app.emit("account", true);
     }
 
+    follow(&app, &state);
+    if state.ready {
+        resume_session(&app, false);
+    }
+}
+
+/// Веде чергу за станом плеєра ввімкненого сервісу (сторінка YouTube Music або SDK Spotify):
+/// почався, скінчився, не ввімкнувся.
+pub(crate) fn follow(app: &AppHandle, state: &EngineState) {
+    let shared = app.state::<Shared>();
     enum Step {
         None,
         Next,
@@ -152,26 +168,23 @@ pub(crate) fn engine_state(app: AppHandle, shared: State<'_, Shared>, state: Eng
     }
 
     if let Some((track, duration)) = lyrics_for {
-        request_lyrics(&app, &track, duration);
+        request_lyrics(app, &track, duration);
     }
     match step {
-        Step::Next | Step::Skip | Step::Failed if listen::guest_hold(&app, !matches!(step, Step::Next)) => {}
-        Step::Next => advance(&app, true),
+        Step::Next | Step::Skip | Step::Failed if listen::guest_hold(app, !matches!(step, Step::Next)) => {}
+        Step::Next => advance(app, true),
         Step::Skip => {
             let _ = app.emit("playback-error", "skip");
-            advance(&app, true);
+            advance(app, true);
         }
         Step::Failed => {
             let _ = app.emit("playback-error", "failed");
-            stop_playback(&app);
+            stop_playback(app);
         }
-        Step::None => emit_player(&app),
-    }
-    if state.ready {
-        resume_session(&app, false);
+        Step::None => emit_player(app),
     }
     if state.status == "playing" {
-        save_session(&app, false);
+        save_session(app, false);
     }
 }
 
@@ -237,6 +250,10 @@ pub(crate) fn watch_engine(app: &AppHandle) {
 /// Перед перезавантаженням чи сном сторінки: поточний трек чекає в `Resume` з тієї ж позиції.
 /// Після сну – завжди на паузі; трек, що ще не грав, теж чекає (інакше прокинутий двигун його не знає).
 fn keep_place(shared: &Shared, sleeping: bool) {
+    // Чергу Spotify веде інше вікно: сторінка YouTube Music їй ні до чого.
+    if service::is_spotify(shared) {
+        return;
+    }
     let np = now_playing(shared);
     let mut pb = shared.playback.locked();
     let started = std::mem::take(&mut pb.started);
@@ -275,10 +292,9 @@ fn may_sleep(app: &AppHandle) -> bool {
 /// Вивантажує сторінку YouTube Music (~130 МБ рендерера). about:blank, а не `TrySuspend`:
 /// призупинена сторінка лишається в пам'яті й потребує схованого контролера (а з ним
 /// `document.hidden`, на який сайт реагує сам), а перезавантаження – вже перевірений шлях сторожа.
-fn sleep_engine(app: &AppHandle) {
+pub(crate) fn sleep_engine(app: &AppHandle) {
     let Some(engine) = app.get_webview_window("engine") else { return };
     let shared = app.state::<Shared>();
-    let track = shared.playback.locked().current().cloned();
     keep_place(&shared, true);
     SLEEP.store(ASLEEP, Ordering::Relaxed);
     {
@@ -292,10 +308,13 @@ fn sleep_engine(app: &AppHandle) {
         SLEEP.store(WAKING, Ordering::Relaxed);
         return;
     }
-    log::info!("двигун заснув: пауза зі схованими вікнами");
-    #[cfg(windows)]
-    media::start(app, track.as_ref());
+    log::info!("двигун заснув");
     emit_player(app);
+}
+
+/// Старт у режимі Spotify: сторінку YouTube Music навіть не відкривали.
+pub(crate) fn start_asleep() {
+    SLEEP.store(ASLEEP, Ordering::Relaxed);
 }
 
 /// Сторінку вивантажено, і ніхто ще не будив двигун.
@@ -309,13 +328,17 @@ pub(crate) fn engine_dormant() -> bool {
 }
 
 /// Будить приспаний двигун; трек, що чекає в `Resume`, увімкне `resume_session`, щойно сторінка готова.
+/// У режимі Spotify не будить ніщо: сторінка YouTube Music не робить жодного запиту.
 pub(crate) fn wake_engine(app: &AppHandle) {
+    if service::is_spotify(&app.state::<Shared>()) {
+        return;
+    }
     if SLEEP.compare_exchange(ASLEEP, WAKING, Ordering::Relaxed, Ordering::Relaxed).is_err() {
         return;
     }
     log::info!("двигун прокидається");
     #[cfg(windows)]
-    media::stop(app);
+    media::update(app);
     if let Some(engine) = app.get_webview_window("engine") {
         if let Err(err) = engine.navigate(engine_home()) {
             log::warn!("не вдалося розбудити двигун: {err}");

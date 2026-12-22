@@ -2,10 +2,12 @@
 
 // Під'єднання акаунта Spotify: власний Client ID, вхід у браузері, відключення. Сам вхід живе в Rust і
 // Windows Credential Manager – сюди токени не потрапляють.
-let spotify = { signedIn: false, waiting: false, name: "", clientId: "", redirect: "" };
+let spotify = { signedIn: false, waiting: false, name: "", full: false, premium: null, clientId: "", redirect: "" };
 const onPhone = document.documentElement.classList.contains("remote");
 
-const openSpotify = (uri) => invoke("spotify_open", { uri }).catch((error) => toast(String(error)));
+// З пульта трек відкривається на самому телефоні, а не на ПК.
+const openSpotify = (uri) =>
+  onPhone ? window.open(`https://open.spotify.com/${uri.split(":").slice(1).join("/")}`, "_blank") : invoke("spotify_open", { uri }).catch((error) => toast(String(error)));
 const spotifyLogo = () => h("img", { class: "spotify-logo", src: "spotify-logo.svg", alt: "Spotify", draggable: "false" });
 
 async function copyText(text, done) {
@@ -15,9 +17,10 @@ async function copyText(text, done) {
   } catch (_) {}
 }
 
-async function spotifyLogin(clientId) {
+// `forPlayback` – права на режим Spotify; для імпорту вистачає читання.
+async function spotifyLogin(clientId, forPlayback) {
   try {
-    spotify = await invoke("spotify_login", { clientId });
+    spotify = await invoke("spotify_login", { clientId, listen: forPlayback });
     toast(t("Spotify під'єднано"));
   } catch (error) {
     toast(String(error));
@@ -35,13 +38,25 @@ async function spotifyLogout() {
 }
 
 // Панель під'єднання; сама перемальовується, коли змінюється стан входу.
-function spotifySetup() {
-  const box = h("div", { class: "sp-setup", "data-spotify-setup": "" });
+function spotifySetup(forPlayback = false) {
+  const box = h("div", { class: "sp-setup", "data-spotify-setup": forPlayback ? "playback" : "import" });
   fillSpotifySetup(box);
   return box;
 }
 function fillSpotifySetup(box) {
-  if (spotify.signedIn) {
+  const forPlayback = box.dataset.spotifySetup === "playback";
+  if (spotify.signedIn && forPlayback && !spotify.full && !spotify.waiting) {
+    box.replaceChildren(
+      h(
+        "div",
+        { class: "sp-row" },
+        h("span", { class: "sp-grow", text: t("Цей вхід дозволяє лише імпорт плейлистів. Щоб слухати Spotify у Nota, увійди ще раз і дозволь відтворення.") }),
+        h("button", { class: "primary", type: "button", text: t("Увійти"), onclick: () => spotifyLogin(spotify.clientId, true) }),
+      ),
+    );
+    return;
+  }
+  if (spotify.signedIn && !spotify.waiting) {
     box.replaceChildren(
       h(
         "div",
@@ -49,6 +64,7 @@ function fillSpotifySetup(box) {
         h("span", { class: "sp-grow", text: t("Під'єднано: {name}", { name: spotify.name }) }),
         h("button", { class: "text-btn", type: "button", text: t("Відключити"), onclick: spotifyLogout }),
       ),
+      forPlayback && spotify.premium === false ? h("p", { class: "sp-note", text: t("Без Spotify Premium треки відкриваються в застосунку Spotify. Щойно оформиш Premium – увійди ще раз.") }) : "",
     );
     return;
   }
@@ -94,7 +110,7 @@ function fillSpotifySetup(box) {
         class: "sp-row",
         onsubmit: (event) => {
           event.preventDefault();
-          spotifyLogin(input.value);
+          spotifyLogin(input.value, forPlayback);
         },
       },
       input,

@@ -178,7 +178,7 @@ const playTracks = (tracks, start = 0, { radio = false } = {}) => {
   const index = Math.max(0, playable.indexOf(wanted));
   return invoke("play_tracks", { tracks: playable, start: index, radio }).catch(() => {});
 };
-const playRadio = (track) => playTracks([track], 0, { radio: true });
+const playRadio = (track) => playTracks([track], 0, { radio: !onSpotify() });
 const control = (action, value) => invoke("control", { action, value: value ?? null }).catch(() => {});
 const addToQueue = (tracks, next) =>
   invoke("queue_add", { tracks, next })

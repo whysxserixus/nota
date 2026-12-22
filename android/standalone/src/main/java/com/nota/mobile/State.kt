@@ -47,6 +47,8 @@ object UiState {
     var ad by mutableStateOf(false)
     var loggedIn by mutableStateOf(false)
     var ready by mutableStateOf(false)
+    /** ПК, яким керує пульт, увімкнув Spotify: каталогу YouTube Music на ньому зараз нема. */
+    var spotify by mutableStateOf(false)
     var volume by mutableStateOf(100)
     var shuffle by mutableStateOf(false)
     var repeat by mutableStateOf("off")
@@ -87,6 +89,7 @@ object UiState {
         playing = status == "playing" || status == "buffering"
         loggedIn = p.optBoolean("loggedIn")
         ready = p.optBoolean("ready")
+        spotify = p.optString("service") == "spotify"
         volume = p.optInt("volume", 100)
         shuffle = p.optBoolean("shuffle")
         repeat = p.optString("repeat", "off")

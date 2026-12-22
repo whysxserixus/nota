@@ -113,7 +113,8 @@ pub(crate) fn normalize_set(app: AppHandle, shared: State<'_, Shared>, on: bool)
 #[tauri::command]
 pub(crate) fn play_tracks(app: AppHandle, shared: State<'_, Shared>, tracks: Vec<Track>, start: usize, radio: bool) {
     listen::leave_guest(&app);
-    if !radio {
+    // Радіо буває лише від треку YouTube Music.
+    if !radio || tracks.get(start).is_some_and(Track::is_spotify) {
         if shared.playback.locked().replace(tracks, start) {
             load_current(&app);
         }
@@ -192,6 +193,7 @@ pub(crate) fn party_add(app: &AppHandle, track: Value) -> Result<(), String> {
 
 #[tauri::command]
 pub(crate) fn party_start(shared: State<'_, Shared>) -> Result<RemoteInfo, String> {
+    service::youtube_only(&shared)?;
     let port = shared.config.locked().remote_port;
     if port == 0 {
         return Err(tr("Сервер пульта вимкнено (remote_port = 0 у config.json)").into());
@@ -503,6 +505,8 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
             let tracks: Vec<Track> = arg(&args, "tracks")?;
             let start: usize = arg(&args, "start")?;
             let position: f64 = arg::<f64>(&args, "position")?.max(0.0);
+            // Телефон передає чергу YouTube Music.
+            service::youtube_only(&app.state::<Shared>())?;
             listen::leave_guest(app);
             if app.state::<Shared>().playback.locked().replace(tracks, start) {
                 app.state::<Shared>().resume.locked().take();
@@ -510,6 +514,12 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
             }
             Ok(Value::Null)
         }
+        "service_get" => Ok(service::service_get(app.state())),
+        "service_set" => service::service_set(app.clone(), arg(&args, "service")?).await.map(|_| Value::Null),
+        "spotify_home" => spotify::spotify_home(app.clone(), arg(&args, "shelf")?).await,
+        "spotify_search" => spotify::spotify_search(app.clone(), arg(&args, "query")?, arg(&args, "kind")?, arg(&args, "offset")?).await,
+        "spotify_library" => spotify::spotify_library(app.clone(), arg(&args, "kind")?, arg(&args, "from")?).await,
+        "spotify_page" => spotify::spotify_page(app.clone(), arg(&args, "kind")?, arg(&args, "id")?, arg(&args, "offset")?).await,
         "language_get" => Ok(language_get(app.state())),
         "language_set" => language_set(app.clone(), app.state(), arg(&args, "lang")?).map(|_| Value::Null),
         "lyric_offset_get" => Ok(serde_json::json!(lyric_offset_get(app.state(), arg(&args, "videoId")?))),
@@ -611,14 +621,7 @@ pub(crate) fn language_set(app: AppHandle, shared: State<'_, Shared>, lang: Stri
         config::save(&app, &cfg);
     }
     let code = i18n::set(&lang);
-    if let Some(tray) = app.tray_by_id("nota-tray") {
-        match tray_menu(&app) {
-            Ok(menu) => {
-                let _ = tray.set_menu(Some(menu));
-            }
-            Err(err) => log::warn!("меню трея: {err}"),
-        }
-    }
+    refresh_tray(&app);
     #[cfg(windows)]
     taskbar::refresh(&app);
     if let Some(engine) = app.get_webview_window("engine") {

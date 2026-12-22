@@ -19,16 +19,17 @@
     { icon: "prev", title: t("Попередній трек"), keys: "previous попередній", when: () => player.track, run: () => control("previous") },
     { icon: "shuffle", title: t("Перемішати"), keys: "shuffle перемішати", run: () => control("shuffle") },
     { icon: "repeat", title: t("Повтор"), keys: "repeat повтор", run: () => control("repeat") },
-    { icon: "heart", title: t("Подобається"), keys: "like подобається лайк", when: () => player.track, run: () => rateTrack(player.track.videoId, player.rating, player.rating === "LIKE" ? "INDIFFERENT" : "LIKE") },
-    { icon: "radio", title: t("Радіо від цього треку"), keys: "radio радіо", when: () => player.track, run: () => playRadio(player.track) },
-    { icon: "playlistAdd", title: t("Додати в плейлист"), keys: "playlist плейлист", when: () => player.track, run: () => openPlaylists(player.track) },
+    { icon: "heart", title: t("Подобається"), keys: "like подобається лайк", when: () => player.track && !onSpotify(), run: () => rateTrack(player.track.videoId, player.rating, player.rating === "LIKE" ? "INDIFFERENT" : "LIKE") },
+    { icon: "radio", title: t("Радіо від цього треку"), keys: "radio радіо", when: () => player.track && !onSpotify(), run: () => playRadio(player.track) },
+    { icon: "playlistAdd", title: t("Додати в плейлист"), keys: "playlist плейлист", when: () => player.track && !onSpotify(), run: () => openPlaylists(player.track) },
     { icon: "home", title: t("Головна"), keys: "home головна", run: () => navigate({ name: "home" }) },
     { icon: "search", title: t("Пошук"), keys: "search пошук", run: () => navigate({ name: "search" }) },
     { icon: "library", title: t("Бібліотека"), keys: "library бібліотека", run: () => navigate({ name: "library" }) },
-    { icon: "playlistAdd", title: t("Імпорт плейлиста"), keys: "import імпорт spotify csv", when: () => !onPhone, run: () => navigate({ name: "import" }) },
-    { icon: "chart", title: t("Статистика"), keys: "stats статистика", run: () => navigate({ name: "stats" }) },
+    { icon: "playlistAdd", title: t("Імпорт плейлиста"), keys: "import імпорт spotify csv", when: () => !onPhone && !onSpotify(), run: () => navigate({ name: "import" }) },
+    { icon: "chart", title: t("Статистика"), keys: "stats статистика", when: () => !onSpotify(), run: () => navigate({ name: "stats" }) },
     { icon: "fullscreen", title: t("Зараз грає"), keys: "now зараз грає", when: () => player.track, run: () => (isOpen($("now")) ? closeNow() : openNow()) },
     { icon: "phone", title: t("Міні-плеєр"), keys: "mini міні", run: () => invoke("toggle_mini_player").catch(() => {}) },
+    { icon: "refresh", title: onSpotify() ? t("Увімкнути YouTube Music") : t("Увімкнути Spotify"), keys: "service сервіс spotify youtube", run: () => chooseService(onSpotify() ? "youtube" : "spotify") },
     { icon: "settings", title: t("Налаштування"), keys: "settings налаштування", run: settings },
   ];
 
@@ -75,7 +76,7 @@
     const rows = tracks
       .filter((tr) => tr.videoId && !tr.unavailable)
       .slice(0, 6)
-      .map((tr) => ({ cover: tr.cover || null, title: tr.title, sub: tr.artist || "", run: () => playTracks([tr], 0, { radio: true }) }));
+      .map((tr) => ({ cover: tr.cover || null, title: tr.title, sub: tr.artist || "", run: () => playRadio(tr) }));
     if (!rows.length) return;
     items = [...items, ...rows];
     if (active < 0) active = 0;
@@ -89,10 +90,10 @@
     const token = (searchToken += 1);
     searchTimer = setTimeout(async () => {
       try {
-        const data = await yt("search", q);
-        if (token === searchToken && isOpen(scrim)) addTracks(data.tracks || []);
+        const data = onSpotify() ? await sp("spotify_search", { query: q, kind: "track", offset: 0 }) : await yt("search", q);
+        if (token === searchToken && isOpen(scrim)) addTracks((onSpotify() ? data.tracks.items : data.tracks) || []);
       } catch (_) {}
-    }, 250);
+    }, onSpotify() ? 700 : 250);
   };
 
   const choose = (i) => {

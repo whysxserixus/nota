@@ -203,3 +203,102 @@
     grid-row: 2;
   }
 }
+
+/* Увімкнений сервіс: чуже для нього ховається цілком. */
+html[data-service="spotify"] .yt-only,
+html:not([data-service="spotify"]) .sp-only {
+  display: none !important;
+}
+.service-switch {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r-full);
+  background: var(--surface-highest);
+}
+.sidebar .service-switch {
+  flex: none;
+  margin: 12px 0 4px;
+}
+.service-option {
+  flex: 1;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: var(--r-full);
+  color: var(--on-surface-variant);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.service-option:hover {
+  background: var(--hover);
+}
+.service-option[aria-checked="true"] {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+.service-option:disabled {
+  opacity: 0.6;
+}
+.spotify-mark img {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+.track-actions .spotify-mark img {
+  width: 21px;
+  height: 21px;
+}
+.spotify-account {
+  padding: 16px;
+  border-radius: var(--r-md, 16px);
+  background: var(--surface-low);
+}
+/* Обкладинки Spotify показуємо цілими, з невеликим заокругленням. */
+html[data-service="spotify"] :is(.track-art, .card:not(.card-artist) .card-art, .q-art, .pb-cover, .hero:not(.artist) .hero-art, .now-cover) {
+  border-radius: 4px;
+}
+html[data-service="spotify"] :is(.track-art, .card-art, .q-art, .pb-cover, .hero-art, .now-cover) img {
+  border-radius: inherit;
+  object-fit: contain;
+}
+.hero-text > .spotify-logo {
+  display: block;
+  margin-bottom: 12px;
+}
+#settings-dialog .setting-choice .service-switch {
+  margin-top: 8px;
+}
+#settings-dialog :is(.sp-note, .sp-grow) {
+  text-align: left;
+}
+#settings-dialog .spotify-account {
+  margin-bottom: 8px;
+}
+.service-switch.home-switch {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .sidebar .service-switch {
+    flex-direction: column;
+    width: 80px;
+    border-radius: var(--r-lg);
+  }
+  .sidebar .service-option {
+    flex: none;
+    min-height: 36px;
+    padding: 0 4px;
+    font-size: 11px;
+    line-height: 1.2;
+    white-space: normal;
+  }
+}
+@media (max-width: 599px) {
+  .sidebar .service-switch {
+    display: none;
+  }
+  .service-switch.home-switch {
+    display: flex;
+    margin-bottom: 16px;
+  }
+}

@@ -197,7 +197,9 @@ object Handoff {
 
     @Volatile var pending: Queue? = null
 
+    /** Черга Spotify лишається на ПК: на телефоні Nota грає лише YouTube Music. */
     fun current(): Queue? {
+        if (UiState.spotify) return null
         val tracks = UiState.queue.map { it.raw }
         val index = UiState.queueIndex
         if (tracks.isEmpty() || index !in tracks.indices) return null

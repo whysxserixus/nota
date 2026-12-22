@@ -16,6 +16,7 @@ mod playback;
 mod placement;
 mod player;
 mod remote;
+mod service;
 mod session;
 mod sound;
 mod spotify;
@@ -29,7 +30,7 @@ mod media;
 mod taskbar;
 
 use i18n::{tr, trf};
-use playback::{Playback, Track};
+use playback::{Playback, Source, Track};
 use tauri_plugin_autostart::ManagerExt as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -103,6 +104,7 @@ impl EngineState {
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct NowPlaying {
+    service: Source,
     track: Option<Track>,
     index: Option<usize>,
     queue_len: usize,
@@ -166,6 +168,8 @@ struct Shared {
     load_generation: AtomicU64,
     lyric_offsets: Mutex<HashMap<String, f64>>,
     offsets_file: Option<std::path::PathBuf>,
+    /// Останній стан плеєра Spotify в тій самій формі, що й `engine`.
+    spotify: Mutex<EngineState>,
 }
 
 /// Запит тексту для поточного треку: не дублюємо, а після помилки чекаємо дедалі довше.
@@ -315,6 +319,14 @@ fn main() {
             spotify::spotify_logout,
             spotify::spotify_playlists,
             spotify::spotify_open,
+            spotify::spotify_home,
+            spotify::spotify_search,
+            spotify::spotify_library,
+            spotify::spotify_page,
+            spotify::sdk::spotify_token,
+            spotify::sdk::spotify_event,
+            service::service_get,
+            service::service_set,
             import::import_spotify,
             import::import_csv,
             import::import_match,
@@ -377,6 +389,7 @@ fn main() {
                 load_generation: AtomicU64::new(0),
                 lyric_offsets: Mutex::new(lyric_offsets),
                 offsets_file,
+                spotify: Mutex::new(EngineState::default()),
             });
 
             build_engine_window(&handle, &cfg)?;
@@ -390,6 +403,10 @@ fn main() {
             watch_engine(&handle);
             retry_scrobbles(&handle);
             open_listen_links(&handle);
+            if cfg.service == Source::Spotify {
+                // YouTube Music продовжує трек сам, щойно двигун готовий; Spotify чекати нема кого.
+                resume_session(&handle, false);
+            }
             Ok(())
         })
         .on_window_event(|window, event| match event {

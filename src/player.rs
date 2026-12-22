@@ -13,19 +13,21 @@ pub(crate) fn now_playing(shared: &Shared) -> NowPlaying {
     let pb = shared.playback.locked();
     let track = pb.current().cloned();
     let mut out = NowPlaying {
+        service: pb.service,
         index: pb.index,
         queue_len: pb.queue.len(),
         shuffle: pb.shuffle,
         repeat: pb.repeat.clone(),
         volume: pb.volume,
-        logged_in: engine.logged_in,
-        ready: engine.ready,
-        offline: shared.engine_down.load(Ordering::Relaxed),
+        logged_in: engine.logged_in && pb.service == Source::Youtube,
+        ready: engine.ready || pb.service == Source::Spotify,
+        offline: shared.engine_down.load(Ordering::Relaxed) && pb.service == Source::Youtube,
         paused: true,
         status: "idle".into(),
         ..Default::default()
     };
     if let Some(track) = track {
+        let engine = if track.is_spotify() { shared.spotify.locked().clone() } else { engine };
         let same = engine.video_id == track.video_id;
         out.duration = track.duration;
         if engine.ad {
@@ -90,6 +92,7 @@ pub(crate) fn emit_player(app: &AppHandle) {
             album: track.album_name(),
             cover: track.cover.clone(),
             video_id: track.video_id.clone(),
+            spotify: track.is_spotify(),
             started_at: discord::now_unix() - np.position.round() as i64,
             duration: np.duration.round() as i64,
             line,
@@ -100,6 +103,8 @@ pub(crate) fn emit_player(app: &AppHandle) {
     shared.discord.update(presence);
     #[cfg(windows)]
     taskbar::update(app, np.track.is_some(), np.paused, &np.status, np.position, np.duration);
+    #[cfg(windows)]
+    media::update(app);
     let _ = app.emit("player-state", &np);
     listen::on_player(app, &np);
     sync::on_player(app, &np);
@@ -135,15 +140,16 @@ pub(crate) fn load_current(app: &AppHandle) {
 pub(crate) fn load_track(app: &AppHandle, from: Option<(f64, bool)>) {
     let shared = app.state::<Shared>();
     let generation = shared.load_generation.fetch_add(1, Ordering::Relaxed) + 1;
-    let id = {
+    let current = {
         let mut pb = shared.playback.locked();
         pb.started = false;
         pb.loading = false;
-        pb.current().map(|t| t.video_id.clone())
+        pb.current().map(|t| (t.video_id.clone(), t.is_spotify()))
     };
-    let Some(id) = id else { return };
+    let Some((id, spotify)) = current else { return };
     // Гість «Слухати разом» грає рівно те, що хост (його Nota вже вибрала аудіоверсію): інша версія – інший таймінг.
-    if listen::is_guest(app) {
+    // У Spotify відеокліпів замість пісень немає, тож і аудіоверсію шукати нема чого.
+    if spotify || listen::is_guest(app) {
         start_track(app, from, None);
         return;
     }
@@ -186,7 +192,7 @@ async fn audio_version(app: &AppHandle, video_id: &str) -> Option<Track> {
 
 fn prefetch_audio_version(app: &AppHandle) {
     let shared = app.state::<Shared>();
-    let Some(id) = shared.playback.locked().upcoming().map(|t| t.video_id.clone()) else { return };
+    let Some(id) = shared.playback.locked().upcoming().filter(|t| !t.is_spotify()).map(|t| t.video_id.clone()) else { return };
     if shared.audio.locked().contains_key(&id) {
         return;
     }
@@ -225,8 +231,12 @@ fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Trac
     if !continued {
         record_listen(app, Some(track.clone()));
     }
-    fetch_rating(app, track.video_id.clone());
-    if engine_dormant() {
+    if !track.is_spotify() {
+        fetch_rating(app, track.video_id.clone());
+    }
+    if track.is_spotify() {
+        spotify::load(app, &track, from.map_or(0.0, |(start, _)| start));
+    } else if engine_dormant() {
         // Сторінка двигуна спить чи ще вантажиться: команда «load» їй не дійде. Трек чекає в `Resume`,
         // і `resume_session` увімкне його, щойно двигун звітує «готовий».
         let (start, paused) = from.unwrap_or((0.0, false));
@@ -247,7 +257,8 @@ fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Trac
         engine_cmd(app, "load", &load);
     }
 
-    let fresh = lyrics::Lyrics::with_status(&track.video_id, "loading");
+    // Тексти в Nota – з інших сервісів, а до Spotify їх додавати не можна (Developer Policy, III.5).
+    let fresh = lyrics::Lyrics::with_status(&track.video_id, if track.is_spotify() { "none" } else { "loading" });
     *shared.lyrics.locked() = fresh.clone();
     let _ = app.emit("lyrics", &fresh);
     request_lyrics(app, &track, track.duration);
@@ -264,13 +275,25 @@ pub(crate) fn stop_playback(app: &AppHandle) {
         pb.started = false;
         pb.loading = false;
     }
-    engine_cmd(app, "pause", &Value::Null);
+    source_cmd(app, "pause", 0.0);
     record_listen(app, None);
     emit_player(app);
 }
 
+/// Команда плеєру ввімкненого сервісу.
+fn source_cmd(app: &AppHandle, action: &str, value: f64) {
+    if service::is_spotify(&app.state::<Shared>()) {
+        spotify::control(app, action, value);
+    } else {
+        engine_cmd(app, action, &Value::from(value));
+    }
+}
+
 fn record_listen(app: &AppHandle, next: Option<Track>) {
     let shared = app.state::<Shared>();
+    // Рахувати прослуховування з даних Spotify заборонено (Developer Policy, III.13), а скроблінг у Last.fm
+    // Spotify веде сам: від нас вийшов би другий.
+    let next = next.filter(|track| !track.is_spotify());
     let started = next.clone();
     let done = {
         let mut session = shared.listening.locked();
@@ -371,7 +394,8 @@ pub(crate) fn advance(app: &AppHandle, auto: bool) {
     let shared = app.state::<Shared>();
     let (moved, last_id) = {
         let mut pb = shared.playback.locked();
-        let last = pb.current().map(|t| t.video_id.clone()).unwrap_or_default();
+        // Радіо будує YouTube Music зі свого треку: після Spotify черга просто закінчується.
+        let last = pb.current().filter(|t| !t.is_spotify()).map(|t| t.video_id.clone()).unwrap_or_default();
         (pb.go_next(auto), last)
     };
     if moved {
@@ -433,13 +457,15 @@ pub(crate) fn go_previous(app: &AppHandle) {
     }
 }
 
-/// Поки двигун спить, перемотування запам'ятовує позицію, з якої трек увімкнеться.
+/// Поки двигун спить (а трек Spotify ще не ввімкнено), перемотування запам'ятовує позицію, з якої трек увімкнеться.
 fn seek_to(app: &AppHandle, position: f64) {
-    if !engine_dormant() {
-        engine_cmd(app, "seek", &Value::from(position));
+    let shared = app.state::<Shared>();
+    let waiting = if service::is_spotify(&shared) { !shared.playback.locked().started } else { engine_dormant() };
+    if !waiting {
+        source_cmd(app, "seek", position);
         return;
     }
-    if let Some(resume) = app.state::<Shared>().resume.locked().as_mut().filter(|r| !r.sent) {
+    if let Some(resume) = shared.resume.locked().as_mut().filter(|r| !r.sent) {
         resume.start = position;
     }
     emit_player(app);
@@ -449,13 +475,14 @@ fn toggle_play(app: &AppHandle) {
     let shared = app.state::<Shared>();
     let (has_track, started) = {
         let pb = shared.playback.locked();
-        (pb.current().is_some(), pb.started)
+        // Плеєр Spotify вмикається секунду-дві: друге натискання за цей час – це пауза.
+        (pb.current().is_some(), pb.started || (pb.loading && pb.service == Source::Spotify))
     };
     if !has_track {
         return;
     }
     if started {
-        engine_cmd(app, "toggle", &Value::Null);
+        source_cmd(app, "toggle", 0.0);
     } else if !resume_session(app, true) {
         load_current(app);
     }
@@ -464,7 +491,8 @@ fn toggle_play(app: &AppHandle) {
 pub(crate) fn resume_session(app: &AppHandle, play: bool) -> bool {
     let shared = app.state::<Shared>();
     let current = shared.playback.locked().current().map(|t| t.video_id.clone());
-    let ready = shared.engine.locked().ready && !engine_dormant();
+    let spotify = service::is_spotify(&shared);
+    let ready = spotify || (shared.engine.locked().ready && !engine_dormant());
     let from = {
         let mut slot = shared.resume.locked();
         let Some(resume) = slot.as_mut().filter(|r| Some(&r.video_id) == current.as_ref()) else {
@@ -473,7 +501,8 @@ pub(crate) fn resume_session(app: &AppHandle, play: bool) -> bool {
         if play {
             resume.paused = false;
         }
-        if !ready || (resume.sent && !play) {
+        // Плеєр Spotify не вміє завантажити трек на паузі: він чекає тут, поки його не ввімкнуть.
+        if !ready || (resume.sent && !play) || (spotify && resume.paused) {
             None
         } else {
             resume.sent = true;
@@ -493,9 +522,19 @@ pub(crate) fn save_session(app: &AppHandle, force: bool) {
     write_session(app, force, false);
 }
 
+/// Стирає збережену чергу сервісу; запис, який ще чекає у фоні, її не поверне.
+pub(crate) fn forget_session(app: &AppHandle, service: Source) {
+    let shared = app.state::<Shared>();
+    let Some(path) = &shared.session else { return };
+    let mut written = shared.session_written.locked();
+    let seq = shared.session_seq.fetch_add(1, Ordering::Relaxed) + 1;
+    *written = (seq, seq);
+    session::forget(&session::path(path, service));
+}
+
 /// Черга й індекс ідуть у session.json лише після зміни; позиція – у маленький position.json.
 /// Пише фоновий потік; `now` – на виході, коли чекати нема коли.
-fn write_session(app: &AppHandle, force: bool, now: bool) {
+pub(crate) fn write_session(app: &AppHandle, force: bool, now: bool) {
     let shared = app.state::<Shared>();
     let Some(path) = shared.session.clone() else { return };
     let pending = shared.resume.locked().as_ref().map(|r| (r.video_id.clone(), r.start));
@@ -513,8 +552,13 @@ fn write_session(app: &AppHandle, force: bool, now: bool) {
     if !force && mark.at.is_some_and(|at| at.elapsed() < SESSION_EVERY) {
         return;
     }
+    let path = session::path(&path, np.service);
     let saved = {
         let pb = shared.playback.locked();
+        // Поки ми збирали стан, сервіс перемкнули: чергу нового не можна записати у файл старого.
+        if pb.service != np.service {
+            return;
+        }
         let key = (pb.revision, pb.index);
         (now || mark.queue != Some(key)).then(|| {
             mark.queue = Some(key);
@@ -567,8 +611,9 @@ pub(crate) fn restore_session(
     history: &stats::History,
 ) -> (Playback, stats::Session, Option<Resume>) {
     let mut playback = Playback::new(cfg.volume, cfg.shuffle, &cfg.repeat);
+    playback.service = cfg.service;
     let mut listening = stats::Session::default();
-    let saved = path.map(session::load).unwrap_or_default();
+    let saved = path.map(|path| session::load(&session::path(path, cfg.service))).unwrap_or_default();
     if let (Some(track), Some(listen)) = (saved.current(), saved.listen.as_ref()) {
         if listen.video_id == track.video_id {
             listening.resume(track.clone(), listen.at, listen.seconds);
@@ -623,19 +668,20 @@ pub(crate) fn do_control(app: &AppHandle, action: &str, value: Option<f64>) {
     if action != "volume" && listen::is_guest(app) {
         return;
     }
+    let spotify = service::is_spotify(&shared);
     // Дія відтворення будить приспаний двигун (пульт, Krai, трей, гарячі клавіші, медіаклавіші).
-    if matches!(action, "toggle" | "next" | "previous" | "seek") {
+    if !spotify && matches!(action, "toggle" | "next" | "previous" | "seek") {
         wake_engine(app);
     }
     match action {
         "toggle" => toggle_play(app),
-        "pause" if engine_dormant() => {
+        "pause" if !spotify && engine_dormant() => {
             if let Some(resume) = shared.resume.locked().as_mut() {
                 resume.paused = true;
             }
             emit_player(app);
         }
-        "pause" => engine_cmd(app, "pause", &Value::Null),
+        "pause" => source_cmd(app, "pause", 0.0),
         "next" => advance(app, false),
         "previous" => go_previous(app),
         "seek" => {
@@ -647,6 +693,9 @@ pub(crate) fn do_control(app: &AppHandle, action: &str, value: Option<f64>) {
             let volume = value.unwrap_or(100.0).clamp(0.0, 100.0).round() as u32;
             shared.playback.locked().volume = volume;
             engine_cmd(app, "volume", &Value::from(volume));
+            if spotify {
+                spotify::control(app, "volume", f64::from(volume));
+            }
             save_prefs_later(app);
             emit_player(app);
         }
@@ -677,7 +726,7 @@ pub(crate) fn do_control(app: &AppHandle, action: &str, value: Option<f64>) {
 }
 
 pub(crate) fn request_lyrics(app: &AppHandle, track: &Track, duration: f64) {
-    if duration < 1.0 {
+    if duration < 1.0 || track.is_spotify() {
         return;
     }
     let shared = app.state::<Shared>();

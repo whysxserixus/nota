@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-spotify-library"
+description = "Enables the spotify_library command without any pre-configured scope."
+commands.allow = ["spotify_library"]
+
+[[permission]]
+identifier = "deny-spotify-library"
+description = "Denies the spotify_library command without any pre-configured scope."
+commands.deny = ["spotify_library"]

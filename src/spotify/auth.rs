@@ -17,8 +17,19 @@ const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 pub(super) const REDIRECT_URI: &str = "http://127.0.0.1:8898/callback";
 const REDIRECT_PORT: u16 = 8898;
 const REDIRECT_PATH: &str = "/callback";
-/// Лише читання: власні плейлисти (зокрема приватні й спільні) та улюблені треки.
-const SCOPES: &str = "playlist-read-private playlist-read-collaborative user-library-read";
+/// Для імпорту – лише читання: власні плейлисти (зокрема приватні й спільні) та улюблені треки.
+const READ: &str = "playlist-read-private playlist-read-collaborative user-library-read";
+/// Для режиму Spotify – ще головна сторінка, підписки на артистів і звук (профіль вимагає сам Web Playback SDK).
+const LISTEN: &str = "user-top-read user-read-recently-played user-follow-read streaming user-read-email user-read-private user-modify-playback-state";
+
+fn scopes(listen: bool) -> String {
+    if listen { format!("{READ} {LISTEN}") } else { READ.to_string() }
+}
+
+/// Чи вистачає виданих прав на режим Spotify.
+pub(super) fn can_listen(granted: &str) -> bool {
+    LISTEN.split(' ').all(|need| granted.split_whitespace().any(|have| have == need))
+}
 const WAIT: Duration = Duration::from_secs(300);
 /// Оновлюємо токен трохи раніше, ніж він згорить.
 const MARGIN: i64 = 60;
@@ -56,13 +67,13 @@ fn pkce() -> Pkce {
     Pkce { challenge: challenge(&verifier), verifier }
 }
 
-fn authorize_url(client_id: &str, redirect: &str, state: &str, challenge: &str) -> String {
+fn authorize_url(client_id: &str, redirect: &str, scope: &str, state: &str, challenge: &str) -> String {
     let mut url = reqwest::Url::parse(&host(AUTH_URL, "/authorize")).expect("AUTH_URL");
     url.query_pairs_mut()
         .append_pair("client_id", client_id)
         .append_pair("response_type", "code")
         .append_pair("redirect_uri", redirect)
-        .append_pair("scope", SCOPES)
+        .append_pair("scope", scope)
         .append_pair("state", state)
         .append_pair("code_challenge_method", "S256")
         .append_pair("code_challenge", challenge);
@@ -176,6 +187,9 @@ struct Tokens {
     #[serde(default)]
     refresh_token: Option<String>,
     expires_in: i64,
+    /// Нема поля – видано все, що просили.
+    #[serde(default)]
+    scope: Option<String>,
 }
 
 /// Що означає відмова адреси токенів. Лише `invalid_grant` на оновленні закінчує сеанс; збій мережі,
@@ -204,10 +218,11 @@ async fn token_request(http: &reqwest::Client, form: &[(&str, &str)], refreshing
 }
 
 /// Веде користувача на сторінку Spotify й чекає, поки браузер повернеться. Нічого не зберігає.
-pub(super) async fn sign_in(http: &reqwest::Client, client_id: &str, cancel: oneshot::Receiver<()>, open: impl FnOnce(&str)) -> Result<Session, Fault> {
+pub(super) async fn sign_in(http: &reqwest::Client, client_id: &str, listen: bool, cancel: oneshot::Receiver<()>, open: impl FnOnce(&str)) -> Result<Session, Fault> {
     let (listener, redirect) = listener().await?;
     let (pkce, state) = (pkce(), random_text::<24>());
-    open(&authorize_url(client_id, &redirect, &state, &pkce.challenge));
+    let scope = scopes(listen);
+    open(&authorize_url(client_id, &redirect, &scope, &state, &pkce.challenge));
     let code = wait_for_code(listener, state, cancel, WAIT).await?;
     let form = [
         ("grant_type", "authorization_code"),
@@ -223,6 +238,7 @@ pub(super) async fn sign_in(http: &reqwest::Client, client_id: &str, cancel: one
         stored: store::Stored {
             client_id: client_id.to_string(),
             refresh: tokens.refresh_token.ok_or(Fault::Refused)?,
+            scope: tokens.scope.unwrap_or(scope),
             user: String::new(),
             name: String::new(),
         },
@@ -264,6 +280,9 @@ pub(super) async fn access_token(app: &AppHandle, rejected: Option<&str>) -> Res
             drop(slot);
             let _ = store::clear(store::TARGET);
             super::signed_out(app);
+            if service::is_spotify(&app.state::<Shared>()) {
+                let _ = app.emit("spotify-error", Fault::Expired.to_string());
+            }
             Err(Fault::Expired)
         }
         Err(fault) => Err(fault),
@@ -275,7 +294,7 @@ mod tests {
     use super::*;
 
     fn session(access: &str, expires_at: i64) -> Session {
-        let stored = store::Stored { client_id: String::new(), refresh: String::new(), user: String::new(), name: String::new() };
+        let stored = store::Stored { client_id: String::new(), refresh: String::new(), scope: String::new(), user: String::new(), name: String::new() };
         Session { access: access.into(), expires_at, stored }
     }
 
@@ -291,13 +310,21 @@ mod tests {
     #[test]
     fn authorize_url_hides_the_verifier() {
         let pkce = pkce();
-        let url = reqwest::Url::parse(&authorize_url("abc", REDIRECT_URI, "s t&1", &pkce.challenge)).unwrap();
+        let url = reqwest::Url::parse(&authorize_url("abc", REDIRECT_URI, READ, "s t&1", &pkce.challenge)).unwrap();
         let get = |name: &str| url.query_pairs().find(|(k, _)| k == name).unwrap().1.into_owned();
         assert_eq!(get("redirect_uri"), REDIRECT_URI);
         assert_eq!(get("state"), "s t&1");
         assert_eq!(get("code_challenge"), pkce.challenge);
-        assert_eq!(get("scope"), SCOPES);
+        assert_eq!(get("scope"), READ);
         assert!(!url.as_str().contains(&pkce.verifier));
+    }
+
+    #[test]
+    fn import_asks_only_to_read() {
+        assert!(!can_listen(&scopes(false)) && can_listen(&scopes(true)));
+        assert!(!scopes(false).contains("modify") && !scopes(false).contains("streaming"));
+        assert!(scopes(true).starts_with(&scopes(false)));
+        assert!(!can_listen(""));
     }
 
     #[test]

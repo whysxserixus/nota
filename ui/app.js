@@ -71,7 +71,7 @@ for (const id of ["pb-title", "now-title"]) {
 // а якщо й там нема – відкриваємо пошук за іменем.
 async function openTrackArtist(track) {
   let artist = (track.artists || []).find((a) => a.id);
-  if (!artist && track.album && track.album.id) {
+  if (!artist && !onSpotify() && track.album && track.album.id) {
     try {
       const data = await yt("page", track.album.id);
       artist = ((data.header && data.header.artists) || []).find((a) => a.id);
@@ -243,7 +243,14 @@ i18n.onChange(() => {
   if (privacyState) renderPrivacy(privacyState);
   renderLastfm($("lastfm-button").dataset.user || "");
   if (isOpen($("settings-dialog"))) loadSettings();
+  paintServiceSwitch();
+  paintSpotify();
   refresh();
 });
 
-navigate({ name: "home" });
+invoke("service_get")
+  .catch(() => "youtube")
+  .then((now) => {
+    applyService(now, { silent: true });
+    if (historyIndex < 0) navigate({ name: "home" });
+  });

@@ -501,8 +501,14 @@ pub(crate) fn mini_hides_main_set(app: AppHandle, shared: State<'_, Shared>, on:
 }
 
 pub(crate) fn build_engine_window(app: &AppHandle, cfg: &config::Config) -> tauri::Result<()> {
-    let url = engine_home();
-    let host = url.host_str().unwrap_or("music.youtube.com").to_string();
+    let home = engine_home();
+    let host = home.host_str().unwrap_or("music.youtube.com").to_string();
+    let url = if cfg.service == Source::Spotify {
+        start_asleep();
+        "about:blank".parse().expect("about:blank")
+    } else {
+        home
+    };
 
     let mut builder = WebviewWindowBuilder::new(app, "engine", WebviewUrl::External(url))
         .title(tr("Nota – вхід у YouTube Music"))
@@ -523,6 +529,9 @@ pub(crate) fn build_engine_window(app: &AppHandle, cfg: &config::Config) -> taur
 
 /// Показує вікно двигуна (вхід в акаунт) – зі сторінкою як є: картинки й шрифти потрібні людині.
 pub(crate) fn show_engine(engine: &WebviewWindow) {
+    if service::is_spotify(&engine.state::<Shared>()) {
+        return;
+    }
     ENGINE_TRIM.store(false, Ordering::Relaxed);
     wake_engine(engine.app_handle());
     let _ = engine.show();
@@ -623,7 +632,9 @@ pub(crate) fn tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<taur
     let toggle = MenuItemBuilder::with_id("toggle", tr("Пауза / відтворення")).build(app)?;
     let next = MenuItemBuilder::with_id("next", tr("Наступний трек")).build(app)?;
     let previous = MenuItemBuilder::with_id("previous", tr("Попередній трек")).build(app)?;
-    let engine = MenuItemBuilder::with_id("engine", tr("Вікно YouTube Music (вхід в акаунт)")).build(app)?;
+    let engine = MenuItemBuilder::with_id("engine", tr("Вікно YouTube Music (вхід в акаунт)"))
+        .enabled(!service::is_spotify(&app.state::<Shared>()))
+        .build(app)?;
     let log = MenuItemBuilder::with_id("log", tr("Відкрити журнал")).build(app)?;
     let quit = MenuItemBuilder::with_id("quit", tr("Вийти")).build(app)?;
     MenuBuilder::new(app)
@@ -644,6 +655,17 @@ fn open_log() {
     }
     #[cfg(windows)]
     let _ = std::process::Command::new("explorer").arg(path).spawn();
+}
+
+/// Меню трея під поточну мову й сервіс.
+pub(crate) fn refresh_tray(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id("nota-tray") else { return };
+    match tray_menu(app) {
+        Ok(menu) => {
+            let _ = tray.set_menu(Some(menu));
+        }
+        Err(err) => log::warn!("меню трея: {err}"),
+    }
 }
 
 pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {

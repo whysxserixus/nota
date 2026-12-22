@@ -10,9 +10,26 @@ pub struct Ref {
     pub id: String,
 }
 
+/// Звідки трек. Нема поля (старі session.json, history.jsonl, телефони) або значення незнайоме – YouTube Music.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase", from = "String")]
+pub enum Source {
+    #[default]
+    Youtube,
+    Spotify,
+}
+
+impl From<String> for Source {
+    fn from(name: String) -> Self {
+        if name == "spotify" { Self::Spotify } else { Self::Youtube }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Track {
+    pub source: Source,
+    /// id у своєму джерелі: відео YouTube або трек Spotify.
     pub video_id: String,
     pub title: String,
     pub artist: String,
@@ -27,6 +44,11 @@ pub fn valid_video_id(id: &str) -> bool {
     id.len() <= 20 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// id Spotify – рівно 22 символи base62, тож із YouTube (11) не сплутати.
+pub fn valid_spotify_id(id: &str) -> bool {
+    id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
 fn clip(text: &mut String, max: usize) {
     if text.chars().count() > max {
         *text = text.chars().take(max).collect();
@@ -34,12 +56,20 @@ fn clip(text: &mut String, max: usize) {
 }
 
 impl Track {
+    pub fn is_spotify(&self) -> bool {
+        self.source == Source::Spotify
+    }
+
     pub fn album_name(&self) -> String {
         self.album.as_ref().map(|a| a.name.clone()).unwrap_or_default()
     }
 
     fn sanitized(mut self) -> Option<Self> {
-        if self.video_id.is_empty() || !valid_video_id(&self.video_id) || self.title.trim().is_empty() {
+        let known = match self.source {
+            Source::Youtube => !self.video_id.is_empty() && valid_video_id(&self.video_id),
+            Source::Spotify => valid_spotify_id(&self.video_id),
+        };
+        if !known || self.title.trim().is_empty() {
             return None;
         }
         clip(&mut self.title, 300);
@@ -66,11 +96,14 @@ impl Track {
     }
 }
 
-fn clean(tracks: Vec<Track>) -> Vec<Track> {
-    tracks.into_iter().filter_map(Track::sanitized).collect()
+/// Черга належить одному сервісу: чужі треки сюди не потрапляють.
+fn clean(tracks: Vec<Track>, service: Source) -> Vec<Track> {
+    tracks.into_iter().filter(|t| t.source == service).filter_map(Track::sanitized).collect()
 }
 
 pub struct Playback {
+    /// Який сервіс зараз увімкнено; `queue` – його черга.
+    pub service: Source,
     pub queue: Vec<Track>,
     pub index: Option<usize>,
     pub history: Vec<usize>,
@@ -95,6 +128,7 @@ impl Playback {
             .unwrap_or(0x9E37_79B9_7F4A_7C15)
             | 1;
         Self {
+            service: Source::default(),
             queue: Vec::new(),
             index: None,
             history: Vec::new(),
@@ -148,7 +182,7 @@ impl Playback {
     }
 
     pub fn replace(&mut self, tracks: Vec<Track>, start: usize) -> bool {
-        let mut tracks = clean(tracks);
+        let mut tracks = clean(tracks, self.service);
         tracks.truncate(QUEUE_LIMIT);
         if tracks.is_empty() {
             return false;
@@ -167,7 +201,7 @@ impl Playback {
 
     /// Додає скільки влазить до `QUEUE_LIMIT`; повертає кількість доданих.
     pub fn add(&mut self, tracks: Vec<Track>, next: bool) -> usize {
-        let mut tracks = clean(tracks);
+        let mut tracks = clean(tracks, self.service);
         tracks.truncate(QUEUE_LIMIT.saturating_sub(self.queue.len()));
         let count = tracks.len();
         if count == 0 {
@@ -195,7 +229,7 @@ impl Playback {
     /// Нові для черги треки (без повторів), скільки влазить до `QUEUE_LIMIT`.
     fn fresh(&self, tracks: Vec<Track>) -> Vec<Track> {
         let known: std::collections::HashSet<&str> = self.queue.iter().map(|t| t.video_id.as_str()).collect();
-        clean(tracks)
+        clean(tracks, self.service)
             .into_iter()
             .filter(|t| !known.contains(t.video_id.as_str()))
             .take(QUEUE_LIMIT.saturating_sub(self.queue.len()))
@@ -281,6 +315,21 @@ impl Playback {
             }
             _ => false,
         }
+    }
+
+    /// Інший сервіс – інша черга: від попередньої лишаються тільки гучність, повтор і перемішування.
+    pub fn switch(&mut self, service: Source, tracks: Vec<Track>, index: usize) {
+        self.service = service;
+        self.queue.clear();
+        self.index = None;
+        self.history.clear();
+        self.started = false;
+        self.loading = false;
+        self.failed.clear();
+        self.errors = 0;
+        self.radio_pending = false;
+        self.revision += 1;
+        self.replace(tracks, index);
     }
 
     pub fn move_track(&mut self, from: usize, to: usize) -> bool {
@@ -509,6 +558,51 @@ mod tests {
         };
         assert!(!pb.replace(vec![bad, Track::default()], 0));
         assert!(pb.current().is_none());
+    }
+
+    const SPOTIFY_ID: &str = "4iV5W9uYEdYUVa79Axb7Rh";
+
+    fn spotify() -> Track {
+        Track { source: Source::Spotify, ..track(SPOTIFY_ID) }
+    }
+
+    #[test]
+    fn queue_takes_only_its_service() {
+        let mut pb = Playback::new(100, false, "off");
+        assert!(!pb.replace(vec![spotify()], 0));
+        assert!(pb.replace(vec![track("a"), spotify()], 1));
+        assert_eq!((pb.queue.len(), current(&pb)), (1, "a"));
+        assert_eq!(pb.add(vec![spotify()], true), 0);
+        pb.switch(Source::Spotify, vec![spotify(), track("b")], 0);
+        assert_eq!((pb.queue.len(), current(&pb)), (1, SPOTIFY_ID));
+        assert_eq!(pb.add(vec![track("b")], false), 0);
+        // id мусить підходити своєму сервісу.
+        assert!(!pb.replace(vec![Track { source: Source::Spotify, ..track("dQw4w9WgXcQ") }], 0));
+    }
+
+    #[test]
+    fn switching_forgets_the_old_queue_but_not_the_controls() {
+        let mut pb = playback(&["a", "b", "c"], 0);
+        pb.volume = 30;
+        pb.repeat = "all".into();
+        assert!(pb.jump(2));
+        pb.started = true;
+        let before = pb.revision;
+        pb.switch(Source::Spotify, Vec::new(), 0);
+        assert!(pb.current().is_none() && pb.history.is_empty() && !pb.started && pb.revision > before);
+        assert_eq!((pb.volume, pb.repeat.as_str()), (30, "all"));
+        pb.switch(Source::Youtube, vec![track("a"), track("b")], 1);
+        assert_eq!(current(&pb), "b");
+    }
+
+    #[test]
+    fn source_is_explicit_and_defaults_to_youtube() {
+        let parse = |raw: &str| serde_json::from_str::<Track>(raw).unwrap().source;
+        assert_eq!(parse(r#"{"videoId":"a","title":"A"}"#), Source::Youtube);
+        assert_eq!(parse(r#"{"videoId":"a","title":"A","source":"tidal"}"#), Source::Youtube);
+        assert_eq!(parse(r#"{"videoId":"a","title":"A","source":"spotify"}"#), Source::Spotify);
+        assert_eq!(serde_json::to_value(track("a")).unwrap()["source"], "youtube");
+        assert_eq!(serde_json::to_value(spotify()).unwrap()["source"], "spotify");
     }
 
     #[test]

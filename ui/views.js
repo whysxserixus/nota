@@ -45,9 +45,12 @@ async function render(route) {
   view.scrollTop = 0;
   view.replaceChildren(loadingBox());
   try {
-    const nodes = await VIEWS[route.name](route);
+    const nodes = await (onSpotify() ? SPOTIFY_VIEWS : VIEWS)[route.name](route);
     if (token !== renderToken) return;
+    // У вузькому вікні й на телефоні бічної панелі нема: перемикач сервісу стоїть угорі головної.
+    if (route.name === "home") nodes.unshift(h("div", { class: "service-switch home-switch", role: "radiogroup", "aria-label": t("Сервіс"), "data-service-switch": "" }));
     view.replaceChildren(...nodes);
+    if (route.name === "home") paintServiceSwitch();
     replay(view, "entering");
     markCurrent();
   } catch (error) {

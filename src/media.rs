@@ -1,6 +1,6 @@
-//! Медіаклавіші, поки двигун спить. Разом зі сторінкою YouTube Music вивантажується і її медіасесія,
-//! тож ⏯ ⏭ ⏮ на клавіатурі (і в панелі гучності Windows) ловить тимчасова сесія SMTC головного вікна.
-//! Двигун прокидається – сесію знімаємо, далі знову працює сесія сторінки.
+//! Медіаклавіші, коли своєї медіасесії нема в кого взяти: двигун спить (разом зі сторінкою YouTube Music
+//! вивантажується і її сесія) або грає Spotify (плеєр SDK не знає черги Nota). Тоді ⏯ ⏭ ⏮ на клавіатурі
+//! (і в панелі гучності Windows) ловить сесія SMTC головного вікна. Далі знову працює сесія сторінки.
 
 use crate::*;
 use ::windows::{
@@ -13,67 +13,96 @@ use ::windows::{
     Win32::{Foundation::HWND, System::WinRT::ISystemMediaTransportControlsInterop},
 };
 
-/// Сесія й підписка на кнопки (щоб зняти її, коли двигун прокинеться).
+/// Що показує сесія.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Show {
+    title: String,
+    artist: String,
+    playing: bool,
+}
+
+static WANTED: Mutex<Option<Show>> = Mutex::new(None);
+/// Сесія й підписка на кнопки (щоб зняти її, коли стане не потрібна).
 static SESSION: Mutex<Option<(SystemMediaTransportControls, i64)>> = Mutex::new(None);
 
-pub(crate) fn start(app: &AppHandle, track: Option<&Track>) {
-    let Some(main) = app.get_webview_window("main") else { return };
-    let Ok(hwnd) = main.hwnd() else { return };
+fn wanted(app: &AppHandle) -> Option<Show> {
+    let shared = app.state::<Shared>();
+    let pb = shared.playback.locked();
+    let track = pb.current();
+    let spotify = pb.service == Source::Spotify;
+    (spotify || engine_asleep()).then(|| Show {
+        title: track.map(|t| t.title.clone()).unwrap_or_default(),
+        artist: track.map(|t| t.artist.clone()).unwrap_or_default(),
+        playing: spotify && (pb.loading || matches!(shared.spotify.locked().status.as_str(), "playing" | "buffering")),
+    })
+}
+
+/// Відкриває, оновлює або знімає сесію. Кличеться на кожну зміну стану, тож без змін виходить одразу.
+pub(crate) fn update(app: &AppHandle) {
+    let next = wanted(app);
+    if std::mem::replace(&mut *WANTED.locked(), next.clone()) == next {
+        return;
+    }
+    let Some(hwnd) = app.get_webview_window("main").and_then(|main| main.hwnd().ok()) else { return };
     // HWND не Send: у потік вікна передаємо число.
     let hwnd = hwnd.0 as isize;
-    let (title, artist) = track.map(|t| (t.title.clone(), t.artist.clone())).unwrap_or_default();
     let handle = app.clone();
-    let _ = main.run_on_main_thread(move || {
-        // Двигун міг прокинутися, поки виклик чекав своєї черги: тоді сесія сторінки вже своя.
-        if !engine_asleep() {
-            return;
-        }
-        if let Err(err) = open(&handle, HWND(hwnd as _), &title, &artist) {
-            log::warn!("медіаклавіші на час сну двигуна: {err}");
+    let _ = app.run_on_main_thread(move || {
+        // Поки виклик чекав своєї черги, бажане могло змінитись: беремо останнє.
+        let result = match WANTED.locked().clone() {
+            Some(show) => open(&handle, HWND(hwnd as _), &show),
+            None => {
+                close();
+                Ok(())
+            }
+        };
+        if let Err(err) = result {
+            log::warn!("медіаклавіші Nota: {err}");
         }
     });
 }
 
-fn open(app: &AppHandle, hwnd: HWND, title: &str, artist: &str) -> ::windows::core::Result<()> {
-    let interop = factory::<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>()?;
-    let controls: SystemMediaTransportControls = unsafe { interop.GetForWindow(hwnd)? };
-    controls.SetIsPlayEnabled(true)?;
-    controls.SetIsPauseEnabled(true)?;
-    controls.SetIsNextEnabled(true)?;
-    controls.SetIsPreviousEnabled(true)?;
-    controls.SetPlaybackStatus(MediaPlaybackStatus::Paused)?;
+fn open(app: &AppHandle, hwnd: HWND, show: &Show) -> ::windows::core::Result<()> {
+    let mut session = SESSION.locked();
+    let controls = match &*session {
+        Some((controls, _)) => controls.clone(),
+        None => {
+            let interop = factory::<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>()?;
+            let controls: SystemMediaTransportControls = unsafe { interop.GetForWindow(hwnd)? };
+            controls.SetIsPlayEnabled(true)?;
+            controls.SetIsPauseEnabled(true)?;
+            controls.SetIsNextEnabled(true)?;
+            controls.SetIsPreviousEnabled(true)?;
+            let handle = app.clone();
+            let token = controls.ButtonPressed(&TypedEventHandler::new(
+                move |_, args: Ref<SystemMediaTransportControlsButtonPressedEventArgs>| {
+                    let action = match args.ok()?.Button()? {
+                        SystemMediaTransportControlsButton::Play | SystemMediaTransportControlsButton::Pause => "toggle",
+                        SystemMediaTransportControlsButton::Next => "next",
+                        SystemMediaTransportControlsButton::Previous => "previous",
+                        _ => return Ok(()),
+                    };
+                    do_control(&handle, action, None);
+                    Ok(())
+                },
+            ))?;
+            controls.SetIsEnabled(true)?;
+            *session = Some((controls.clone(), token));
+            controls
+        }
+    };
+    controls.SetPlaybackStatus(if show.playing { MediaPlaybackStatus::Playing } else { MediaPlaybackStatus::Paused })?;
     let display = controls.DisplayUpdater()?;
     display.SetType(MediaPlaybackType::Music)?;
     let music = display.MusicProperties()?;
-    music.SetTitle(&HSTRING::from(title))?;
-    music.SetArtist(&HSTRING::from(artist))?;
-    display.Update()?;
-    let handle = app.clone();
-    let token = controls.ButtonPressed(&TypedEventHandler::new(
-        move |_, args: Ref<SystemMediaTransportControlsButtonPressedEventArgs>| {
-            let action = match args.ok()?.Button()? {
-                SystemMediaTransportControlsButton::Play | SystemMediaTransportControlsButton::Pause => "toggle",
-                SystemMediaTransportControlsButton::Next => "next",
-                SystemMediaTransportControlsButton::Previous => "previous",
-                _ => return Ok(()),
-            };
-            do_control(&handle, action, None);
-            Ok(())
-        },
-    ))?;
-    controls.SetIsEnabled(true)?;
-    if let Some((old, token)) = SESSION.locked().replace((controls, token)) {
-        close(&old, token);
+    music.SetTitle(&HSTRING::from(&show.title))?;
+    music.SetArtist(&HSTRING::from(&show.artist))?;
+    display.Update()
+}
+
+fn close() {
+    if let Some((controls, token)) = SESSION.locked().take() {
+        let _ = controls.RemoveButtonPressed(token);
+        let _ = controls.SetIsEnabled(false);
     }
-    Ok(())
-}
-
-pub(crate) fn stop(app: &AppHandle) {
-    let Some((controls, token)) = SESSION.locked().take() else { return };
-    let _ = app.run_on_main_thread(move || close(&controls, token));
-}
-
-fn close(controls: &SystemMediaTransportControls, token: i64) {
-    let _ = controls.RemoveButtonPressed(token);
-    let _ = controls.SetIsEnabled(false);
 }

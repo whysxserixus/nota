@@ -49,7 +49,7 @@ async function loadStats() {
   const id = currentId();
   if ($("now").hidden || id === statsFor) return;
   statsFor = id;
-  if (!id) return paintStats(null);
+  if (!id || onSpotify()) return paintStats(null);
   if (!statsCache.has(id)) paintStats("loading");
   try {
     const data = await statsOf(id);
@@ -190,7 +190,7 @@ function renderLyrics() {
     return;
   }
   box.classList.add("message");
-  box.textContent = lyricMessage(player.track ? lyrics.status : "idle");
+  box.textContent = onSpotify() ? t("Тексти зі Spotify не показуються: його правила не дозволяють брати їх з інших сервісів") : lyricMessage(player.track ? lyrics.status : "idle");
 }
 
 function appendLyricsSource(box) {

@@ -1,6 +1,12 @@
 "use strict";
 
-const openSong = (track) => navigate({ name: "song", track });
+// У Spotify сторінки пісні нема – є її альбом.
+const openSong = (track) => {
+  if (!onSpotify()) return navigate({ name: "song", track });
+  if (track.album && track.album.id) navigate({ name: "page", id: track.album.id, kind: "album" });
+  else openSpotify(`spotify:track:${track.videoId}`);
+};
+const songHint = () => (onSpotify() ? t("Відкрити альбом") : t("Сторінка пісні"));
 
 function artistLinks(track) {
   const nodes = [];
@@ -54,7 +60,7 @@ function trackRow(track, list, index, { numbered = false, radio = false } = {}) 
         h("span", {
           class: "link",
           text: track.title,
-          title: t("Сторінка пісні"),
+          title: songHint(),
           onclick: (event) => {
             event.stopPropagation();
             openSong(track);
@@ -107,19 +113,33 @@ function trackRow(track, list, index, { numbered = false, radio = false } = {}) 
         },
         icon("queue"),
       ),
-      h(
-        "button",
-        {
-          class: "icon-btn track-playlist",
-          title: t("Додати в плейлист"),
-          "aria-label": t("Додати в плейлист"),
-          onclick: (event) => {
-            event.stopPropagation();
-            openPlaylists(track);
-          },
-        },
-        icon("playlistAdd"),
-      ),
+      onSpotify()
+        ? h(
+            "button",
+            {
+              class: "icon-btn track-playlist spotify-mark",
+              title: t("Відкрити в Spotify"),
+              "aria-label": t("Відкрити в Spotify"),
+              onclick: (event) => {
+                event.stopPropagation();
+                openSpotify(`spotify:track:${track.videoId}`);
+              },
+            },
+            h("img", { src: "spotify-icon.svg", alt: "" }),
+          )
+        : h(
+            "button",
+            {
+              class: "icon-btn track-playlist",
+              title: t("Додати в плейлист"),
+              "aria-label": t("Додати в плейлист"),
+              onclick: (event) => {
+                event.stopPropagation();
+                openPlaylists(track);
+              },
+            },
+            icon("playlistAdd"),
+          ),
     ),
     h("div", { class: "track-time", text: track.duration ? formatTime(track.duration) : "" }),
   );
@@ -134,7 +154,10 @@ function trackList(tracks, options) {
 function card(item, siblings) {
   const isTrack = item.type === "track";
   const open = () => {
-    if (isTrack) playRadio(item);
+    if (isTrack && item.unavailable) toast(t("Цей трек зараз недоступний"));
+    // Радіо у Spotify нема: далі грає решта полиці.
+    else if (isTrack && onSpotify()) playTracks(siblings, siblings.indexOf(item));
+    else if (isTrack) playRadio(item);
     else navigate({ name: "page", id: item.browseId, kind: item.type });
   };
   const playButton = h(
@@ -165,11 +188,11 @@ function card(item, siblings) {
         if (event.key === "Enter") open();
       },
     },
-    h("span", { class: "card-art" }, image(item.cover, 360), item.type === "artist" ? null : playButton),
+    h("span", { class: "card-art" }, image(item.cover, 360), item.type === "artist" || onSpotify() ? null : playButton),
     h("span", {
       class: "card-title" + (isTrack ? " link" : ""),
       text: item.title,
-      title: isTrack ? t("Сторінка пісні") : item.title,
+      title: isTrack ? songHint() : item.title,
       onclick: isTrack
         ? (event) => {
             event.stopPropagation();

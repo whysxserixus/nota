@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-spotify-page"
+description = "Enables the spotify_page command without any pre-configured scope."
+commands.allow = ["spotify_page"]
+
+[[permission]]
+identifier = "deny-spotify-page"
+description = "Denies the spotify_page command without any pre-configured scope."
+commands.deny = ["spotify_page"]

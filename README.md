@@ -38,6 +38,7 @@ Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The inte
 - **Home** – YouTube Music shelves and moods, Quick picks, new releases from your most played artists and mixes built from your own history ("Mix of the day", "Discover", "Haven't heard in a while").
 - **Library** – playlists, liked songs, albums, artists, subscriptions, history; like / dislike, add to playlist, save albums and playlists.
 - **Playlist import** – bring a playlist into YouTube Music from a CSV file (Exportify or any table with title and artist) or from your own Spotify playlists and liked songs. Nota finds each song, shows what is certain, doubtful or missing, and creates a private playlist only after you confirm.
+- **Spotify mode** – switch the whole app to Spotify and back; the two services never run together, and each keeps its own queue, track and page. Playback uses the official Web Playback SDK and needs Spotify Premium; without it you can browse, and Play opens the track in the Spotify app. Lyrics, crossfade, sound effects, radio, Listen along, party and stats are off in this mode.
 - **Mini player** on top of other windows, **global hotkeys**, media keys, ⏮ ⏯ ⏭ buttons and track progress on the Windows taskbar icon.
 - **Built-in updates**: Nota checks GitHub Releases at startup and every 6 hours, and installs a new version with one click (it downloads the release, replaces `Nota.exe` and restarts; a `Nota-mobile.apk` next to it is updated too).
 - **Sound** – natural (cubic) volume curve, crossfade, volume levelling and an equalizer.
@@ -58,6 +59,7 @@ nota/
 │   ├── main.rs              # Shared state and startup: plugins, command list, setup
 │   ├── player.rs            # Playback: now playing, track changes, session, listening stats, Last.fm, lyrics
 │   ├── engine.rs            # Engine bridge: RPC to the YouTube Music page, its callbacks, reload watchdog, sleep
+│   ├── service.rs           # The active service (YouTube Music or Spotify): switching, one queue per service
 │   ├── commands.rs          # UI commands and remote_invoke (the same commands from the phone)
 │   ├── windows.rs           # Windows, monitors, tray, global hotkeys
 │   ├── playback.rs          # Queue: order, shuffle, repeat, radio
@@ -267,7 +269,8 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 | `effect` | Sound effect: `none`, `underwater`, `hall`, `orbit`, `phone`. |
 | `crossfade` | Crossfade in seconds, 0–8 (`0` – off). |
 | `listen_relay` | Listen along relay URL (`https://…`); empty – the built-in one. Use it for a self-hosted copy of `relay/`. |
-| `spotify_client_id` | Client ID of your own app in the [Spotify Dashboard](https://developer.spotify.com/dashboard) for playlist import (not a secret). Redirect URI: `http://127.0.0.1:8898/callback`. Spotify requires the app's owner to have Premium; CSV import needs none of this. |
+| `service` | The active service: `youtube` (default) or `spotify`. |
+| `spotify_client_id` | Client ID of your own app in the [Spotify Dashboard](https://developer.spotify.com/dashboard) for Spotify mode and playlist import (not a secret). Redirect URI: `http://127.0.0.1:8898/callback`. Spotify requires the app's owner to have Premium; CSV import needs none of this. |
 | `listen_name` | Your name in guests' "Listening along with …"; empty – your Windows user name. |
 | `listen_auto_host` | Open a Listen along room by itself as soon as music plays (so the Discord status always has "Listen along"); closes it after 10 minutes without music. On by default (`true`). Also a switch in the Listen along dialog. |
 
@@ -305,7 +308,7 @@ Nota has no telemetry, and its only server is the optional Listen along relay, w
 - BetterLyrics and LRCLIB – track title, artist and duration are sent to find lyrics;
 - Google Translate – only when lyrics translation is on;
 - Last.fm – only if you connect it;
-- Spotify – only if you connect it for playlist import: Nota reads your own playlists and liked songs, keeps the lists in memory and the sign-in in Windows Credential Manager. "Disconnect" deletes it;
+- Spotify – only if you connect it. For playlist import Nota reads your own playlists and liked songs; Spotify mode also reads your top and recent tracks, saved albums and followed artists, and plays through Spotify's own player page. Lists stay in memory, the Spotify queue in `session-spotify.json`, the sign-in in Windows Credential Manager. "Disconnect" deletes the sign-in and the queue. In Spotify mode Nota sends nothing to YouTube Music, lyrics services, Last.fm or Listen along;
 - the local Discord client – only while the Discord status is on and private mode is off;
 - the Listen along relay (Cloudflare) – only while you host or join a room: the current track, position and your `listen_name` / Windows user name.
 
@@ -321,6 +324,14 @@ The remote is plain HTTP on `remote_port` (default 7710) in the LAN; UDP `remote
 - **Pairing without QR** (Android app, or the "request access" button on the browser's no-access page): `POST /api/pair {"name"}` → `{"data":{"ticket","code"}}`; the PC shows the request with the same 4-digit `code` without stealing focus (a hidden window appears minimized and its taskbar button flashes). Then `POST /api/pair/wait {"ticket"}` from the same IP waits up to 60 s → `{"data":{"token","name"}}` plus the cookie, `403` if denied, `408` on timeout. One request per IP per 10 s (`429`), one pending request at a time (`409`).
 - **Commands.** `POST /api/<command>` with JSON arguments → `{"data"}` or `{"error"}`; `GET /api/events` is an SSE stream of `{"event","payload"}`. `sync_plays {"plays","since"}` merges the phone's new listens and returns `{"plays": PC listens with at > since, "cursor"}`; the phone keeps both cursors per PC and resends with a one-day overlap.
 - **Party.** Guests need only the party key (128 bits) from its QR. One search per 2 s and one song per 5 s per guest IP, at most 10 songs per guest per party.
+
+### Spotify mode
+
+1. In the [Spotify Dashboard](https://developer.spotify.com/dashboard) the owner of a **Premium** account creates an app with the redirect URI `http://127.0.0.1:8898/callback` and the Web API and Web Playback SDK enabled.
+2. Anyone else who will sign in is added by email under *User Management* (up to 5 people).
+3. In Nota choose **Spotify** in the sidebar, paste the Client ID and sign in.
+
+Spotify does not let third-party apps read editorial playlists, new releases, an artist's top tracks or the contents of playlists you don't own, so Nota doesn't show them. Nota is not affiliated with Spotify.
 
 ### Playlist import
 

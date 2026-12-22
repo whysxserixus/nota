@@ -154,7 +154,7 @@ listen("spectrum", ({ payload: bins }) => {
 let spectrumTimer = 0;
 function watchSpectrum() {
   clearInterval(spectrumTimer);
-  if (document.documentElement.classList.contains("remote")) return;
+  if (document.documentElement.classList.contains("remote") || onSpotify()) return;
   const ask = () => {
     if (!isOpen($("settings-dialog"))) return clearInterval(spectrumTimer);
     if (!document.hidden) invoke("spectrum_watch").catch(() => {});

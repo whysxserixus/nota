@@ -13,6 +13,7 @@
     "allow-mini-hide",
     "allow-show-main",
     "allow-rate",
+    "allow-spotify-open",
     "allow-language-get",
     "allow-language-set"
   ]

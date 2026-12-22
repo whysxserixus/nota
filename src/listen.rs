@@ -289,6 +289,13 @@ fn stop(app: &AppHandle, pause_guest: bool) {
 }
 
 /// Гість сам увімкнув щось своє – виходимо з режиму, а не перебиваємо його музикою хоста.
+/// Режим Spotify: «Слухати разом» закінчується, у якій би ролі ми не були.
+pub(crate) fn shut(app: &AppHandle) {
+    if app.state::<Listen>().status.locked().mode != "off" {
+        stop(app, false);
+    }
+}
+
 pub(crate) fn leave_guest(app: &AppHandle) {
     if is_guest(app) {
         stop(app, false);
@@ -313,6 +320,7 @@ pub(crate) async fn listen_start(app: AppHandle) -> Result<Status, String> {
 }
 
 async fn start_host(app: &AppHandle, auto: bool) -> Result<Status, String> {
+    service::youtube_only(&app.state::<Shared>())?;
     let listen = app.state::<Listen>();
     {
         let status = listen.status.locked();
@@ -325,6 +333,13 @@ async fn start_host(app: &AppHandle, auto: bool) -> Result<Status, String> {
     }
     let result = create_room(app, auto).await;
     listen.starting.store(false, Ordering::Relaxed);
+    // Поки кімната створювалась, увімкнули Spotify.
+    if result.is_ok() {
+        if let Err(error) = service::youtube_only(&app.state::<Shared>()) {
+            stop(app, false);
+            return Err(error);
+        }
+    }
     result
 }
 
@@ -454,7 +469,7 @@ fn maybe_auto_start(app: &AppHandle, np: &NowPlaying) {
             emit(app);
         }
     }
-    if np.status != "playing" {
+    if np.status != "playing" || np.service == Source::Spotify {
         return;
     }
     let shared = app.state::<Shared>();
@@ -506,6 +521,7 @@ fn auto_expired(app: &AppHandle) -> bool {
 #[tauri::command]
 pub(crate) fn listen_join(app: AppHandle, link: String) -> Result<(), String> {
     let code = parse_link(&link).ok_or_else(|| tr("Погане посилання на «Слухати разом»").to_string())?;
+    service::youtube_only(&app.state::<Shared>())?;
     join(&app, code);
     Ok(())
 }
@@ -518,7 +534,10 @@ pub(crate) fn open_link(app: &AppHandle, url: &str) {
     match parse_link(url) {
         Some(code) => {
             show_main_window(app);
-            join(app, code);
+            match service::youtube_only(&app.state::<Shared>()) {
+                Ok(()) => join(app, code),
+                Err(error) => notice(app, &error),
+            }
         }
         None => {
             log::warn!("«Слухати разом»: незрозуміле посилання nota://");
