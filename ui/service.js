@@ -7,10 +7,19 @@ const onSpotify = () => service === "spotify";
 const SERVICE_NAMES = { youtube: "YouTube Music", spotify: "Spotify" };
 const savedNavigation = { youtube: null, spotify: null };
 
+// Туди, де в увімкненому сервісі були востаннє, або на головну.
+function openSavedNavigation() {
+  const back = savedNavigation[service];
+  historyStack.splice(0, historyStack.length, ...(back ? back.stack : []));
+  historyIndex = back ? back.index : -1;
+  if (historyIndex >= 0) navigate(historyStack[historyIndex], { push: false });
+  else navigate({ name: "home" });
+}
+
 // `start` – перше відкриття сторінки: навігацію далі веде `openPage`.
 function applyService(next, { start = false } = {}) {
   if (next === service && document.documentElement.dataset.service) return;
-  savedNavigation[service] = { stack: historyStack.slice(), index: historyIndex };
+  if (!start) savedNavigation[service] = { stack: historyStack.slice(), index: historyIndex };
   const changed = next !== service;
   service = next;
   document.documentElement.dataset.service = next;
@@ -24,11 +33,7 @@ function applyService(next, { start = false } = {}) {
   loggedIn = null;
   $("account").replaceChildren();
   $("offline").hidden = true;
-  const back = savedNavigation[next];
-  historyStack.splice(0, historyStack.length, ...(back ? back.stack : []));
-  historyIndex = back ? back.index : -1;
-  if (historyIndex >= 0) navigate(historyStack[historyIndex], { push: false });
-  else navigate({ name: "home" });
+  openSavedNavigation();
   toast(t("Увімкнено {name}", { name: SERVICE_NAMES[next] }));
 }
 
@@ -67,10 +72,13 @@ const SP_CACHE_MS = 5 * 60 * 1000;
 const spCache = new Map();
 // Квота Spotify невелика: те саме за кілька хвилин удруге не питаємо.
 async function sp(command, args) {
-  const key = JSON.stringify([command, args]);
+  const key = pageKey(command, args);
   const hit = spCache.get(key);
-  if (hit && Date.now() - hit.at < SP_CACHE_MS) return hit.data;
-  const data = await invoke(command, args);
+  if (hit && Date.now() - hit.at < SP_CACHE_MS) {
+    pageData.set(key, hit.data);
+    return hit.data;
+  }
+  const data = await ask(command, args);
   if (spCache.size > 200) spCache.clear();
   spCache.set(key, { at: Date.now(), data });
   return data;
@@ -99,18 +107,24 @@ function spGate() {
 // Список, що довантажується кнопкою: `more(next)` повертає { items, next }.
 function spList(first, more, draw) {
   const items = [...first.items];
-  const box = h("div", null);
+  const box = h("div", { "data-grows": "" });
   let next = first.next;
+  const grow = async (enough) => {
+    while (next !== null && !enough()) {
+      const page = await more(next);
+      items.push(...page.items);
+      next = page.next;
+    }
+    paint();
+    markCurrent();
+  };
   const paint = () => {
     const button = h("button", { class: "secondary im-more", type: "button", text: t("Показати ще") });
     button.addEventListener("click", async () => {
       button.disabled = true;
+      const before = items.length;
       try {
-        const page = await more(next);
-        items.push(...page.items);
-        next = page.next;
-        paint();
-        markCurrent();
+        await grow(() => items.length > before);
       } catch (error) {
         toast(String(error));
         button.disabled = false;
@@ -119,16 +133,12 @@ function spList(first, more, draw) {
     box.replaceChildren(draw(items), next === null ? "" : button);
   };
   paint();
-  box.items = items;
+  box.size = () => items.length;
+  box.grow = (size) => grow(() => items.length >= size);
   box.rest = async () => {
     // Для «Слухати» й «Перемішати» потрібен увесь список, але не безмежний: 10 сторінок – це 500 треків.
-    for (let i = 0; i < 10 && next !== null; i += 1) {
-      const page = await more(next);
-      items.push(...page.items);
-      next = page.next;
-    }
-    paint();
-    markCurrent();
+    let pages = 0;
+    await grow(() => pages++ >= 10);
     return items;
   };
   return box;

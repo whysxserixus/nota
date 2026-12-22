@@ -10,6 +10,8 @@
   let playlists = { items: null, error: "", loading: false };
 
   const container = () => document.querySelector("[data-import]");
+  // Знайдене, вибір і назва живуть лише тут; підсумок тримає сторінку, поки він на екрані.
+  pageHolds.push(() => Boolean(job.busy) || (job.stage === "review" && job.rows.length > 0) || (job.stage === "done" && Boolean(container())));
   const count = (n) => `${n} ${plural(n, "трек", "треки", "треків")}`;
   // Дві пісні могли вказати на той самий трек: у плейлист він піде раз.
   const chosen = () => [...new Set(job.rows.filter((row) => row.on && row.pick).map((row) => row.pick.videoId))];

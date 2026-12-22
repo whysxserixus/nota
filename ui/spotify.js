@@ -82,7 +82,7 @@ function fillSpotifySetup(box) {
   }
   const typed = box.querySelector("input");
   const input = h("input", { class: "pl-input", type: "text", maxlength: "40", placeholder: "Client ID", "aria-label": "Client ID", spellcheck: "false", autocomplete: "off" });
-  input.value = typed ? typed.value : spotify.clientId;
+  input.value = (typed && typed.value) || spotify.clientId;
   box.replaceChildren(
     h(
       "ol",
@@ -119,6 +119,8 @@ function fillSpotifySetup(box) {
     h("p", { class: "sp-note", text: t("Вхід зберігається лише у Windows Credential Manager на цьому ПК. Nota не пов'язана зі Spotify.") }),
   );
 }
+// Набраний, але ще не використаний Client ID – і в налаштуваннях, і просто на сторінці.
+pageHolds.push(() => [...document.querySelectorAll("[data-spotify-setup] input")].some((input) => input.value && input.value !== spotify.clientId));
 function paintSpotify() {
   for (const box of document.querySelectorAll("[data-spotify-setup]")) fillSpotifySetup(box);
   window.dispatchEvent(new Event("spotify"));

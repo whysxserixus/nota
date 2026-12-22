@@ -1,7 +1,7 @@
 "use strict";
 
 const { invoke } = window.__TAURI__.core;
-const subscriptions = [];
+const subscriptions = [i18n.subscription];
 const listen = (event, handler) => {
   const done = window.__TAURI__.event.listen(event, handler);
   subscriptions.push(done);
@@ -160,6 +160,9 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => hideAnimated(box), 3200);
 }
+
+// Перевірки «сторінку не можна вивантажити» (`rest.js`): робота чи набраний текст, яких потім не відновити.
+const pageHolds = [];
 
 // Відповіді, з яких складено відкриту сторінку. Після вивантаження (`rest.js`) вона складається з них, а не з мережі.
 const pageData = new Map();

@@ -286,7 +286,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 | `effect` | Sound effect: `none`, `underwater`, `hall`, `orbit`, `phone`. |
 | `crossfade` | Crossfade in seconds, 0–8 (`0` – off). |
 | `listen_relay` | Listen along relay URL (`https://…`); empty – the built-in one. Use it for a self-hosted copy of `relay/`. |
-| `unload_page` | Unload the main window's page after 5 minutes in the tray to save memory. Experimental, off by default (`false`). |
+| `unload_page` | Unload the main window's page after 5 minutes in the tray to save a little memory (about 20 MB while playing). It stays loaded while a dialog, typed text or a playlist import is open. Off by default (`false`). |
 | `service` | The active service: `youtube` (default) or `spotify`. |
 | `spotify_client_id` | Client ID of your own app in the [Spotify Dashboard](https://developer.spotify.com/dashboard) for Spotify mode and playlist import (not a secret). Redirect URI: `http://127.0.0.1:8898/callback`. Spotify requires the app's owner to have Premium; CSV import needs none of this. |
 | `listen_name` | Your name in guests' "Listening along with …"; empty – your Windows user name. |

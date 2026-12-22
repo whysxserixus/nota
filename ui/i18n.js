@@ -589,16 +589,19 @@
       return LOCALES[lang];
     },
     onChange: (listener) => listeners.push(listener),
+    /** Мову з Rust уже застосовано: сторінка, складена пізніше, не перемальовуватиметься. */
+    ready: Promise.resolve(),
+    subscription: null,
   };
 
   applyI18n();
 
   const tauri = window.__TAURI__;
   if (tauri) {
-    tauri.core
+    window.i18n.ready = tauri.core
       .invoke("language_get")
       .then((info) => setLanguage(info.effective))
       .catch(() => {});
-    tauri.event.listen("language", (event) => setLanguage(event.payload));
+    window.i18n.subscription = tauri.event.listen("language", (event) => setLanguage(event.payload));
   }
 })();

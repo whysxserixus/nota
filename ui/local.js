@@ -15,7 +15,7 @@ function localStatus({ scanning, done, found, failed, total }) {
   return failed ? `${count} · ${t("не вдалося прочитати: {failed}", { failed })}` : count;
 }
 
-async function fillLocalList() {
+async function fillLocalList(size = LOCAL_PAGE) {
   const list = $("local-list");
   if (!list) return;
   const token = ++localToken;
@@ -26,11 +26,13 @@ async function fillLocalList() {
     if (offset) list.append(...rows);
     else list.replaceChildren(...rows);
     if (!total) list.replaceChildren(stateBox(localQuery ? t("Нічого не знайшлося") : t("Тут порожньо"), localQuery ? t("Спробуй інший запит.") : t("Додай теку з музикою – Nota знайде в ній mp3, m4a, flac, ogg, opus і wav.")));
-    if (offset + tracks.length >= total) return;
+    const shown = offset + tracks.length;
+    if (shown >= total) return;
+    if (shown < size) return load(shown);
     const more = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return;
       more.disconnect();
-      load(offset + LOCAL_PAGE).catch(() => {});
+      load(shown).catch(() => {});
     }, { root: view, rootMargin: "800px" });
     more.observe(list.lastElementChild);
   };
@@ -80,6 +82,10 @@ VIEWS.local = async () => {
     paintLocal().catch(() => {});
     fillLocalList().catch(() => {});
   }, 0);
+  const list = h("div", { id: "local-list", class: "tracks", "data-grows": "" });
+  list.size = () => list.childElementCount;
+  // Після звичайного заповнення вище (таймери йдуть по черзі): перемагає останнє.
+  list.grow = (size) => new Promise((done) => setTimeout(done)).then(() => Promise.all([paintLocal(), fillLocalList(size)]));
   return [
     h("h1", { text: t("Локальні файли") }),
     h("div", { id: "local-folders", class: "local-folders" }),
@@ -93,7 +99,7 @@ VIEWS.local = async () => {
       h("span", { id: "local-status", class: "library-count" }),
     ),
     search,
-    h("div", { id: "local-list", class: "tracks" }),
+    list,
   ];
 };
 

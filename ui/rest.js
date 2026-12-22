@@ -7,10 +7,12 @@ const REST_KEY = "nota.rest";
 function saveView() {
   const state = {
     service,
-    routes: historyStack,
-    at: historyIndex,
+    navigation: { ...savedNavigation, [service]: { stack: historyStack, index: historyIndex } },
     seed: pageSeed,
     scroll: view.scrollTop,
+    // Скільки довантажено в кожному списку з «Показати ще» (`size` і `grow` самого списку).
+    lists: [...view.querySelectorAll("[data-grows]")].map((list) => list.size()),
+    localQuery,
     search: searchInput.value,
     now: isOpen($("now")) ? $("now").dataset.queue || "" : null,
     queue: isOpen($("queue-panel")),
@@ -35,12 +37,12 @@ function takeView() {
 }
 
 async function restoreView(saved) {
-  historyStack.push(...saved.routes);
-  historyIndex = saved.at;
+  const here = saved.navigation[service];
+  historyStack.push(...here.stack);
+  historyIndex = here.index;
   searchInput.value = saved.search;
   translation.on = saved.translate;
   $("now-translate").setAttribute("aria-pressed", String(translation.on));
-  ({ updateSeen, updateDismissed } = saved);
   if (saved.loggedIn !== null) applyAccount(saved.loggedIn);
   invoke("party_active")
     .then((on) => $("party-open").setAttribute("aria-pressed", String(on)))
@@ -51,12 +53,15 @@ async function restoreView(saved) {
   if (saved.now !== null) openNow(saved.now);
   if (saved.fullscreen) setFullscreen(true);
   syncQueueButton();
-  if (await painted) view.scrollTop = saved.scroll;
+  if (!(await painted)) return;
+  const lists = [...view.querySelectorAll("[data-grows]")];
+  await Promise.allSettled(lists.map((list, i) => saved.lists[i] && list.grow(saved.lists[i])));
+  if (historyStack[historyIndex] === here.stack[here.index]) view.scrollTop = saved.scroll;
 }
 
 listen("page-rest", async () => {
   // У відкритому діалозі міг лишитися набраний текст: сторінка чекає, поки його закриють.
-  if ([...document.querySelectorAll(".scrim")].some(isOpen)) return;
+  if ([...document.querySelectorAll(".scrim")].some(isOpen) || pageHolds.some((held) => held())) return;
   saveView();
   await Promise.allSettled(subscriptions.map(async (done) => (await done)()));
   invoke("page_rest");
@@ -64,9 +69,15 @@ listen("page-rest", async () => {
 
 // Останній крок запуску: сторінка відкривається й каже Rust, що слухає події (на пульті казати нема кому).
 async function openPage() {
-  applyService(await invoke("service_get").catch(() => "youtube"), { start: true });
   const saved = takeView();
+  if (saved) {
+    // Одразу: відповідь `update_get` уже в дорозі, і відкладене оновлення не має показатися знову.
+    ({ updateSeen, updateDismissed, localQuery } = saved);
+    Object.assign(savedNavigation, saved.navigation);
+  }
+  const [next] = await Promise.all([invoke("service_get").catch(() => "youtube"), i18n.ready]);
+  applyService(next, { start: true });
   if (saved && saved.service === service) restoreView(saved);
-  else navigate({ name: "home" });
+  else openSavedNavigation();
   if (window.__TAURI__.window) Promise.all(subscriptions).then(() => invoke("page_ready"));
 }
