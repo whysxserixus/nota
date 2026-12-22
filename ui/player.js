@@ -253,6 +253,13 @@ async function saveQueue() {
 $("queue-save").addEventListener("click", saveQueue);
 $("now-queue-save").addEventListener("click", saveQueue);
 
+listen("queue-replaced", ({ payload }) =>
+  toast(payload.cleared ? t("Чергу очищено") : t("Чергу замінено"), {
+    label: t("Повернути"),
+    run: () => invoke("queue_undo", { id: payload.id }).catch((error) => toast(String(error))),
+  }),
+);
+
 function renderQueue() {
   const targets = [];
   if (!$("queue-panel").hidden) targets.push($("queue-list"));

@@ -34,7 +34,7 @@ Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The inte
 ## Features
 
 - **Lyrics** – word-synced when available, source shown under the text, optional translation, timing offset, full-screen mode (F11) with a blurred cover background.
-- **Queue** – play next, add to queue, drag to reorder, shuffle, repeat, save as playlist; radio continues with similar tracks when the queue runs out and skips what you heard in the last few hours.
+- **Queue** – play next, add to queue, drag to reorder, shuffle, repeat, save as playlist, one-click undo after the queue was replaced or cleared; radio continues with similar tracks when the queue runs out and skips what you heard in the last few hours.
 - **Home** – YouTube Music shelves and moods, Quick picks, new releases from your most played artists and mixes built from your own history ("Mix of the day", "Discover", "Haven't heard in a while").
 - **Search** – songs, artists, albums and playlists; moods and genres while the query is empty; recent searches, not recorded in private mode.
 - **Library** – playlists, liked songs, albums, artists, subscriptions, history; like / dislike, add to playlist, save albums and playlists.

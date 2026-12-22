@@ -112,10 +112,12 @@ pub(crate) fn normalize_set(app: AppHandle, shared: State<'_, Shared>, on: bool)
 /// в пошуку чи на головній YTM). Інакше – весь перелік по черзі (альбом, плейлист…).
 #[tauri::command]
 pub(crate) fn play_tracks(app: AppHandle, shared: State<'_, Shared>, tracks: Vec<Track>, start: usize, radio: bool) {
+    let before = undo_place(&app);
     listen::leave_guest(&app);
     if !radio {
         if shared.playback.locked().replace(tracks, start) {
             load_current(&app);
+            offer_undo(&app, before, false);
         }
         return;
     }
@@ -127,10 +129,12 @@ pub(crate) fn play_tracks(app: AppHandle, shared: State<'_, Shared>, tracks: Vec
         emit_queue(&app);
         emit_player(&app);
     }
+    offer_undo(&app, before, false);
+    let generation = shared.playback.locked().generation;
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let tracks = radio_tracks(&handle, seed_id.clone()).await;
-        if handle.state::<Shared>().playback.locked().append_radio(&seed_id, tracks) > 0 {
+        if handle.state::<Shared>().playback.locked().append_radio(generation, &seed_id, tracks) > 0 {
             emit_queue(&handle);
             emit_player(&handle);
         }
@@ -329,9 +333,27 @@ pub(crate) async fn recent_ids(app: AppHandle, hours: u32) -> Result<Vec<String>
 
 #[tauri::command]
 pub(crate) fn queue_clear(app: AppHandle, shared: State<'_, Shared>) {
+    let before = undo_place(&app);
     shared.playback.locked().keep_only_current();
     emit_queue(&app);
     emit_player(&app);
+    offer_undo(&app, before, true);
+}
+
+/// «Повернути» з тоста: попередня черга, трек і позиція. `id` – з події `queue-replaced`.
+#[tauri::command]
+pub(crate) fn queue_undo(app: AppHandle, shared: State<'_, Shared>, id: u64) -> Result<(), String> {
+    let undone = shared.playback.locked().undo(id).ok_or(tr("Цю чергу вже не повернути"))?;
+    listen::leave_guest(&app);
+    emit_queue(&app);
+    match undone {
+        playback::Undone::SameTrack => emit_player(&app),
+        playback::Undone::Load { position, paused } => {
+            shared.resume.locked().take();
+            load_track(&app, Some((position, paused)));
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -452,6 +474,7 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
             queue_clear(app.clone(), app.state());
             Ok(Value::Null)
         }
+        "queue_undo" => queue_undo(app.clone(), app.state(), arg(&args, "id")?).map(|_| Value::Null),
         "control" => {
             do_control(app, &arg::<String>(&args, "action")?, arg(&args, "value")?);
             Ok(Value::Null)
@@ -503,10 +526,12 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
             let tracks: Vec<Track> = arg(&args, "tracks")?;
             let start: usize = arg(&args, "start")?;
             let position: f64 = arg::<f64>(&args, "position")?.max(0.0);
+            let before = undo_place(app);
             listen::leave_guest(app);
             if app.state::<Shared>().playback.locked().replace(tracks, start) {
                 app.state::<Shared>().resume.locked().take();
                 load_track(app, Some((position, false)));
+                offer_undo(app, before, false);
             }
             Ok(Value::Null)
         }

@@ -13,6 +13,7 @@ fn main() {
             "recent_ids",
             "crossfade_set",
             "queue_clear",
+            "queue_undo",
             "control",
             "get_snapshot",
             "open_login",

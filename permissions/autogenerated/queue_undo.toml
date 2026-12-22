@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-queue-undo"
+description = "Enables the queue_undo command without any pre-configured scope."
+commands.allow = ["queue_undo"]
+
+[[permission]]
+identifier = "deny-queue-undo"
+description = "Denies the queue_undo command without any pre-configured scope."
+commands.deny = ["queue_undo"]

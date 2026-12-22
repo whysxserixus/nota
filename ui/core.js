@@ -151,12 +151,17 @@ function replay(el, cls) {
 }
 
 let toastTimer = 0;
-function toast(message) {
+// `action` – кнопка в тості: `{ label, run }`; з нею тост тримається довше.
+function toast(message, action) {
   const box = $("toast");
-  box.textContent = message;
+  const press = () => {
+    hideAnimated(box);
+    action.run();
+  };
+  box.replaceChildren(message, ...(action ? [h("button", { class: "toast-action", type: "button", text: action.label, onclick: press })] : []));
   showAnimated(box);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => hideAnimated(box), 3200);
+  toastTimer = setTimeout(() => hideAnimated(box), action ? 8000 : 3200);
 }
 
 // Відповіді, з яких складено відкриту сторінку. Після вивантаження (`rest.js`) вона складається з них, а не з мережі.

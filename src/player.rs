@@ -196,6 +196,28 @@ fn prefetch_audio_version(app: &AppHandle) {
     });
 }
 
+/// Де зараз поточний трек і чи він на паузі. Поки трек чекає в `Resume`, двигун про це не знає.
+fn place(shared: &Shared, np: &NowPlaying) -> (f64, bool) {
+    let current = np.track.as_ref().map(|t| t.video_id.as_str()).unwrap_or_default();
+    let resume = shared.resume.locked();
+    resume.as_ref().filter(|r| r.video_id == current).map_or((np.position, np.paused), |r| (r.start, r.paused))
+}
+
+/// Місце в черзі, яку ось-ось замінять. None – гість «Слухати разом»: там грає черга хоста, а не його.
+pub(crate) fn undo_place(app: &AppHandle) -> Option<(f64, bool)> {
+    let shared = app.state::<Shared>();
+    (!listen::is_guest(app)).then(|| place(&shared, &now_playing(&shared)))
+}
+
+/// Чергу щойно замінили: якщо є що повертати, інтерфейс показує тост «Повернути».
+pub(crate) fn offer_undo(app: &AppHandle, place: Option<(f64, bool)>, cleared: bool) {
+    let Some((position, paused)) = place else { return };
+    let id = app.state::<Shared>().playback.locked().offer_undo(position, paused);
+    if let Some(id) = id {
+        page::notice(app, "queue-replaced", serde_json::json!({ "id": id, "cleared": cleared }));
+    }
+}
+
 fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Track>) {
     let shared = app.state::<Shared>();
     if let Some(song) = song {
@@ -383,13 +405,14 @@ pub(crate) fn advance(app: &AppHandle, auto: bool) {
         stop_playback(app);
         return;
     }
-    {
+    let generation = {
         let mut pb = shared.playback.locked();
         if pb.radio_pending {
             return;
         }
         pb.radio_pending = true;
-    }
+        pb.generation
+    };
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let tracks = radio_tracks(&handle, last_id).await;
@@ -397,6 +420,10 @@ pub(crate) fn advance(app: &AppHandle, auto: bool) {
         let started = {
             let mut pb = shared.playback.locked();
             pb.radio_pending = false;
+            // Поки радіо збиралось, користувач увімкнув іншу чергу або повернув попередню.
+            if pb.generation != generation {
+                return;
+            }
             pb.append_and_jump(tracks)
         };
         if started {
@@ -498,13 +525,9 @@ pub(crate) fn save_session(app: &AppHandle, force: bool) {
 fn write_session(app: &AppHandle, force: bool, now: bool) {
     let shared = app.state::<Shared>();
     let Some(path) = shared.session.clone() else { return };
-    let pending = shared.resume.locked().as_ref().map(|r| (r.video_id.clone(), r.start));
     let np = now_playing(&shared);
     let current = np.track.as_ref().map(|t| t.video_id.clone()).unwrap_or_default();
-    let position = match pending {
-        Some((id, start)) if id == current => start,
-        _ => np.position,
-    };
+    let (position, _) = place(&shared, &np);
     let listen = shared.listening.locked().progress().and_then(|(id, at, seconds)| {
         (id == current).then(|| session::Listen { video_id: id.to_string(), at, seconds })
     });
