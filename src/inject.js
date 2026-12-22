@@ -19,6 +19,11 @@
   };
   const number = (value) => (Number.isFinite(value) && value > 0 ? value : 0);
   const isAd = (p) => p.classList.contains("ad-showing") || p.classList.contains("ad-interrupting");
+  // Під час реклами getPlayerState стоїть на −1 чи 1 і на паузу не зважає, тож питаємо саме відео.
+  const stateOf = (p) => {
+    const video = isAd(p) ? document.querySelector("video") : null;
+    return video ? (video.paused ? 2 : 1) : p.getPlayerState();
+  };
 
   const trackDuration = (p) => {
     let length = number(p.getDuration());
@@ -353,7 +358,7 @@
     };
     if (!p) return base;
     try {
-      const code = p.getPlayerState();
+      const code = stateOf(p);
       const now = playing(p);
       base.ad = isAd(p);
       if (base.ad) want.waitFrom = Date.now();
@@ -617,7 +622,7 @@
           break;
         }
         case "play":
-          if (foreign) load(p, want.id, want.title, want.length);
+          if (foreign && !isAd(p)) load(p, want.id, want.title, want.length);
           else playSoftly(p);
           break;
         case "pause":
@@ -631,9 +636,9 @@
           }
           break;
         case "toggle": {
-          const state = p.getPlayerState();
+          const state = stateOf(p);
           if ((state === 1 || state === 3) && !fadingOut) pauseSoftly(p);
-          else if (foreign) load(p, want.id, want.title, want.length);
+          else if (foreign && !isAd(p)) load(p, want.id, want.title, want.length);
           else playSoftly(p);
           break;
         }

@@ -30,7 +30,7 @@ pub(crate) fn now_playing(shared: &Shared) -> NowPlaying {
         out.duration = track.duration;
         if engine.ad {
             out.status = "ad".into();
-            out.paused = false;
+            out.paused = engine.status == "paused";
         } else if same && pb.started {
             out.position = engine.position;
             if engine.duration > 0.0 {
