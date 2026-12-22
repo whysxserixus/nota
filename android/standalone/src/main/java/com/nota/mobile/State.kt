@@ -8,6 +8,12 @@ import coil.imageLoader
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import android.view.Choreographer
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -47,6 +53,8 @@ object UiState {
     var track by mutableStateOf<TrackUi?>(null)
     var playing by mutableStateOf(false)
     var status by mutableStateOf("idle")
+    /** Трек уже попросили ввімкнути, але двигун ще не грає. */
+    val connecting get() = status == "loading"
     var ad by mutableStateOf(false)
     var loggedIn by mutableStateOf(false)
     var ready by mutableStateOf(false)
@@ -130,8 +138,11 @@ interface Backend {
     fun queueRemove(index: Int)
     fun queueMove(from: Int, to: Int)
     fun queueClear()
-    fun ytRaw(method: String, args: JSONArray, done: (Any?) -> Unit)
-    fun yt(method: String, args: JSONArray, done: (JSONObject?) -> Unit) = ytRaw(method, args) { done(it as? JSONObject) }
+    /** Коли `ok` – false, `data` – текст причини, якщо вона відома. */
+    fun ytRaw(method: String, args: JSONArray, done: (ok: Boolean, data: Any?) -> Unit)
+    fun yt(method: String, args: JSONArray, done: (JSONObject?) -> Unit) = ytRaw(method, args) { ok, data -> done(if (ok) data as? JSONObject else null) }
+    /** Чи може бекенд зараз відповідати; екрани чекають на Ready, а не шлють запити наосліп. */
+    val link: EngineStatus get() = EngineStatus.Ready
     fun recent(limit: Int, done: (JSONArray) -> Unit)
     fun stats(days: Int, offsetMinutes: Int, done: (JSONObject) -> Unit)
     fun wrapped(from: Long, to: Long, offsetMinutes: Int, done: (JSONObject) -> Unit)
@@ -153,6 +164,7 @@ object Backends {
     fun obtain(key: String, create: () -> Backend): Backend {
         active?.takeIf { this.key == key }?.let { return it }
         active?.stop()
+        active = null
         return create().also {
             it.start()
             active = it
@@ -162,6 +174,8 @@ object Backends {
 }
 
 class LocalBackend(private val context: Context) : Backend {
+    override val link: EngineStatus get() = if (Net.online) Engine.status else EngineStatus.Failed(tr("Немає інтернету"))
+    private var recovery: Job? = null
     private val main = Handler(Looper.getMainLooper())
     private val listener = { push() }
     private var lyricsFor = ""
@@ -170,8 +184,12 @@ class LocalBackend(private val context: Context) : Backend {
 
     override fun start() {
         Player.init()
-        Engine.start(context)
+        Net.watch()
         Stats.init(context)
+        Resume.restore()
+        // Створення двигуна займає головний потік: спершу малюємо збережене, тоді вмикаємо його.
+        Choreographer.getInstance().postFrameCallback { main.post { Engine.start(context) } }
+        recovery = uiScope.launch { recover() }
         Player.listeners.add(listener)
         push()
         // Фонову мережу (пошук ПК для статистики, підхоплення «де зупинився») відкладаємо на кілька
@@ -189,7 +207,23 @@ class LocalBackend(private val context: Context) : Backend {
         }.also { main.post(it) }
     }
 
+    /** Двигун не піднявся – пробуємо знову самі: з паузами, а щойно з'явилась мережа – майже одразу. */
+    private suspend fun recover() {
+        var wait = 3_000L
+        var online = Net.online
+        snapshotFlow { Engine.status to Net.online }.collectLatest { (status, now) ->
+            if (now && !online) wait = 500
+            online = now
+            if (status == EngineStatus.Ready) wait = 3_000
+            if (status !is EngineStatus.Failed || !now) return@collectLatest
+            delay(wait)
+            wait = (wait * 2).coerceIn(3_000, 60_000)
+            Engine.retry()
+        }
+    }
+
     override fun stop() {
+        recovery?.cancel()
         Player.listeners.remove(listener)
         ticker?.let { main.removeCallbacks(it) }
         warmup?.let { main.removeCallbacks(it); warmup = null }
@@ -201,18 +235,24 @@ class LocalBackend(private val context: Context) : Backend {
 
     private fun push() {
         val handoff = Handoff.pending
-        if (handoff != null && Engine.state.optBoolean("ready")) {
+        if (handoff != null) {
             Handoff.pending = null
-            Player.play(handoff.tracks, handoff.index, handoff.position, handoff.paused)
-            PlayerService.start(context)
-            return
+            if (handoff.paused) Player.restore(handoff.tracks, handoff.index, handoff.position)
+            else {
+                Player.play(handoff.tracks, handoff.index, handoff.position)
+                PlayerService.start(context)
+                return
+            }
         }
-        UiState.applyPlayerState(Player.playerState())
+        val state = Player.playerState()
+        UiState.applyPlayerState(state)
+        Resume.onPlayer(state)
         UiState.applyQueue(Player.queueView())
         Sync.onPlayer()
         val track = Player.current
         val id = track?.let { Player.id(it) }.orEmpty()
-        if (id != lyricsFor) {
+        // Поки двигуна нема, просити в нього текст марно; збережений показуємо одразу.
+        if (id != lyricsFor && (id.isEmpty() || Engine.status == EngineStatus.Ready || LyricsCache.has(context, id))) {
             lyricsFor = id
             UiState.applyLyrics(JSONObject().put("status", if (id.isEmpty()) "idle" else "loading"))
             if (track != null) loadLyrics(id, track)
@@ -290,8 +330,7 @@ class LocalBackend(private val context: Context) : Backend {
     override fun queueRemove(index: Int) = Player.removeAt(index)
     override fun queueMove(from: Int, to: Int) = Player.move(from, to)
     override fun queueClear() = Player.clearExceptCurrent()
-    override fun ytRaw(method: String, args: JSONArray, done: (Any?) -> Unit) =
-        Data.rpc(method, args) { ok, data -> done(if (ok) data else null) }
+    override fun ytRaw(method: String, args: JSONArray, done: (Boolean, Any?) -> Unit) = Data.rpc(method, args, done)
     override fun recent(limit: Int, done: (JSONArray) -> Unit) = done(Player.recent(limit))
     override fun stats(days: Int, offsetMinutes: Int, done: (JSONObject) -> Unit) = done(Stats.summarize(days, offsetMinutes))
     override fun wrapped(from: Long, to: Long, offsetMinutes: Int, done: (JSONObject) -> Unit) = done(Stats.wrapped(from, to, offsetMinutes))
@@ -387,8 +426,8 @@ class RemoteBackend(
     private fun queueId(index: Int) = UiState.queue.getOrNull(index)?.videoId.orEmpty()
     override fun queueMove(from: Int, to: Int) = send("queue_move", JSONObject().put("from", from).put("to", to))
     override fun queueClear() = send("queue_clear", JSONObject())
-    override fun ytRaw(method: String, args: JSONArray, done: (Any?) -> Unit) = withRemote {
-        it.invoke("yt", JSONObject().put("method", method).put("args", args), { ok, data -> done(if (ok) data else null) }, { r -> main.post(r) })
+    override fun ytRaw(method: String, args: JSONArray, done: (Boolean, Any?) -> Unit) = withRemote {
+        it.invoke("yt", JSONObject().put("method", method).put("args", args), done, { r -> main.post(r) })
     }
     override fun recent(limit: Int, done: (JSONArray) -> Unit) = withRemote {
         it.invoke("recent_tracks", JSONObject().put("limit", limit), { ok, data -> done(if (ok) data as? JSONArray ?: JSONArray() else JSONArray()) }, { r -> main.post(r) })

@@ -206,7 +206,7 @@ private fun CoverPane(ctx: Ctx, track: TrackUi, onClose: () -> Unit, modifier: M
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconBtn(Icons.Rounded.SkipPrevious, tr("Попередній / на початок"), { ctx.backend.control("previous") }, size = 64.dp, iconSize = 32.dp, tint = tone.onSurface)
-            PlayButton(UiState.playing, { ctx.backend.control("toggle") }, pausedWidth = 96.dp, playingWidth = 72.dp, height = 72.dp, iconSize = 36.dp)
+            PlayButton(UiState.playing, { ctx.backend.control("toggle") }, pausedWidth = 96.dp, playingWidth = 72.dp, height = 72.dp, iconSize = 36.dp, connecting = UiState.connecting)
             IconBtn(Icons.Rounded.SkipNext, tr("Наступний"), { ctx.backend.control("next") }, size = 64.dp, iconSize = 32.dp, tint = tone.onSurface)
         }
     }

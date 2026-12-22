@@ -420,7 +420,7 @@ fun WavyProgress(ratio: () -> Float, playing: Boolean, onSeek: (Float) -> Unit, 
 }
 
 @Composable
-fun PlayButton(playing: Boolean, onClick: () -> Unit, pausedWidth: Dp, playingWidth: Dp, height: Dp, iconSize: Dp = 26.dp) {
+fun PlayButton(playing: Boolean, onClick: () -> Unit, pausedWidth: Dp, playingWidth: Dp, height: Dp, iconSize: Dp = 26.dp, connecting: Boolean = false) {
     val (source, pressed) = rememberPress()
     val width by animateDpAsState(if (playing) playingWidth else pausedWidth, springStd(), label = "w")
     val radius by animateDpAsState(if (pressed) 12.dp else if (playing) height / 2 else 16.dp, springStd(), label = "r")
@@ -431,7 +431,8 @@ fun PlayButton(playing: Boolean, onClick: () -> Unit, pausedWidth: Dp, playingWi
             .clickable(source, LocalIndication.current, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, tr("Пауза або відтворення"), tint = tone.onPrimary, modifier = Modifier.size(iconSize))
+        if (connecting) androidx.compose.material3.CircularProgressIndicator(Modifier.size(iconSize), color = tone.onPrimary, strokeWidth = 3.dp)
+        else Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, tr("Пауза або відтворення"), tint = tone.onPrimary, modifier = Modifier.size(iconSize))
     }
 }
 

@@ -27,12 +27,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -73,16 +75,6 @@ fun blockOf(section: JSONObject, numbered: Boolean = false, radio: Boolean = fal
     return if (cards.isEmpty()) null else ShelfBlock(title, cards)
 }
 
-suspend fun Backend.call(method: String, vararg args: Any?): Any? = withTimeoutOrNull(30_000) {
-    suspendCancellableCoroutine { cont ->
-        val array = JSONArray()
-        args.forEach { array.put(it ?: JSONObject.NULL) }
-        ytRaw(method, array) { result -> if (cont.isActive) cont.resume(result) }
-    }
-}
-
-suspend fun Backend.obj(method: String, vararg args: Any?): JSONObject? = call(method, *args) as? JSONObject
-
 suspend fun Backend.recentTracks(limit: Int): List<JSONObject> = withTimeoutOrNull(15_000) {
     suspendCancellableCoroutine { cont -> recent(limit) { if (cont.isActive) cont.resume(objects(it)) } }
 } ?: emptyList()
@@ -92,8 +84,14 @@ suspend fun Backend.statsFor(days: Int): JSONObject = withTimeoutOrNull(15_000) 
     suspendCancellableCoroutine { cont -> stats(days, offset) { if (cont.isActive) cont.resume(it) } }
 } ?: error(tr("Немає відповіді"))
 
-suspend fun Backend.page(id: String, kind: String): JSONObject? =
-    if (kind == "playlist") obj("page", id, JSONObject().put("all", true)) else obj("page", id)
+suspend fun Backend.page(id: String, kind: String): JSONObject {
+    val page = if (kind == "playlist") need("page", id, JSONObject().put("all", true)) else need("page", id)
+    if (this is LocalBackend) Store.write("page-$id", page)
+    return page
+}
+
+/** Збережене належить YouTube Music цього телефона: пульту ПК воно не підходить. */
+private fun Backend.saved(name: String): JSONObject? = if (this is LocalBackend) Store.read(name) else null
 
 sealed interface Load<out T> {
     data object Loading : Load<Nothing>
@@ -151,9 +149,12 @@ val uiScope = MainScope()
 
 fun playRadio(backend: Backend, track: JSONObject) {
     val id = track.optString("videoId")
-    if (UiState.track?.videoId == id) backend.queueClear() else backend.play(listOf(track), 0)
+    if (UiState.track?.videoId == id) {
+        backend.queueClear()
+        if (!UiState.playing && !UiState.connecting) backend.control("toggle")
+    } else backend.play(listOf(track), 0)
     uiScope.launch {
-        val data = backend.obj("radio", id) ?: return@launch
+        val data = backend.patient("radio", id) ?: return@launch
         val similar = withoutRecent(objects(data.optJSONArray("tracks")).filter { it.optString("videoId") != id })
         if (similar.isNotEmpty() && UiState.track?.videoId == id) backend.queueAdd(similar, false)
     }
@@ -167,15 +168,16 @@ fun playCollection(backend: Backend, item: ShelfItem, shuffle: Boolean = false) 
     uiScope.launch {
         // Першу сторінку граємо одразу, не чекаючи всіх continuation: великий мікс/плейлист із all=true
         // тягнув десятки запитів через двигун (до ~хвилини до старту).
-        val first = backend.obj("page", item.id) ?: return@launch
-        var tracks = tracksOf(first)
+        // Збережену сторінку граємо й до готовності двигуна.
+        val saved = withContext(Dispatchers.IO) { backend.saved("page-${item.id}") }
+        var tracks = tracksOf(saved ?: backend.patient("page", item.id) ?: return@launch)
         if (tracks.isEmpty()) return@launch
         if (shuffle) tracks = tracks.shuffled()
         backend.play(tracks, 0)
         // Решту плейлиста довантажуємо у фоні й доливаємо в чергу (без перемішування – порядок збережено).
-        if (item.type == "playlist" && !shuffle) {
+        if (item.type == "playlist" && !shuffle && saved == null) {
             uiScope.launch {
-                val full = backend.page(item.id, item.type) ?: return@launch
+                val full = runCatching { backend.page(item.id, item.type) }.getOrNull() ?: return@launch
                 val rest = tracksOf(full).drop(tracks.size)
                 if (rest.isNotEmpty()) backend.queueAdd(rest, false)
             }
@@ -298,12 +300,14 @@ private suspend fun personalRadios(backend: Backend): List<Pair<JSONObject, List
 }
 
 private suspend fun loadHome(backend: Backend, mood: String): HomeData = coroutineScope {
-    val home = async { backend.obj("home", mood) }
+    val home = async { backend.need("home", mood) }
     val fresh = async { if (mood.isEmpty()) backend.obj("releases") else null }
     val radios = async { if (mood.isEmpty()) runCatching { personalRadios(backend) }.getOrDefault(emptyList()) else emptyList() }
-    val data = home.await() ?: error(tr("YouTube Music не відповів. Перевір вхід і з'єднання."))
+    val data = home.await()
     var sections = objects(data.optJSONArray("sections"))
-    val personal = radios.await()
+    // Доповнення не тримають Головну: що не встигло, того цього разу нема.
+    val personal = withTimeoutOrNull(8_000) { radios.await() } ?: emptyList()
+    radios.cancel()
     var picks: PicksBlock? = null
     if (mood.isEmpty()) {
         val isTrack = { it: JSONObject -> it.optString("type").ifEmpty { "track" } == "track" }
@@ -321,25 +325,47 @@ private suspend fun loadHome(backend: Backend, mood: String): HomeData = corouti
     sections = sections.take(2) + sections.drop(2).shuffled()
     val blocks = sections.mapNotNull { blockOf(it, radio = true) }.toMutableList()
     val extra = personal.take(2).map { (seed, tracks) -> ShelfBlock(tr("Бо ти слухав «{title}»", "title" to seed.optString("title")), ShelfItem.list(JSONArray(tracks.take(12)))) }.toMutableList<Block>()
-    fresh.await()?.let { r ->
+    val releases = withTimeoutOrNull(8_000) { fresh.await() }
+    fresh.cancel()
+    releases?.let { r ->
         ShelfItem.list(r.optJSONArray("albums")).takeIf { it.isNotEmpty() }?.let { extra.add(ShelfBlock(tr("Нові релізи"), it)) }
     }
     blocks.addAll(minOf(1, blocks.size), extra)
-    if (mood.isEmpty()) mixBlock()?.let { blocks.add(0, it) }
     picks?.let { blocks.add(0, it) }
     val moods = listOf("" to tr("Для тебе")) + objects(data.optJSONArray("moods")).map { it.optString("params") to it.optString("title") }.filter { it.second.isNotEmpty() }
+    if (backend is LocalBackend && blocks.isNotEmpty()) {
+        val pairs = moods.map { (params, title) -> JSONObject().put("params", params).put("title", title) }
+        Store.write("home-$mood", JSONObject().put("moods", JSONArray(pairs)).put("blocks", Blocks.save(blocks)))
+    }
     HomeData(moods, blocks)
 }
 
+private fun savedHome(backend: Backend, mood: String): HomeData? {
+    val data = backend.saved("home-$mood") ?: return null
+    val blocks = Blocks.load(data.optJSONArray("blocks"))
+    return if (blocks.isEmpty()) null else HomeData(objects(data.optJSONArray("moods")).map { it.optString("params") to it.optString("title") }, blocks)
+}
+
+/** Коли Головна зовсім недавня, перезапуск і перехід між вкладками її не перетрушують. */
+private const val HOME_FRESH_MS = 10 * 60_000L
+
 @Composable
 fun HomeView(ctx: Ctx, route: Route.Home) {
-    val state = load(route to I18n.lang) { loadHome(ctx.backend, route.mood) }
+    val state = fetch(
+        ctx.backend, route to I18n.lang, { savedHome(ctx.backend, route.mood) },
+        fresh = { route.nonce == 0 && Store.age("home-${route.mood}") < HOME_FRESH_MS },
+    ) { loadHome(ctx.backend, route.mood) }
+    // Мікси й нещодавнє складає сам телефон – вони є завжди, хоч би що з YouTube Music.
+    val mixes by produceState<MixBlock?>(null, route.nonce, I18n.lang) { value = withContext(Dispatchers.IO) { mixBlock() } }
+    val recent by produceState(emptyList<ShelfItem>(), ctx.backend, UiState.track == null) {
+        value = ctx.backend.recentTracks(20).map { ShelfItem.from(it) }.filter { it.id.isNotEmpty() }
+    }
     var moods by remember { mutableStateOf(listOf("" to tr("Для тебе"))) }
-    if (state is Load.Ready) moods = state.value.moods
+    state.value?.let { moods = it.moods }
     var fans by remember(route) { mutableStateOf<List<ShelfItem>>(emptyList()) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(route) {
-        if (route.mood.isEmpty()) fans = runCatching { ShelfItem.list(JSONArray(FanReleases.load(context, ctx.backend))) }.getOrDefault(emptyList())
+    LaunchedEffect(route, ctx.backend.link) {
+        if (route.mood.isEmpty() && ctx.backend.link == EngineStatus.Ready) fans = runCatching { ShelfItem.list(JSONArray(FanReleases.load(context, ctx.backend))) }.getOrDefault(emptyList())
     }
     val currentId = UiState.track?.videoId
     LazyColumn(Modifier.fillMaxSize(), contentPadding = viewPadding) {
@@ -349,14 +375,18 @@ fun HomeView(ctx: Ctx, route: Route.Home) {
                 PillButton(tr("Оновити"), { ctx.nav.replace(route.copy(nonce = route.nonce + 1)) }, icon = Icons.Rounded.Refresh, primary = false, height = 40.dp)
             }
         }
+        if (!ctx.remoteMode && !Resume.begun && UiState.track != null) item(key = "continue") { ContinueCard(ctx.backend) }
         item(key = "moods") { ChipRow(moods, route.mood, { ctx.nav.replace(Route.Home(it)) }, Modifier.padding(top = 10.dp, bottom = 28.dp)) }
-        stateItems(state) { ctx.nav.replace(route.copy(nonce = route.nonce + 1)) }
-        if (state is Load.Ready) {
-            if (state.value.blocks.isEmpty()) item { StateBox(tr("Порожньо"), tr("YouTube Music не повернув рекомендацій.")) }
-            val blocks = state.value.blocks.toMutableList<Block>()
-            if (fans.isNotEmpty()) blocks.add(blocks.takeWhile { it is PicksBlock || it is MixBlock }.size, ShelfBlock(tr("Нове від твоїх виконавців"), fans))
-            blocks.forEachIndexed { i, block -> blockItems(ctx, block, i, currentId) }
-        }
+        val loaded = state.value?.blocks
+        val blocks = loaded.orEmpty().toMutableList()
+        if (route.mood.isEmpty()) blocks.addAll(blocks.takeWhile { it is PicksBlock }.size, listOfNotNull(
+            mixes,
+            recent.takeIf { it.isNotEmpty() }?.let { ShelfBlock(tr("Нещодавно слухали"), it) },
+            fans.takeIf { it.isNotEmpty() }?.let { ShelfBlock(tr("Нове від твоїх виконавців"), it) },
+        ))
+        blocks.forEachIndexed { i, block -> blockItems(ctx, block, i, currentId) }
+        fetchItems(ctx.backend, state) { ctx.nav.replace(route.copy(nonce = route.nonce + 1)) }
+        if (loaded?.isEmpty() == true) item { StateBox(tr("Порожньо"), tr("YouTube Music не повернув рекомендацій.")) }
     }
 }
 
@@ -368,13 +398,12 @@ fun SearchView(ctx: Ctx, route: Route.Search) {
         return
     }
     var nonce by remember { mutableIntStateOf(0) }
-    val state = load(Triple(query, nonce, I18n.lang)) { ctx.backend.obj("search", query) ?: error(tr("YouTube Music не відповів")) }
+    val state = fetch(ctx.backend, Triple(query, nonce, I18n.lang)) { ctx.backend.need("search", query) }
     val currentId = UiState.track?.videoId
     LazyColumn(Modifier.fillMaxSize(), contentPadding = viewPadding) {
         item { H1("«$query»") }
-        stateItems(state) { nonce++ }
-        if (state is Load.Ready) {
-            val data = state.value
+        fetchItems(ctx.backend, state) { nonce++ }
+        state.value?.let { data ->
             val tracks = TrackUi.list(data.optJSONArray("tracks")).take(30)
             val blocks = buildList<Block> {
                 if (tracks.isNotEmpty()) add(TracksBlock(tr("Треки"), tracks, radio = true))
@@ -405,12 +434,34 @@ private data class LibrarySongs(val tracks: List<TrackUi>) : LibraryData
 private data class LibraryHistory(val days: List<TracksBlock>) : LibraryData
 private data class LibraryCards(val items: List<ShelfItem>) : LibraryData
 
+private fun librarySongs(data: JSONObject) = LibrarySongs(objects(data.optJSONArray("sections")).flatMap { TrackUi.list(it.optJSONArray("items")) })
+
+private fun libraryHistory(data: JSONObject) = LibraryHistory(objects(data.optJSONArray("sections")).mapNotNull { s ->
+    TrackUi.list(s.optJSONArray("items")).takeIf { it.isNotEmpty() }?.let { TracksBlock(s.optString("title"), it) }
+})
+
+private fun libraryCards(data: JSONObject, tab: String): LibraryCards {
+    val wanted = mapOf("playlists" to "playlist", "albums" to "album", "artists" to "artist", "subscriptions" to "artist")[tab]
+    val items = objects(data.optJSONArray("sections")).flatMap { ShelfItem.list(it.optJSONArray("items")) }.filter { it.type == wanted }
+    if (tab != "playlists") return LibraryCards(items)
+    val likedCover = items.firstOrNull { it.id == "VLLM" }?.cover.orEmpty()
+    val liked = ShelfItem("playlist", "VLLM", tr("Улюблені треки"), tr("Автоплейлист"), likedCover, JSONObject().put("type", "playlist").put("browseId", "VLLM"))
+    return LibraryCards(listOf(liked) + items.filter { it.id != "VLLM" })
+}
+
+private fun savedLibrary(backend: Backend, tab: String): LibraryData? = when (tab) {
+    "songs" -> backend.saved("page-VLLM")?.let(::librarySongs)
+    "history" -> backend.saved("library-history")?.let(::libraryHistory)
+    else -> backend.saved("library-$tab")?.let { libraryCards(it, tab) }
+}
+
 @Composable
 fun LibraryView(ctx: Ctx, route: Route.Library) {
     val tab = route.tab
     var nonce by remember { mutableIntStateOf(0) }
     val currentId = UiState.track?.videoId
-    if (!UiState.loggedIn) {
+    // Чи є вхід, знає лише готовий двигун; до того показуємо збережену бібліотеку.
+    if (!UiState.loggedIn && ctx.backend.link == EngineStatus.Ready && (ctx.remoteMode || UiState.ready)) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = viewPadding) {
             item { H1(tr("Бібліотека")) }
             item {
@@ -421,36 +472,30 @@ fun LibraryView(ctx: Ctx, route: Route.Library) {
         }
         return
     }
-    val state = load(Triple(tab, nonce, I18n.lang)) {
+    val state = fetch(ctx.backend, Triple(tab, nonce, I18n.lang), { savedLibrary(ctx.backend, tab) }) {
         when (tab) {
             "songs" -> {
-                val data = ctx.backend.page("VLLM", "playlist") ?: error(tr("YouTube Music не відповів"))
-                LibrarySongs(objects(data.optJSONArray("sections")).flatMap { TrackUi.list(it.optJSONArray("items")) })
+                val data = ctx.backend.page("VLLM", "playlist")
+                librarySongs(data)
             }
             "history" -> {
-                val data = ctx.backend.obj("library", tab) ?: error(tr("YouTube Music не відповів"))
-                LibraryHistory(objects(data.optJSONArray("sections")).mapNotNull { s ->
-                    TrackUi.list(s.optJSONArray("items")).takeIf { it.isNotEmpty() }?.let { TracksBlock(s.optString("title"), it) }
-                })
+                val data = ctx.backend.need("library", tab)
+                if (ctx.backend is LocalBackend) Store.write("library-$tab", data)
+                libraryHistory(data)
             }
             else -> {
-                val data = ctx.backend.obj("library", tab) ?: error(tr("YouTube Music не відповів"))
-                val wanted = mapOf("playlists" to "playlist", "albums" to "album", "artists" to "artist", "subscriptions" to "artist")[tab]
-                var items = objects(data.optJSONArray("sections")).flatMap { ShelfItem.list(it.optJSONArray("items")) }.filter { it.type == wanted }
-                if (tab == "playlists") {
-                    val likedCover = items.firstOrNull { it.id == "VLLM" }?.cover.orEmpty()
-                    val liked = ShelfItem("playlist", "VLLM", tr("Улюблені треки"), tr("Автоплейлист"), likedCover, JSONObject().put("type", "playlist").put("browseId", "VLLM"))
-                    items = listOf(liked) + items.filter { it.id != "VLLM" }
-                }
-                LibraryCards(items)
+                val data = ctx.backend.need("library", tab)
+                if (ctx.backend is LocalBackend) Store.write("library-$tab", data)
+                libraryCards(data, tab)
             }
         }
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = viewPadding) {
         item(key = "h1") { H1(tr("Бібліотека")) }
         item(key = "tabs") { ChipRow(LIBRARY_TABS, tab, { ctx.nav.replace(Route.Library(it)) }, Modifier.padding(top = 0.dp, bottom = 28.dp)) }
-        stateItems(state) { nonce++ }
-        if (state is Load.Ready) when (val data = state.value) {
+        fetchItems(ctx.backend, state) { nonce++ }
+        when (val data = state.value) {
+            null -> Unit
             is LibrarySongs -> {
                 if (data.tracks.isEmpty()) item { StateBox(tr("Тут порожньо"), tr("Лайкни трек – і він з'явиться тут.")) }
                 else {
@@ -775,12 +820,11 @@ private fun Kicker(text: String, background: androidx.compose.ui.graphics.Color,
 @Composable
 fun PageView(ctx: Ctx, route: Route.Page) {
     var nonce by remember { mutableIntStateOf(0) }
-    val state = load(Triple(route, nonce, I18n.lang)) { ctx.backend.page(route.id, route.kind) ?: error(tr("YouTube Music не відповів")) }
+    val state = fetch(ctx.backend, Triple(route, nonce, I18n.lang), { ctx.backend.saved("page-${route.id}") }) { ctx.backend.page(route.id, route.kind) }
     val currentId = UiState.track?.videoId
     LazyColumn(Modifier.fillMaxSize(), contentPadding = viewPadding) {
-        stateItems(state) { nonce++ }
-        if (state !is Load.Ready) return@LazyColumn
-        val data = state.value
+        fetchItems(ctx.backend, state) { nonce++ }
+        val data = state.value ?: return@LazyColumn
         val sections = objects(data.optJSONArray("sections"))
         val allTracks = sections.flatMap { objects(it.optJSONArray("items")) }
             .filter { it.optString("type").ifEmpty { "track" } == "track" && !it.optBoolean("unavailable") }

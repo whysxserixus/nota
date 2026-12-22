@@ -65,7 +65,8 @@ class Screenshots {
         override fun sound(done: (JSONObject) -> Unit) = done(JSONObject().put("compressor", false).put("eq", "off"))
         override fun setCompressor(on: Boolean) {}
         override fun setEq(preset: String) {}
-        override fun ytRaw(method: String, args: JSONArray, done: (Any?) -> Unit) = done(
+        override fun ytRaw(method: String, args: JSONArray, done: (Boolean, Any?) -> Unit) = done(
+            true,
             when (method) {
                 "home", "search", "library", "page" -> fixture(method)
                 "radio" -> JSONObject().put("tracks", fixture("recent"))

@@ -71,6 +71,11 @@ object Stats {
         }
     }
 
+    /** Останні прослухані треки без повторів, найсвіжіший перший. */
+    fun recentTracks(limit: Int): List<JSONObject> = load().sortedByDescending { it.optLong("at") }
+        .mapNotNull { it.optJSONObject("track") }.filter { it.optString("videoId").isNotEmpty() }
+        .distinctBy { it.optString("videoId") }.take(limit)
+
     fun recentIds(hours: Int): Set<String> {
         val since = System.currentTimeMillis() / 1000 - hours * 3600L
         return load().filter { it.optLong("at") >= since }.mapNotNull { it.optJSONObject("track")?.optString("videoId")?.ifEmpty { null } }.toSet()

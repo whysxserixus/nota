@@ -68,7 +68,7 @@ object Sync {
         if (!enabled() || UiState.remote) return
         val track = Player.current ?: return
         val vid = Player.id(track)
-        if (vid.isEmpty()) return
+        if (vid.isEmpty() || !Player.started) return
         val mark = "$vid|${!Player.playing}"
         if (mark != lastMark) {
             lastMark = mark
@@ -89,7 +89,8 @@ object Sync {
     fun pushFinal() = pushNow()
 
     private fun pushNow() {
-        if (!enabled() || UiState.remote) return
+        // Лише показана після запуску черга – ще не «де зупинився»: не затираємо нею стан іншого пристрою.
+        if (!enabled() || UiState.remote || !Player.started) return
         val track = Player.current ?: return
         val vid = Player.id(track)
         if (vid.isEmpty()) return
@@ -161,9 +162,10 @@ object Sync {
             val offset = remote.optDouble("offsetMs", 0.0) / 1000.0
             main.post {
                 LyricOffset.set(vid, offset)
-                if (Player.current == null && Handoff.pending == null) {
-                    Handoff.pending = Handoff.Queue(listOf(track), 0, at, paused = true)
-                }
+                if (Player.started || Handoff.pending != null) return@post
+                val offer = Handoff.Queue(listOf(track), 0, at, paused = true)
+                val current = Player.current
+                if (current == null) Handoff.pending = offer else if (Player.id(current) != vid) Resume.other = offer
             }
         }
     }

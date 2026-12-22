@@ -72,10 +72,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import org.json.JSONArray
@@ -155,8 +157,16 @@ class MainActivity : ComponentActivity() {
         val remotePc = if (prefs().getString("mode", "local") == "remote") savedPc() else null
         if (remotePc == null) { bind(null); return }
         pcWatch = uiScope.launch {
-            if (withContext(Dispatchers.IO) { Discovery.reachable(remotePc) }) { bind(remotePc); return@launch }
+            // Вимкнений ПК відповідає лише таймаутом: на старті чекаємо його мить, а далі вже показуємо телефон.
+            val probe = async(Dispatchers.IO) { Discovery.reachable(remotePc) }
+            val quick = when {
+                session == null -> withTimeoutOrNull(600) { probe.await() } == true
+                remoteMode -> probe.await()
+                else -> false
+            }
+            if (quick) { bind(remotePc); return@launch }
             bind(null)
+            if (probe.await() && !localBusy()) { bind(remotePc); return@launch }
             var wait = 5_000L
             var tries = 0
             while (isActive) {
@@ -174,7 +184,7 @@ class MainActivity : ComponentActivity() {
                 if (found != null) {
                     // Spotify Connect-стиль: не перехоплюємо активне локальне відтворення. ПК лишається
                     // доступним для ручного вибору в «Де грати»; авто-повертаємось, щойно музика на паузі.
-                    if (UiState.playing) { wait = 5_000L; continue }
+                    if (localBusy()) { wait = 5_000L; continue }
                     if (found.base != remotePc.base) prefs().edit().putString("pc_base", found.base).apply()
                     connect()
                     return@launch
@@ -182,6 +192,9 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    /** Телефон грає або ось-ось заграє: на ПК не перемикаємо. */
+    private fun localBusy() = !remoteMode && (UiState.playing || UiState.connecting)
 
     private fun buildUi() {
         Backends.switched = switched
@@ -301,7 +314,6 @@ internal fun NotaApp(
     }
 
     Box(Modifier.fillMaxSize().background(tone.surface)) {
-        if (hasEngine) Engine.start(LocalContext.current)
         if (engineLogin && hasEngine) {
             AndroidView(
                 factory = { context -> org.mozilla.geckoview.GeckoView(context).apply { Engine.session?.let { setSession(it) } } },
@@ -339,7 +351,8 @@ internal fun NotaApp(
                             ctx.open(ShelfItem.from(item))
                         },
                         onSettings = { settingsOpen = true; nowOpen = false },
-                    ) {
+                    ) { Column(Modifier.fillMaxSize()) {
+                        ConnectionBar(backend)
                         if (settingsOpen) {
                             SettingsView(
                                 ctx, hasEngine = hasEngine,
@@ -361,7 +374,7 @@ internal fun NotaApp(
                                 }
                             }
                         }
-                    }
+                    } }
                 }
             }
             Spacer(Modifier.height(barHeight))
@@ -591,6 +604,7 @@ private fun PlayerBar(backend: Backend, onDevices: () -> Unit, onOpen: () -> Uni
                         Text(
                             when {
                                 UiState.ad -> tr("Реклама YouTube")
+                                UiState.connecting -> tr("З'єднуюся…")
                                 track != null -> track.artist
                                 else -> tr("Обери трек")
                             },
@@ -603,7 +617,7 @@ private fun PlayerBar(backend: Backend, onDevices: () -> Unit, onOpen: () -> Uni
                     size = 44.dp, tint = if (UiState.remote) tone.primary else tone.onSurfaceVariant,
                 )
                 IconBtn(Icons.Rounded.SkipPrevious, tr("Попередній / на початок"), { backend.control("previous") }, size = 44.dp, width = 44.dp, tint = tone.onSurface)
-                PlayButton(UiState.playing, { backend.control("toggle") }, pausedWidth = 56.dp, playingWidth = 48.dp, height = 44.dp)
+                PlayButton(UiState.playing, { backend.control("toggle") }, pausedWidth = 56.dp, playingWidth = 48.dp, height = 44.dp, connecting = UiState.connecting)
                 Spacer(Modifier.width(4.dp))
                 IconBtn(Icons.Rounded.SkipNext, tr("Наступний"), { backend.control("next") }, size = 44.dp, width = 52.dp, tint = tone.onSurface)
             }
