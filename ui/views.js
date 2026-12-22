@@ -72,7 +72,7 @@ async function personalRadios() {
   } catch (_) {
     return [];
   }
-  const seeds = shuffled(recent).slice(0, PERSONAL_SEEDS);
+  const seeds = shuffled(recent.filter((track) => !isLocal(track))).slice(0, PERSONAL_SEEDS);
   const radios = await Promise.all(
     seeds.map(async (seed) => {
       try {

@@ -8,6 +8,7 @@ mod files;
 mod i18n;
 mod lastfm;
 mod listen;
+mod local;
 mod logs;
 mod lyrics;
 mod offsets;
@@ -233,6 +234,7 @@ fn main() {
     );
 
     builder
+        .register_asynchronous_uri_scheme_protocol(local::SCHEME, local::serve)
         .invoke_handler(tauri::generate_handler![
             engine_state,
             engine_reply,
@@ -307,6 +309,12 @@ fn main() {
             sync::sync_get,
             sync::sync_set,
             sync::sync_generate,
+            local::local_get,
+            local::local_add_folder,
+            local::local_remove_folder,
+            local::local_scan,
+            local::local_search,
+            local::local_play,
             lyric_offset_get,
             lyric_offset_set
         ])
@@ -331,6 +339,7 @@ fn main() {
 
             app.manage(listen::Listen::default());
             app.manage(sync::Sync::default());
+            app.manage(local::Local::load(data_dir.as_ref().map(|dir| dir.join("local.json"))));
             app.manage(Shared {
                 engine: Mutex::new(EngineState::default()),
                 engine_seen: Mutex::new(None),
@@ -373,6 +382,10 @@ fn main() {
             sync::start(&handle);
             sync::pull(&handle);
             watch_engine(&handle);
+            // «Продовжувати відтворення» для локального файлу: чекати на готовність двигуна йому не треба.
+            if plays_local(&handle.state::<Shared>()) {
+                resume_session(&handle, false);
+            }
             retry_scrobbles(&handle);
             open_listen_links(&handle);
             Ok(())

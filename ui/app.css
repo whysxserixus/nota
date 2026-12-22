@@ -959,6 +959,36 @@ html.remote .shell {
   grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
   gap: 28px 16px;
 }
+.local-folders {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 16px;
+}
+.local-folder {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 4px 4px 16px;
+  border-radius: var(--r-md);
+  background: var(--surface-container);
+}
+.local-folder > svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.local-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.local-search {
+  max-width: 560px;
+  margin-bottom: 16px;
+}
 .search-history {
   display: flex;
   flex-wrap: wrap;

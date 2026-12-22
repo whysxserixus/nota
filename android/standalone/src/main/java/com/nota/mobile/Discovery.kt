@@ -197,11 +197,14 @@ object Handoff {
 
     @Volatile var pending: Queue? = null
 
+    /** Локальних файлів ПК телефон не має: їх у черзі не забираємо, а замість поточного такого йде наступний трек. */
     fun current(): Queue? {
-        val tracks = UiState.queue.map { it.raw }
-        val index = UiState.queueIndex
-        if (tracks.isEmpty() || index !in tracks.indices) return null
-        return Queue(tracks, index, UiState.displayedPositionMs() / 1000.0)
+        val all = UiState.queue
+        val now = all.getOrNull(UiState.queueIndex) ?: return null
+        val tracks = all.filterNot { it.local }.map { it.raw }
+        val index = all.take(UiState.queueIndex).count { !it.local }
+        if (index !in tracks.indices) return null
+        return Queue(tracks, index, if (now.local) 0.0 else UiState.displayedPositionMs() / 1000.0)
     }
 
     fun toPc(pc: Transfer.Pc, queue: Queue) = Discovery.post(

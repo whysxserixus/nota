@@ -84,6 +84,18 @@ pub(crate) fn emit_player(app: &AppHandle) {
     };
     let presence = match (&np.track, np.paused, np.status.as_str()) {
         _ if !show_status => None,
+        // Без id, обкладинки й кімнати: посилатися на локальний файл нікуди.
+        (Some(track), false, "playing" | "buffering") if track.is_local() => Some(discord::Presence {
+            title: track.title.clone(),
+            artist: lyrics::first_artist(&track.artist),
+            album: track.album_name(),
+            cover: String::new(),
+            video_id: String::new(),
+            started_at: discord::now_unix() - np.position.round() as i64,
+            duration: np.duration.round() as i64,
+            line,
+            listen: String::new(),
+        }),
         (Some(track), false, "playing" | "buffering") => Some(discord::Presence {
             title: track.title.clone(),
             artist: lyrics::first_artist(&track.artist),
@@ -143,7 +155,8 @@ pub(crate) fn load_track(app: &AppHandle, from: Option<(f64, bool)>) {
     };
     let Some(id) = id else { return };
     // Гість «Слухати разом» грає рівно те, що хост (його Nota вже вибрала аудіоверсію): інша версія – інший таймінг.
-    if listen::is_guest(app) {
+    // У локального файлу аудіоверсії немає.
+    if playback::is_local(&id) || listen::is_guest(app) {
         start_track(app, from, None);
         return;
     }
@@ -187,7 +200,7 @@ async fn audio_version(app: &AppHandle, video_id: &str) -> Option<Track> {
 fn prefetch_audio_version(app: &AppHandle) {
     let shared = app.state::<Shared>();
     let Some(id) = shared.playback.locked().upcoming().map(|t| t.video_id.clone()) else { return };
-    if shared.audio.locked().contains_key(&id) {
+    if playback::is_local(&id) || shared.audio.locked().contains_key(&id) {
         return;
     }
     let handle = app.clone();
@@ -226,12 +239,14 @@ fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Trac
         record_listen(app, Some(track.clone()));
     }
     fetch_rating(app, track.video_id.clone());
-    if engine_dormant() {
+    // Звучить лише одне джерело: інше замовкає до того, як почне це.
+    player_cmd(app, !track.is_local(), "stop", &Value::Null);
+    if player_dormant(app) {
         // Сторінка двигуна спить чи ще вантажиться: команда «load» їй не дійде. Трек чекає в `Resume`,
         // і `resume_session` увімкне його, щойно двигун звітує «готовий».
         let (start, paused) = from.unwrap_or((0.0, false));
         *shared.resume.locked() = Some(Resume { video_id: track.video_id.clone(), start, paused, sent: false });
-        wake_engine(app);
+        wake_player(app);
     } else {
         engine_cmd(app, "volume", &Value::from(volume));
         engine_cmd(app, "compressor", &Value::from(shared.config.locked().compressor));
@@ -245,6 +260,9 @@ fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Trac
             load["paused"] = Value::from(paused);
         }
         engine_cmd(app, "load", &load);
+        if track.is_local() {
+            local::announce(app, &track);
+        }
     }
 
     let fresh = lyrics::Lyrics::with_status(&track.video_id, "loading");
@@ -255,6 +273,15 @@ fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Trac
     emit_player(app);
     emit_queue(app);
     prefetch_audio_version(app);
+}
+
+/// Будить вікно, яке має грати поточний трек.
+fn wake_player(app: &AppHandle) {
+    if plays_local(&app.state::<Shared>()) {
+        local::open(app);
+    } else {
+        wake_engine(app);
+    }
 }
 
 pub(crate) fn stop_playback(app: &AppHandle) {
@@ -284,10 +311,12 @@ fn record_listen(app: &AppHandle, next: Option<Track>) {
         if cfg.private_mode { String::new() } else { cfg.lastfm_session.clone() }
     };
     if !lastfm_session.is_empty() {
-        if let Some(p) = done.as_ref().filter(|p| lastfm::counts(p.seconds, p.track.duration)) {
+        // У файлу без тегів виконавця немає – Last.fm таке не приймає.
+        let named = |track: &Track| !track.artist.trim().is_empty();
+        if let Some(p) = done.as_ref().filter(|p| named(&p.track) && lastfm::counts(p.seconds, p.track.duration)) {
             shared.scrobbles.push(lastfm::Scrobble { song: lastfm_song(&p.track), at: p.at });
         }
-        let playing = started.as_ref().map(lastfm_song);
+        let playing = started.as_ref().filter(|t| named(t)).map(lastfm_song);
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
             lastfm_sync(&handle, &lastfm_session, playing).await;
@@ -353,7 +382,7 @@ pub(crate) fn lastfm_song(track: &Track) -> lastfm::Song {
 
 fn fetch_rating(app: &AppHandle, video_id: String) {
     let shared = app.state::<Shared>();
-    if !shared.engine.locked().logged_in || shared.rating.locked().0 == video_id {
+    if playback::is_local(&video_id) || !shared.engine.locked().logged_in || shared.rating.locked().0 == video_id {
         return;
     }
     let handle = app.clone();
@@ -435,7 +464,7 @@ pub(crate) fn go_previous(app: &AppHandle) {
 
 /// Поки двигун спить, перемотування запам'ятовує позицію, з якої трек увімкнеться.
 fn seek_to(app: &AppHandle, position: f64) {
-    if !engine_dormant() {
+    if !player_dormant(app) {
         engine_cmd(app, "seek", &Value::from(position));
         return;
     }
@@ -464,7 +493,9 @@ fn toggle_play(app: &AppHandle) {
 pub(crate) fn resume_session(app: &AppHandle, play: bool) -> bool {
     let shared = app.state::<Shared>();
     let current = shared.playback.locked().current().map(|t| t.video_id.clone());
-    let ready = shared.engine.locked().ready && !engine_dormant();
+    let local = plays_local(&shared);
+    let ready = !player_dormant(app) && (local || shared.engine.locked().ready);
+    let mut paused = false;
     let from = {
         let mut slot = shared.resume.locked();
         let Some(resume) = slot.as_mut().filter(|r| Some(&r.video_id) == current.as_ref()) else {
@@ -473,6 +504,7 @@ pub(crate) fn resume_session(app: &AppHandle, play: bool) -> bool {
         if play {
             resume.paused = false;
         }
+        paused |= resume.paused;
         if !ready || (resume.sent && !play) {
             None
         } else {
@@ -483,7 +515,8 @@ pub(crate) fn resume_session(app: &AppHandle, play: bool) -> bool {
     match from {
         Some(from) => load_track(app, Some(from)),
         // Двигун не готовий: на старті він і так вантажиться, а приспаний треба розбудити.
-        None if !ready => wake_engine(app),
+        // Вікно локальних файлів заради паузи не відкриваємо.
+        None if !ready && !(local && paused) => wake_player(app),
         None => {}
     }
     true
@@ -624,12 +657,12 @@ pub(crate) fn do_control(app: &AppHandle, action: &str, value: Option<f64>) {
         return;
     }
     // Дія відтворення будить приспаний двигун (пульт, Krai, трей, гарячі клавіші, медіаклавіші).
-    if matches!(action, "toggle" | "next" | "previous" | "seek") {
+    if matches!(action, "toggle" | "next" | "previous" | "seek") && !plays_local(&shared) {
         wake_engine(app);
     }
     match action {
         "toggle" => toggle_play(app),
-        "pause" if engine_dormant() => {
+        "pause" if player_dormant(app) => {
             if let Some(resume) = shared.resume.locked().as_mut() {
                 resume.paused = true;
             }
@@ -747,6 +780,15 @@ fn publish_lyrics(app: &AppHandle, found: lyrics::Lyrics) {
 /// приходить окремим оновленням і заміняє його.
 async fn fetch_lyrics(app: &AppHandle, http: &reqwest::Client, key: &str, query: &lyrics::Query) -> lyrics::Lyrics {
     use futures_util::future::{select, Either};
+    if playback::is_local(key) {
+        let (handle, id) = (app.clone(), key.to_string());
+        let own = tauri::async_runtime::spawn_blocking(move || local::lyrics(&handle, &id)).await.ok().flatten();
+        return match own {
+            Some(found) => found,
+            None if query.artist.trim().is_empty() => lyrics::Lyrics::with_status(key, "none"),
+            None => lyrics::fetch(http, key, query).await,
+        };
+    }
     let ytm = Box::pin(async {
         let call = engine_call(app, "lyrics", vec![Value::from(key)]);
         match tokio::time::timeout(Duration::from_secs(15), call).await {

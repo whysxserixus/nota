@@ -454,7 +454,7 @@ fn maybe_auto_start(app: &AppHandle, np: &NowPlaying) {
             emit(app);
         }
     }
-    if np.status != "playing" {
+    if np.status != "playing" || np.track.as_ref().is_some_and(Track::is_local) {
         return;
     }
     let shared = app.state::<Shared>();
@@ -482,7 +482,7 @@ fn maybe_auto_start(app: &AppHandle, np: &NowPlaying) {
 fn auto_expired(app: &AppHandle) -> bool {
     let shared = app.state::<Shared>();
     let private = shared.config.locked().private_mode;
-    let playing = matches!(now_playing(&shared).status.as_str(), "playing" | "buffering");
+    let playing = !plays_local(&shared) && matches!(now_playing(&shared).status.as_str(), "playing" | "buffering");
     let listen = app.state::<Listen>();
     let mut auto = listen.auto.locked();
     if !auto.room {
@@ -572,8 +572,12 @@ fn state_message(state: &RoomState) -> Message {
     Message::text(serde_json::json!({ "t": "state", "state": state }).to_string())
 }
 
-fn snapshot(np: &NowPlaying, seen: Option<Instant>, clock: Clock) -> Option<RoomState> {
+fn snapshot(np: &NowPlaying, seen: Option<Instant>, host: &Host) -> Option<RoomState> {
     let track = np.track.as_ref()?;
+    // Локального файлу гості не мають: для них хост на паузі там, де був останній трек YouTube Music.
+    if track.is_local() {
+        return host.sent.as_ref().map(|(last, _)| RoomState { playing: false, ..last.clone() });
+    }
     if !matches!(np.status.as_str(), "playing" | "buffering" | "paused") {
         return None;
     }
@@ -588,7 +592,7 @@ fn snapshot(np: &NowPlaying, seen: Option<Instant>, clock: Clock) -> Option<Room
         cover: track.cover.clone(),
         position_ms: (position * 1000.0).round() as i64,
         playing: !np.paused,
-        sent_at: clock.server_now(now_ms()),
+        sent_at: host.clock.server_now(now_ms()),
     })
 }
 
@@ -599,7 +603,7 @@ pub(crate) fn on_player(app: &AppHandle, np: &NowPlaying) {
     let mut host = listen.host.locked();
     let Some(tx) = host.tx.clone() else { return };
     let seen = *app.state::<Shared>().engine_seen.locked();
-    let Some(next) = snapshot(np, seen, host.clock) else { return };
+    let Some(next) = snapshot(np, seen, &host) else { return };
     if host.sent.as_ref().is_some_and(|(last, at)| !changed(last, at.elapsed().as_millis() as i64, &next)) {
         return;
     }
@@ -614,7 +618,7 @@ fn publish_now(app: &AppHandle) -> Option<RoomState> {
     let seen = *shared.engine_seen.locked();
     let listen = app.state::<Listen>();
     let mut host = listen.host.locked();
-    let next = snapshot(&np, seen, host.clock)?;
+    let next = snapshot(&np, seen, &host)?;
     host.sent = Some((next.clone(), Instant::now()));
     Some(next)
 }
@@ -831,7 +835,7 @@ async fn guest_session(app: &AppHandle, session: u64, socket: Socket) -> Option<
 
 fn room_state(value: &Value) -> Option<RoomState> {
     let state: RoomState = serde_json::from_value(value.clone()).ok()?;
-    (!state.video_id.is_empty() && playback::valid_video_id(&state.video_id)).then_some(state)
+    (!state.video_id.is_empty() && playback::valid_video_id(&state.video_id) && !playback::is_local(&state.video_id)).then_some(state)
 }
 
 fn guest_message(app: &AppHandle, session: u64, text: &str) -> Option<&'static str> {
@@ -1001,6 +1005,18 @@ mod tests {
 
     fn state(position_ms: i64, playing: bool, sent_at: i64) -> RoomState {
         RoomState { video_id: "dQw4w9WgXcQ".into(), position_ms, playing, sent_at, ..Default::default() }
+    }
+
+    #[test]
+    fn local_file_pauses_the_room_and_never_names_itself() {
+        let track = Track { video_id: "loc-00112233aabbccdd".into(), title: "Файл".into(), source: playback::Source::Local, ..Default::default() };
+        let np = NowPlaying { track: Some(track), status: "playing".into(), position: 5.0, ..Default::default() };
+        let mut host = Host::default();
+        assert!(snapshot(&np, None, &host).is_none());
+        host.sent = Some((state(70_000, true, 1), Instant::now()));
+        let seen = snapshot(&np, None, &host).unwrap();
+        assert_eq!((seen.video_id.as_str(), seen.playing, seen.position_ms), ("dQw4w9WgXcQ", false, 70_000));
+        assert!(room_state(&serde_json::json!({ "videoId": "loc-00112233aabbccdd" })).is_none());
     }
 
     #[test]

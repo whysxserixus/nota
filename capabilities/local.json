@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "local-player",
+  "description": "Приховане вікно, яке грає локальні файли: лише повідомляє стан плеєра.",
+  "windows": ["local"],
+  "permissions": ["allow-engine-state", "allow-engine-media", "allow-engine-spectrum"]
+}

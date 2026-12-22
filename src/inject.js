@@ -381,6 +381,11 @@
   const load = (p, id, title, length, start = 0, paused = false) => {
     const now = Date.now();
     Object.assign(want, { id, title, length, alias: "", loadedAt: now, waitFrom: now, reloads: 0, ended: false, lastPosition: start, lastDuration: 0 });
+    // Пауза ще стихає (250 мс), а вже вмикають інший трек: її кінець не має зупинити новий.
+    clearInterval(fadeTimer);
+    fadeTimer = 0;
+    fadingOut = false;
+    fade = 1;
     tidyQueue();
     applyVolume();
     if (paused) p.cueVideoById(id, start);

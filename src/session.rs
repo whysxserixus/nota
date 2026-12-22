@@ -133,6 +133,14 @@ mod tests {
     }
 
     #[test]
+    fn queue_saved_before_local_files_still_loads() {
+        let raw = r#"{"queue":[{"videoId":"dQw4w9WgXcQ","title":"Стара","artist":"Х","artists":[{"name":"Х","id":"UC1"}],"album":null,"duration":212.0,"cover":"https://x/y","explicit":false}],"index":0,"position":12.5,"listen":null}"#;
+        let saved = parse(raw);
+        assert_eq!((saved.position, saved.current().unwrap().title.as_str()), (12.5, "Стара"));
+        assert!(!saved.current().unwrap().is_local());
+    }
+
+    #[test]
     fn broken_file_is_set_aside_and_missing_is_empty() {
         let dir = temp("broken");
         let path = dir.join("session.json");

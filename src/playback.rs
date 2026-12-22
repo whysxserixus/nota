@@ -1,7 +1,23 @@
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const QUEUE_LIMIT: usize = 5000;
+pub const QUEUE_LIMIT: usize = 5000;
+pub const LOCAL_PREFIX: &str = "loc-";
+
+/// Звідки звучить трек: файл на цьому ПК чи сторінка YouTube Music (і все, що записано до появи поля).
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    Local,
+    #[default]
+    #[serde(other)]
+    Youtube,
+}
+
+/// Id файлу – 20 символів, id YouTube – 11, тож за id джерело видно й там, де самого треку нема.
+pub fn is_local(id: &str) -> bool {
+    id.len() == 20 && id.starts_with(LOCAL_PREFIX)
+}
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -21,6 +37,7 @@ pub struct Track {
     pub duration: f64,
     pub cover: String,
     pub explicit: bool,
+    pub source: Source,
 }
 
 pub fn valid_video_id(id: &str) -> bool {
@@ -34,6 +51,10 @@ fn clip(text: &mut String, max: usize) {
 }
 
 impl Track {
+    pub fn is_local(&self) -> bool {
+        self.source == Source::Local
+    }
+
     pub fn album_name(&self) -> String {
         self.album.as_ref().map(|a| a.name.clone()).unwrap_or_default()
     }
@@ -54,9 +75,12 @@ impl Track {
             clip(&mut album.name, 300);
             clip(&mut album.id, 80);
         }
+        self.source = if is_local(&self.video_id) { Source::Local } else { Source::Youtube };
         let cover_ok = self.cover.starts_with("https://")
             || (cfg!(debug_assertions) && self.cover.starts_with("http://127.0.0.1"));
-        if !cover_ok {
+        if self.is_local() && !self.cover.is_empty() {
+            self.cover = crate::local::cover_url(&self.video_id);
+        } else if !cover_ok {
             self.cover.clear();
         }
         if !self.duration.is_finite() || self.duration < 0.0 {
@@ -281,6 +305,23 @@ impl Playback {
             }
             _ => false,
         }
+    }
+
+    /// Прибирає всі треки, для яких `gone`. Повертає, чи зник поточний: тоді індекс – на наступному, що лишився.
+    pub fn purge(&mut self, gone: impl Fn(&Track) -> bool) -> bool {
+        let keep: Vec<bool> = self.queue.iter().map(|t| !gone(t)).collect();
+        if keep.iter().all(|&kept| kept) {
+            return false;
+        }
+        let place = |i: usize| keep[..i].iter().filter(|&&kept| kept).count();
+        let lost = self.index.is_some_and(|i| !keep[i]);
+        self.history = self.history.iter().filter(|&&i| keep.get(i) == Some(&true)).map(|&i| place(i)).collect();
+        self.index = self.index.map(place);
+        let mut kept = keep.iter();
+        self.queue.retain(|_| kept.next() == Some(&true));
+        self.index = self.index.filter(|_| !self.queue.is_empty()).map(|i| i.min(self.queue.len() - 1));
+        self.revision += 1;
+        lost
     }
 
     pub fn move_track(&mut self, from: usize, to: usize) -> bool {
@@ -509,6 +550,74 @@ mod tests {
         };
         assert!(!pb.replace(vec![bad, Track::default()], 0));
         assert!(pb.current().is_none());
+    }
+
+    const FILE_A: &str = "loc-00112233aabbccdd";
+    const FILE_B: &str = "loc-ffeeddccbbaa9988";
+
+    #[test]
+    fn source_is_known_by_id_and_defaults_to_youtube() {
+        // Черга, записана до локальних файлів, і поле, якого ми не знаємо.
+        let old: Track = serde_json::from_str(r#"{"videoId":"dQw4w9WgXcQ","title":"x","cover":"https://i.ytimg.com/a.jpg"}"#).unwrap();
+        let other: Track = serde_json::from_str(r#"{"videoId":"dQw4w9WgXcQ","title":"x","source":"radio"}"#).unwrap();
+        assert_eq!((old.source, other.source), (Source::Youtube, Source::Youtube));
+        // Телефон міг повернути трек без джерела чи з чужою обкладинкою.
+        let sent: Track = serde_json::from_str(&format!(r#"{{"videoId":"{FILE_A}","title":"x","cover":"/cover/{FILE_A}"}}"#)).unwrap();
+        let forged = Track { source: Source::Local, ..track("dQw4w9WgXcQ") };
+        // Id YouTube теж може починатися з `loc-`.
+        let mut pb = Playback::new(100, false, "off");
+        assert!(pb.replace(vec![sent, forged, track("loc-aBcD_12")], 0));
+        assert_eq!(pb.queue.iter().map(|t| t.source).collect::<Vec<_>>(), [Source::Local, Source::Youtube, Source::Youtube]);
+        assert_eq!(pb.queue[0].cover, crate::local::cover_url(FILE_A));
+        assert!(serde_json::to_string(&pb.queue[0]).unwrap().contains(r#""source":"local""#));
+    }
+
+    #[test]
+    fn mixed_queue_moves_between_sources() {
+        let mut pb = playback(&["yt1", FILE_A, "yt2", FILE_B], 0);
+        let local = |pb: &Playback| pb.current().unwrap().is_local();
+        let mut seen = vec![local(&pb)];
+        while pb.go_next(true) {
+            seen.push(local(&pb));
+        }
+        assert_eq!(seen, [false, true, false, true]);
+        assert!(pb.go_previous());
+        assert_eq!(current(&pb), "yt2");
+        pb.repeat = "all".into();
+        assert!(pb.go_next(true) && pb.go_next(true));
+        assert_eq!(current(&pb), "yt1");
+        pb.repeat = "one".into();
+        assert!(pb.jump(1) && pb.go_next(true));
+        assert_eq!(current(&pb), FILE_A);
+        pb.repeat = "off".into();
+        pb.shuffle = true;
+        pb.history.clear();
+        let mut seen = vec![current(&pb).to_string()];
+        while pb.go_next(true) {
+            seen.push(current(&pb).to_string());
+        }
+        seen.sort();
+        assert_eq!(seen, [FILE_A, FILE_B, "yt1", "yt2"]);
+    }
+
+    #[test]
+    fn purge_keeps_place_in_the_queue() {
+        let gone = |t: &Track| t.is_local();
+        let mut pb = playback(&[FILE_A, "a", FILE_B, "b"], 0);
+        assert!(pb.jump(1) && pb.jump(3));
+        assert!(!pb.purge(gone));
+        assert_eq!((current(&pb), pb.index, pb.history.as_slice()), ("b", Some(1), [0].as_slice()));
+        assert!(!pb.purge(gone));
+
+        let mut pb = playback(&["a", FILE_A, FILE_B, "b"], 1);
+        assert!(pb.purge(gone));
+        assert_eq!(current(&pb), "b");
+        let mut pb = playback(&["a", FILE_A], 1);
+        assert!(pb.purge(gone));
+        assert_eq!(current(&pb), "a");
+        let mut pb = playback(&[FILE_A], 0);
+        assert!(pb.purge(gone));
+        assert!(pb.current().is_none() && pb.index.is_none());
     }
 
     #[test]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-local-get"
+description = "Enables the local_get command without any pre-configured scope."
+commands.allow = ["local_get"]
+
+[[permission]]
+identifier = "deny-local-get"
+description = "Denies the local_get command without any pre-configured scope."
+commands.deny = ["local_get"]

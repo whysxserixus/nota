@@ -78,6 +78,12 @@
     "allow-sync-get",
     "allow-sync-set",
     "allow-sync-generate",
+    "allow-local-get",
+    "allow-local-add-folder",
+    "allow-local-remove-folder",
+    "allow-local-scan",
+    "allow-local-search",
+    "allow-local-play",
     "allow-lyric-offset-get",
     "allow-lyric-offset-set"
   ]

@@ -49,7 +49,7 @@ async function loadStats() {
   const id = currentId();
   if ($("now").hidden || id === statsFor) return;
   statsFor = id;
-  if (!id) return paintStats(null);
+  if (!id || isLocal(player.track)) return paintStats(null);
   if (!statsCache.has(id)) paintStats("loading");
   try {
     const data = await statsOf(id);

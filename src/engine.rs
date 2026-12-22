@@ -25,8 +25,44 @@ fn engine_eval(app: &AppHandle, js: &str) {
     }
 }
 
+/// Поточний трек – файл на ПК: грає його вікно `local`, а не сторінка YouTube Music.
+pub(crate) fn plays_local(shared: &Shared) -> bool {
+    shared.playback.locked().current().is_some_and(Track::is_local)
+}
+
+/// Команда вікну, яке грає поточний трек (мова – завжди двигуну: вона для його запитів).
 pub(crate) fn engine_cmd(app: &AppHandle, action: &str, value: &Value) {
-    engine_eval(app, &format!("window.__nota && window.__nota.cmd('{action}', {value});"));
+    let local = action != "lang" && plays_local(&app.state::<Shared>());
+    player_cmd(app, local, action, value);
+}
+
+pub(crate) fn player_cmd(app: &AppHandle, local: bool, action: &str, value: &Value) {
+    let js = format!("window.__nota && window.__nota.cmd('{action}', {value});");
+    if !local {
+        engine_eval(app, &js);
+    } else if let Some(window) = app.get_webview_window(local::WINDOW) {
+        let _ = window.eval(js);
+    }
+}
+
+pub(crate) fn stop_sources(app: &AppHandle) {
+    for local in [false, true] {
+        player_cmd(app, local, "stop", &Value::Null);
+    }
+}
+
+/// Вікно, що має грати поточний трек, ще не готове: команди йому не дійдуть, трек чекає в `Resume`.
+pub(crate) fn player_dormant(app: &AppHandle) -> bool {
+    if plays_local(&app.state::<Shared>()) { !local::ready(app) } else { engine_dormant() }
+}
+
+fn mentions_local(value: &Value) -> bool {
+    match value {
+        Value::String(text) => playback::is_local(text),
+        Value::Array(items) => items.iter().any(mentions_local),
+        Value::Object(fields) => fields.values().any(mentions_local),
+        _ => false,
+    }
 }
 
 pub(crate) async fn engine_call(app: &AppHandle, method: &str, args: Vec<Value>) -> Result<Value, String> {
@@ -35,6 +71,10 @@ pub(crate) async fn engine_call(app: &AppHandle, method: &str, args: Vec<Value>)
     ];
     if !METHODS.contains(&method) {
         return Err(tr("невідомий запит").into());
+    }
+    // Id локального файлу не має піти на YouTube, хоч би хто його сюди передав.
+    if args.iter().any(mentions_local) {
+        return Err(tr("Це локальний файл – у YouTube Music його немає").into());
     }
     wake_engine(app);
     let shared = app.state::<Shared>();
@@ -72,8 +112,20 @@ pub(crate) async fn engine_call(app: &AppHandle, method: &str, args: Vec<Value>)
 }
 
 #[tauri::command]
-pub(crate) fn engine_state(app: AppHandle, shared: State<'_, Shared>, state: EngineState) {
+pub(crate) fn engine_state(app: AppHandle, window: WebviewWindow, shared: State<'_, Shared>, state: EngineState) {
     let state = state.sanitized();
+    let local = plays_local(&shared);
+    if window.label() == local::WINDOW {
+        local::seen(&app);
+        if local {
+            {
+                let mut engine = shared.engine.locked();
+                *engine = EngineState { ready: engine.ready, logged_in: engine.logged_in, ..state.clone() };
+            }
+            follow_player(&app, &shared, state);
+        }
+        return;
+    }
     match SLEEP.load(Ordering::Relaxed) {
         // Останній звіт сторінки, яку саме вивантажуємо: він не має розбудити двигун.
         ASLEEP => return,
@@ -90,10 +142,14 @@ pub(crate) fn engine_state(app: AppHandle, shared: State<'_, Shared>, state: Eng
     if state.ready && !shared.engine.locked().ready {
         engine_cmd(&app, "lang", &Value::from(i18n::current()));
     }
-    let was_logged_in = {
+    let (was_ready, was_logged_in) = {
         let mut engine = shared.engine.locked();
-        let before = engine.logged_in;
-        *engine = state.clone();
+        let before = (engine.ready, engine.logged_in);
+        if local {
+            (engine.ready, engine.logged_in) = (state.ready, state.logged_in);
+        } else {
+            *engine = state.clone();
+        }
         before
     };
 
@@ -106,7 +162,18 @@ pub(crate) fn engine_state(app: AppHandle, shared: State<'_, Shared>, state: Eng
         }
         let _ = app.emit("account", true);
     }
+    // Грає файл: від сторінки YouTube Music потрібні лише готовність і вхід.
+    if local {
+        if (was_ready, was_logged_in) != (state.ready, state.logged_in) {
+            emit_player(&app);
+        }
+    } else {
+        follow_player(&app, &shared, state);
+    }
+}
 
+/// Звіт вікна, яке грає поточний трек: початок, кінець, помилка.
+fn follow_player(app: &AppHandle, shared: &Shared, state: EngineState) {
     enum Step {
         None,
         Next,
@@ -126,7 +193,10 @@ pub(crate) fn engine_state(app: AppHandle, shared: State<'_, Shared>, state: Eng
                 if matches!(state.status.as_str(), "playing" | "buffering") {
                     pb.started = true;
                     pb.loading = false;
-                    pb.errors = 0;
+                    // Зниклий файл перед помилкою теж «буферизує»: інакше черга з них гортається без кінця.
+                    if state.status == "playing" || !track.is_local() {
+                        pb.errors = 0;
+                    }
                 } else if hold && pb.loading && state.status == "paused" {
                     pb.started = true;
                     pb.loading = false;
@@ -139,7 +209,10 @@ pub(crate) fn engine_state(app: AppHandle, shared: State<'_, Shared>, state: Eng
                     lyrics_for = Some((track.clone(), state.duration));
                 }
             }
-            if state.status == "error" && pb.loading && !pb.started && pb.failed != track.video_id {
+            // Файл може зникнути й посеред треку (видалили, від'єднали диск).
+            let broken = if track.is_local() { same } else { pb.loading && !pb.started };
+            if state.status == "error" && broken && pb.failed != track.video_id {
+                pb.started = false;
                 pb.failed = track.video_id.clone();
                 pb.errors += 1;
                 step = if pb.errors <= 3 { Step::Skip } else { Step::Failed };
@@ -152,26 +225,26 @@ pub(crate) fn engine_state(app: AppHandle, shared: State<'_, Shared>, state: Eng
     }
 
     if let Some((track, duration)) = lyrics_for {
-        request_lyrics(&app, &track, duration);
+        request_lyrics(app, &track, duration);
     }
     match step {
-        Step::Next | Step::Skip | Step::Failed if listen::guest_hold(&app, !matches!(step, Step::Next)) => {}
-        Step::Next => advance(&app, true),
+        Step::Next | Step::Skip | Step::Failed if listen::guest_hold(app, !matches!(step, Step::Next)) => {}
+        Step::Next => advance(app, true),
         Step::Skip => {
             let _ = app.emit("playback-error", "skip");
-            advance(&app, true);
+            advance(app, true);
         }
         Step::Failed => {
-            let _ = app.emit("playback-error", "failed");
-            stop_playback(&app);
+            let _ = app.emit("playback-error", if plays_local(shared) { "file" } else { "failed" });
+            stop_playback(app);
         }
-        Step::None => emit_player(&app),
+        Step::None => emit_player(app),
     }
     if state.ready {
-        resume_session(&app, false);
+        resume_session(app, false);
     }
     if state.status == "playing" {
-        save_session(&app, false);
+        save_session(app, false);
     }
 }
 
@@ -187,6 +260,14 @@ pub(crate) fn watch_engine(app: &AppHandle) {
         let mut idle_since: Option<Instant> = None;
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
+            let shared = handle.state::<Shared>();
+            // Вікно локальних файлів замовкло посеред треку (сторінка впала): відкриваємо знову з того ж місця.
+            let local = plays_local(&shared);
+            if local && shared.playback.locked().started && !local::ready(&handle) {
+                keep_place(&shared, false);
+                resume_session(&handle, false);
+            }
+            local::tidy(&handle, local);
             if SLEEP.load(Ordering::Relaxed) == ASLEEP {
                 bad_since = None;
                 delay = ENGINE_RETRY.0;
@@ -194,7 +275,6 @@ pub(crate) fn watch_engine(app: &AppHandle) {
                 idle_since = None;
                 continue;
             }
-            let shared = handle.state::<Shared>();
             let seen = *shared.engine_seen.locked();
             let healthy = shared.engine.locked().ready && seen.is_some_and(|t| t.elapsed() < ENGINE_STALE);
             if healthy {
@@ -224,7 +304,9 @@ pub(crate) fn watch_engine(app: &AppHandle) {
             if engine.is_visible().unwrap_or(false) {
                 continue;
             }
-            keep_place(&shared, false);
+            if !local {
+                keep_place(&shared, false);
+            }
             if let Err(err) = engine.navigate(engine_home()) {
                 log::warn!("не вдалося перезавантажити двигун: {err}");
             }
@@ -280,6 +362,7 @@ fn sleep_engine(app: &AppHandle) {
     let shared = app.state::<Shared>();
     let track = shared.playback.locked().current().cloned();
     keep_place(&shared, true);
+    local::close(app);
     SLEEP.store(ASLEEP, Ordering::Relaxed);
     {
         let mut state = shared.engine.locked();
@@ -379,7 +462,16 @@ pub(crate) fn engine_blocks(uri: &str, asset: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::engine_blocks;
+    use super::{engine_blocks, mentions_local};
+
+    #[test]
+    fn local_ids_are_found_at_any_depth() {
+        let id = "loc-00112233aabbccdd";
+        assert!(mentions_local(&serde_json::json!(id)));
+        assert!(mentions_local(&serde_json::json!(["Назва", ["dQw4w9WgXcQ", id]])));
+        assert!(mentions_local(&serde_json::json!({ "a": [{ "b": id }] })));
+        assert!(!mentions_local(&serde_json::json!(["dQw4w9WgXcQ", "loc-aBcD_12", 5, null, { "all": true }])));
+    }
 
     #[test]
     fn engine_filter_cuts_covers_fonts_and_telemetry() {

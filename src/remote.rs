@@ -218,7 +218,7 @@ pub fn start(app: &AppHandle, port: u16) {
     for name in EVENTS {
         let events = events.clone();
         app.listen_any(name, move |event| {
-            let message = format!(r#"{{"event":"{name}","payload":{}}}"#, event.payload());
+            let message = format!(r#"{{"event":"{name}","payload":{}}}"#, crate::local::for_remote(event.payload()));
             let _ = events.send(message.into());
         });
     }
@@ -238,6 +238,7 @@ pub fn start(app: &AppHandle, port: u16) {
             .route("/party/api/state", get(party_state))
             .route("/party/api/search", get(party_search))
             .route("/party/api/add", post(party_add))
+            .route("/cover/{id}", get(local_cover))
             .route("/app/info", get(app_info))
             .route("/app/nota-mobile.apk", get(app_download))
             .route("/{*path}", get(asset))
@@ -493,8 +494,20 @@ async fn invoke(State(ctx): State<Ctx>, Path(command): Path<String>, headers: He
     }
     let args = body.map(|Json(value)| value).unwrap_or(Value::Null);
     match crate::remote_invoke(&ctx.app, &command, args).await {
-        Ok(data) => Json(json!({ "data": data })).into_response(),
+        Ok(data) => ([(header::CONTENT_TYPE, "application/json")], crate::local::for_remote(&json!({ "data": data }).to_string())).into_response(),
         Err(message) => error(StatusCode::BAD_REQUEST, message),
+    }
+}
+
+/// Обкладинка локального файлу. Самих файлів і шляхів до них пульт не бачить.
+async fn local_cover(State(ctx): State<Ctx>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    if session(&ctx, &headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let found = tauri::async_runtime::spawn_blocking(move || crate::local::cover(&ctx.app, &id)).await.ok().flatten();
+    match found {
+        Some((mime, body)) => ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "max-age=3600".into())], body).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 

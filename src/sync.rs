@@ -101,7 +101,7 @@ fn creds(shared: &Shared) -> Option<(String, String)> {
 /// Що публікувати з поточного стану; `None` – немає треку.
 fn snap(np: &NowPlaying) -> Option<Snap> {
     let track = np.track.as_ref()?;
-    if !playback::valid_video_id(&track.video_id) {
+    if !playback::valid_video_id(&track.video_id) || track.is_local() {
         return None;
     }
     let ms = |s: f64| if s.is_finite() && s > 0.0 { (s * 1000.0).round() as i64 } else { 0 };

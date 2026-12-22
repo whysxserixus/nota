@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-local-add-folder"
+description = "Enables the local_add_folder command without any pre-configured scope."
+commands.allow = ["local_add_folder"]
+
+[[permission]]
+identifier = "deny-local-add-folder"
+description = "Denies the local_add_folder command without any pre-configured scope."
+commands.deny = ["local_add_folder"]
