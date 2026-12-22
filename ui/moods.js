@@ -26,8 +26,9 @@ function moodTile({ title, params, color }) {
 
 async function searchHome() {
   const groups = await cachedMoods();
-  if (!groups.length) return [stateBox(t("Пошук"), t("Введи назву треку, виконавця чи альбому вгорі – або натисни Ctrl+K."))];
-  return [h("h1", { text: t("Пошук") }), ...groups.map((group) => section(group.title, h("div", { class: "mood-grid" }, group.items.map(moodTile))))];
+  const past = h("div", { id: "search-history", class: "search-history" }, recentRows());
+  if (!groups.length) return [past, stateBox(t("Пошук"), t("Введи назву треку, виконавця чи альбому вгорі – або натисни Ctrl+K."))];
+  return [h("h1", { text: t("Пошук") }), past, ...groups.map((group) => section(group.title, h("div", { class: "mood-grid" }, group.items.map(moodTile))))];
 }
 
 VIEWS.mood = async ({ title, params }) => {

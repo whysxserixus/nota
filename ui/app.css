@@ -959,6 +959,38 @@ html.remote .shell {
   grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
   gap: 28px 16px;
 }
+.search-history {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 32px;
+}
+.search-history:empty {
+  display: none;
+}
+.search-history > .suggestion {
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+  padding: 0 16px;
+  height: 40px;
+  border: 1px solid var(--outline);
+  border-radius: var(--r-full);
+  font-size: 14px;
+}
+.search-history > .suggestion-past {
+  gap: 8px;
+  padding: 0 4px 0 12px;
+}
+.search-history > .suggestion.suggestion-item {
+  margin: 0;
+  padding: 0 16px;
+  border-color: transparent;
+  color: var(--primary);
+}
+.search-history .suggestion-forget {
+  opacity: 1;
+}
 .mood-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));

@@ -3,8 +3,8 @@
 for (const item of document.querySelectorAll(".nav-item")) {
   item.addEventListener("click", () => {
     if (item.dataset.route === "search") {
-      $("search-input").focus();
-      navigate({ name: "search", query: $("search-input").value });
+      navigate({ name: "search", query: searchInput.value });
+      searchInput.focus();
     } else {
       navigate({ name: item.dataset.route });
     }
@@ -39,7 +39,15 @@ let suggestIndex = -1;
 function hideSuggestions() {
   suggestionBox.hidden = true;
   suggestIndex = -1;
+  for (const row of historyRows()) row.classList.remove("active");
 }
+
+// На порожній сторінці пошуку історія живе в самій сторінці (`searchHome`), а не в підказках поверх плиток.
+const historyRows = () => [...document.querySelectorAll("#search-history > *")];
+const onSearchHome = () => {
+  const route = historyStack[historyIndex];
+  return Boolean(route) && route.name === "search" && !(route.query || "").trim();
+};
 
 const SEARCH_HISTORY = "searchHistory";
 const searchHistory = () => {
@@ -57,29 +65,44 @@ function rememberSearch(query) {
 function forgetSearch(query) {
   localStorage.setItem(SEARCH_HISTORY, JSON.stringify(searchHistory().filter((q) => q !== query)));
 }
-function showSuggestions(past, queries, entities = []) {
-  const rows = [
-    ...past.map((label) =>
+function pastRows(past) {
+  return past.map((label) =>
+    h(
+      "button",
+      { class: "suggestion suggestion-past", type: "button", onmousedown: (event) => event.preventDefault(), onclick: () => runSearch(label) },
+      icon("history"),
+      h("span", { class: "suggestion-text", text: label }),
       h(
-        "button",
-        { class: "suggestion suggestion-past", type: "button", onmousedown: (event) => event.preventDefault(), onclick: () => runSearch(label) },
-        icon("history"),
-        h("span", { class: "suggestion-text", text: label }),
-        h(
-          "span",
-          {
-            class: "suggestion-forget",
-            title: t("Прибрати з історії"),
-            onclick: (event) => {
-              event.stopPropagation();
-              forgetSearch(label);
-              refreshSuggestions();
-            },
+        "span",
+        {
+          class: "suggestion-forget",
+          title: t("Прибрати з історії"),
+          onclick: (event) => {
+            event.stopPropagation();
+            forgetSearch(label);
+            refreshSuggestions();
           },
-          icon("close"),
-        ),
+        },
+        icon("close"),
       ),
     ),
+  );
+}
+function clearHistoryRow() {
+  const clear = () => {
+    localStorage.removeItem(SEARCH_HISTORY);
+    searchInput.value = "";
+    refreshSuggestions();
+  };
+  return h("button", { class: "suggestion suggestion-item", type: "button", text: t("Очистити історію пошуку"), onmousedown: (event) => event.preventDefault(), onclick: clear });
+}
+const recentRows = () => {
+  const past = pastRows(searchHistory().slice(0, 8));
+  return past.length ? [...past, clearHistoryRow()] : [];
+};
+function showSuggestions(past, queries, entities = []) {
+  const rows = [
+    ...pastRows(past),
     ...queries.filter((label) => !past.some((q) => q.toLowerCase() === label.toLowerCase())).map((label) => h("button", { class: "suggestion", type: "button", text: label, onmousedown: (event) => event.preventDefault(), onclick: () => runSearch(label) })),
     ...entities.map((item) =>
       h(
@@ -106,14 +129,9 @@ function showSuggestions(past, queries, entities = []) {
       ),
     ),
   ];
-  if (past.length && !searchInput.value.trim()) {
-    const clear = () => {
-      localStorage.removeItem(SEARCH_HISTORY);
-      searchInput.value = "";
-      refreshSuggestions();
-    };
-    rows.push(h("button", { class: "suggestion suggestion-item", type: "button", text: t("Очистити історію пошуку"), onmousedown: (event) => event.preventDefault(), onclick: clear }));
-  }
+  openSuggestions(rows);
+}
+function openSuggestions(rows) {
   suggestionBox.replaceChildren(...rows);
   suggestionBox.hidden = !rows.length;
   suggestIndex = -1;
@@ -121,9 +139,11 @@ function showSuggestions(past, queries, entities = []) {
 function refreshSuggestions() {
   clearTimeout(suggestTimer);
   const text = searchInput.value.trim();
+  if (onSearchHome()) $("search-history")?.replaceChildren(...recentRows());
   if (text.length < 2) {
     suggestToken += 1;
-    if (document.activeElement === searchInput) showSuggestions(searchHistory().slice(0, 8), []);
+    hideSuggestions();
+    if (!onSearchHome() && document.activeElement === searchInput) openSuggestions(recentRows());
     return;
   }
   const past = searchHistory().filter((q) => q.toLowerCase().startsWith(text.toLowerCase()) && q.toLowerCase() !== text.toLowerCase()).slice(0, 3);
@@ -150,14 +170,14 @@ function runSearch(query) {
 searchInput.addEventListener("input", refreshSuggestions);
 searchInput.addEventListener("focus", refreshSuggestions);
 searchInput.addEventListener("keydown", (event) => {
-  const items = [...suggestionBox.children];
-  if ((event.key === "ArrowDown" || event.key === "ArrowUp") && items.length && !suggestionBox.hidden) {
+  const items = suggestionBox.hidden ? historyRows() : [...suggestionBox.children];
+  if ((event.key === "ArrowDown" || event.key === "ArrowUp") && items.length) {
     event.preventDefault();
     suggestIndex = (suggestIndex + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
     items.forEach((node, i) => node.classList.toggle("active", i === suggestIndex));
     const row = items[suggestIndex];
     if (!row.classList.contains("suggestion-item")) searchInput.value = row.querySelector(".suggestion-text")?.textContent ?? row.textContent;
-  } else if (event.key === "Enter" && !suggestionBox.hidden && items[suggestIndex]?.classList.contains("suggestion-item")) {
+  } else if (event.key === "Enter" && items[suggestIndex]?.classList.contains("suggestion-item")) {
     event.preventDefault();
     items[suggestIndex].click();
   } else if (event.key === "Escape") {
