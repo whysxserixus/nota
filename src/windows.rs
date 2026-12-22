@@ -104,6 +104,25 @@ pub(crate) fn show_main(app: AppHandle) {
     show_main_window(&app);
 }
 
+/// Дія для аргументів другого запуску: рівно один і лише зі списку. Решта – звичайний запуск, він показує вікно.
+fn launch_action<S: AsRef<str>>(args: &[S]) -> Option<&'static str> {
+    let [_, arg] = args else { return None };
+    match arg.as_ref() {
+        "--next" => Some("next"),
+        "--previous" => Some("previous"),
+        "--toggle" => Some("toggle"),
+        _ => None,
+    }
+}
+
+/// Nota запустили, коли вона вже працює: ярлик, скрипт чи посилання `nota://`.
+pub(crate) fn second_launch(app: &AppHandle, args: &[String]) {
+    match launch_action(args) {
+        Some(action) => do_control(app, action, None),
+        None => show_main_window(app),
+    }
+}
+
 pub(crate) fn show_main_window(app: &AppHandle) {
     MAIN_HIDDEN_BY_MINI.store(false, Ordering::Relaxed);
     if let Some(main) = app.get_webview_window("main") {
@@ -680,4 +699,31 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     }
     tray.build(app)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_single_known_argument_controls_playback() {
+        assert_eq!(launch_action(&["nota.exe", "--next"]), Some("next"));
+        assert_eq!(launch_action(&["nota.exe", "--previous"]), Some("previous"));
+        assert_eq!(launch_action(&["nota.exe", "--toggle"]), Some("toggle"));
+        // Решта лише показує вікно.
+        for args in [
+            &["nota.exe"][..],
+            &["nota.exe", "--show"],
+            &["nota.exe", "--minimized"],
+            &["nota.exe", "next"],
+            &["nota.exe", "--NEXT"],
+            &["nota.exe", "--next "],
+            &["nota.exe", "--quit"],
+            &["nota.exe", "--next", "--next"],
+            &["nota.exe", "nota://listen/abcdef", "--next"],
+            &["nota.exe", "nota://listen/abcdef"],
+        ] {
+            assert_eq!(launch_action(args), None, "{args:?}");
+        }
+    }
 }

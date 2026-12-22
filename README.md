@@ -290,6 +290,18 @@ Want a different app name in your status? Create an application at <https://disc
 
 If friends don't see your status, check **User Settings → Activity Privacy → Share my activity**, the per-server activity privacy setting, and that you are not **Invisible**.
 
+### Command line
+
+While Nota runs, a second launch with one of these arguments controls it – handy for shortcuts, Stream Deck or scripts:
+
+| Command | What it does |
+| --- | --- |
+| `Nota.exe --toggle` | Play or pause. |
+| `Nota.exe --next`, `Nota.exe --previous` | Next or previous track. |
+| `Nota.exe --show` | Show the window. |
+
+The first three don't open the window. Exactly one argument is accepted; anything else just shows the window. If Nota isn't running, it starts as usual and the command is ignored.
+
 ### Listen along
 
 The top-bar headphones button → **Start** creates a room on a small relay (Cloudflare Worker + Durable Object, source in [`relay/`](relay/README.md)) and copies a link `https://nota-listen.notaplayer.workers.dev/listen#<code>` – the relay serves that page itself. The page tries `nota://listen/<code>`; if Nota doesn't open within ~2 s it offers the download. Nota registers the `nota://` scheme for the current user (`HKCU\Software\Classes\nota`) on every start, so the portable exe works too; a link opened while Nota runs is handed to the running copy.
