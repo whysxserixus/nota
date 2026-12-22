@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-eq-preset-save"
+description = "Enables the eq_preset_save command without any pre-configured scope."
+commands.allow = ["eq_preset_save"]
+
+[[permission]]
+identifier = "deny-eq-preset-save"
+description = "Denies the eq_preset_save command without any pre-configured scope."
+commands.deny = ["eq_preset_save"]

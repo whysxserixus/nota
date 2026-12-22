@@ -231,6 +231,9 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
   "window_monitor": "",
   "compressor": false,
   "eq": "off",
+  "eq_bands": [0, 0, 0, 0, 0, 0],
+  "eq_presets": [],
+  "effect": "none",
   "crossfade": 3,
   "listen_relay": "",
   "listen_name": "",
@@ -257,7 +260,10 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 | `resume` | `paused` – restore and stay paused, `play` – continue playing, `off` – start empty. |
 | `window_monitor` | Monitor for the main window, e.g. `\\.\DISPLAY2`; empty – where it was closed. |
 | `compressor` | Volume levelling. |
-| `eq` | Equalizer preset: `off`, `bass`, `vocal`. |
+| `eq` | Equalizer preset: `off`, `bass`, `vocal`, `rock`, `electronic`, `hiphop`, `pop`, `treble`, `night`, `custom` (uses `eq_bands`) or `my:<name>` from `eq_presets`. |
+| `eq_bands` | Gains of the custom equalizer in dB, −12 to 12: 60 Hz, 170 Hz, 500 Hz, 1.5 kHz, 5 kHz, 12 kHz. |
+| `eq_presets` | Your own presets: `name` and `bands`. Managed from the settings. |
+| `effect` | Sound effect: `none`, `underwater`, `hall`, `orbit`, `phone`. |
 | `crossfade` | Crossfade in seconds, 0–8 (`0` – off). |
 | `listen_relay` | Listen along relay URL (`https://…`); empty – the built-in one. Use it for a self-hosted copy of `relay/`. |
 | `listen_name` | Your name in guests' "Listening along with …"; empty – your Windows user name. |

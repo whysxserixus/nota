@@ -75,12 +75,6 @@ pub(crate) fn privacy_set(app: AppHandle, shared: State<'_, Shared>, key: String
 }
 
 #[tauri::command]
-pub(crate) fn sound_get(shared: State<'_, Shared>) -> Value {
-    let cfg = shared.config.locked();
-    serde_json::json!({ "compressor": cfg.compressor, "normalize": cfg.normalize, "eq": cfg.eq, "eqBands": cfg.eq_bands, "crossfade": cfg.crossfade })
-}
-
-#[tauri::command]
 pub(crate) fn crossfade_set(app: AppHandle, shared: State<'_, Shared>, seconds: u32) -> Result<(), String> {
     if seconds > 12 {
         return Err(tr("завелика тривалість переходу").into());
@@ -112,43 +106,6 @@ pub(crate) fn normalize_set(app: AppHandle, shared: State<'_, Shared>, on: bool)
         config::save(&app, &cfg);
     }
     engine_cmd(&app, "normalize", &Value::from(on));
-}
-
-#[tauri::command]
-pub(crate) fn eq_set(app: AppHandle, shared: State<'_, Shared>, preset: String) -> Result<(), String> {
-    if !matches!(preset.as_str(), "off" | "bass" | "vocal" | "custom") {
-        return Err(tr("невідомий пресет").into());
-    }
-    let bands = {
-        let mut cfg = shared.config.locked();
-        cfg.eq = preset.clone();
-        config::save(&app, &cfg);
-        cfg.eq_bands.clone()
-    };
-    // Смуги мають дійти до двигуна раніше за перемикання на «custom».
-    if preset == "custom" {
-        engine_cmd(&app, "eq_custom", &serde_json::json!(bands));
-    }
-    engine_cmd(&app, "eq", &Value::from(preset));
-    Ok(())
-}
-
-#[tauri::command]
-pub(crate) fn eq_bands_set(app: AppHandle, shared: State<'_, Shared>, bands: Vec<f32>) -> Result<(), String> {
-    if bands.len() != 4 || bands.iter().any(|g| !g.is_finite() || g.abs() > 12.0) {
-        return Err(tr("погані смуги еквалайзера").into());
-    }
-    let active = {
-        let mut cfg = shared.config.locked();
-        cfg.eq_bands = bands.clone();
-        config::save(&app, &cfg);
-        cfg.eq == "custom"
-    };
-    engine_cmd(&app, "eq_custom", &serde_json::json!(bands));
-    if active {
-        engine_cmd(&app, "eq", &Value::from("custom"));
-    }
-    Ok(())
 }
 
 /// `radio`: грає лише `tracks[start]`, а далі – мікс YouTube Music від нього (як клік по пісні
@@ -500,13 +457,16 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
             Ok(Value::Null)
         }
         "get_snapshot" => serde_json::to_value(get_snapshot(app.state())).map_err(|err| err.to_string()),
-        "sound_get" => Ok(sound_get(app.state())),
+        "sound_get" => Ok(sound::sound_get(app.state())),
         "compressor_set" => {
             compressor_set(app.clone(), app.state(), arg(&args, "on")?);
             Ok(Value::Null)
         }
-        "eq_set" => eq_set(app.clone(), app.state(), arg(&args, "preset")?).map(|_| Value::Null),
-        "eq_bands_set" => eq_bands_set(app.clone(), app.state(), arg(&args, "bands")?).map(|_| Value::Null),
+        "eq_set" => sound::eq_set(app.clone(), arg(&args, "preset")?),
+        "eq_bands_set" => sound::eq_bands_set(app.clone(), arg(&args, "bands")?),
+        "eq_preset_save" => sound::eq_preset_save(app.clone(), arg(&args, "name")?),
+        "eq_preset_delete" => sound::eq_preset_delete(app.clone(), arg(&args, "name")?),
+        "effect_set" => sound::effect_set(app.clone(), arg(&args, "effect")?),
         "normalize_set" => {
             normalize_set(app.clone(), app.state(), arg(&args, "on")?);
             Ok(Value::Null)

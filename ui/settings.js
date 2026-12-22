@@ -43,45 +43,6 @@ $("party-dialog").addEventListener("click", (event) => {
   if (event.target === event.currentTarget) closeParty();
 });
 listen("party-added", (event) => toast(t("Гість додав: {title}", { title: event.payload })));
-const EQ_PRESETS = () => [
-  ["off", t("Вимкнено")],
-  ["bass", t("Більше басів")],
-  ["vocal", t("Голос")],
-  ["custom", t("Свій")],
-];
-function renderEq(preset) {
-  const known = EQ_PRESETS().some(([value]) => value === preset);
-  const current = known ? preset : "off";
-  $("eq-choice").replaceChildren(chips(EQ_PRESETS(), current, pickEq));
-  $("eq-bands").hidden = current !== "custom";
-}
-async function pickEq(preset) {
-  try {
-    await invoke("eq_set", { preset });
-    renderEq(preset);
-  } catch (error) {
-    toast(String(error));
-  }
-}
-let eqBandsTimer = 0;
-function renderEqBands(bands) {
-  for (const input of document.querySelectorAll("#eq-bands input[data-band]")) {
-    const value = Math.round(Number(bands[input.dataset.band]) || 0);
-    input.value = String(value);
-    input.nextElementSibling.textContent = (value > 0 ? "+" : "") + value;
-  }
-}
-function readEqBands() {
-  return [0, 1, 2, 3].map((i) => Number(document.querySelector(`#eq-bands input[data-band="${i}"]`).value) || 0);
-}
-for (const input of document.querySelectorAll("#eq-bands input[data-band]")) {
-  input.addEventListener("input", () => {
-    const value = Math.round(Number(input.value) || 0);
-    input.nextElementSibling.textContent = (value > 0 ? "+" : "") + value;
-    clearTimeout(eqBandsTimer);
-    eqBandsTimer = setTimeout(() => invoke("eq_bands_set", { bands: readEqBands() }).catch((error) => toast(String(error))), 150);
-  });
-}
 const CROSSFADE = () => [[0, t("Вимкнено")], ...[2, 3, 5, 8].map((n) => [n, t("{n} с", { n })])];
 function renderCrossfade(seconds) {
   $("crossfade-choice").replaceChildren(chips(CROSSFADE(), seconds, pickCrossfade));
@@ -193,6 +154,7 @@ $("sync-key").addEventListener("click", async () => {
 function openSettings() {
   showAnimated($("settings-dialog"));
   loadSettings();
+  watchSpectrum();
 }
 async function loadSettings() {
   try {
@@ -207,8 +169,7 @@ async function loadSettings() {
     const sound = await invoke("sound_get");
     $("compressor").checked = sound.compressor;
     $("normalize").checked = sound.normalize;
-    renderEqBands(sound.eqBands || [0, 0, 0, 0]);
-    renderEq(sound.eq);
+    renderSound(sound);
     renderCrossfade(sound.crossfade ?? 0);
     renderPrivacy(await invoke("privacy_get"));
     renderLastfm(await invoke("lastfm_get"));
@@ -216,7 +177,8 @@ async function loadSettings() {
     $("compressor").closest(".switch-row").hidden = true;
     $("discord-enabled").closest(".switch-row").hidden = true;
     $("discord-lyrics").closest(".switch-row").hidden = true;
-    $("eq-choice").closest(".setting-choice").hidden = true;
+    for (const id of ["eq-choice", "effect-choice"]) $(id).closest(".setting-choice").hidden = true;
+    $("eq-panel").hidden = true;
   }
   try {
     renderResume(await invoke("resume_get"));

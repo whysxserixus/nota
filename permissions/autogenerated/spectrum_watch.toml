@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-spectrum-watch"
+description = "Enables the spectrum_watch command without any pre-configured scope."
+commands.allow = ["spectrum_watch"]
+
+[[permission]]
+identifier = "deny-spectrum-watch"
+description = "Denies the spectrum_watch command without any pre-configured scope."
+commands.deny = ["spectrum_watch"]

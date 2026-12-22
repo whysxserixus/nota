@@ -16,6 +16,7 @@ mod placement;
 mod player;
 mod remote;
 mod session;
+mod sound;
 mod stats;
 mod sync;
 mod update;
@@ -269,9 +270,14 @@ fn main() {
             pair_answer,
             translate_lyrics,
             wrapped,
-            sound_get,
-            eq_set,
-            eq_bands_set,
+            sound::sound_get,
+            sound::eq_set,
+            sound::eq_bands_set,
+            sound::eq_preset_save,
+            sound::eq_preset_delete,
+            sound::effect_set,
+            sound::spectrum_watch,
+            sound::engine_spectrum,
             normalize_set,
             privacy_get,
             privacy_set,

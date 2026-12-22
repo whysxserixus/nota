@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-engine-spectrum"
+description = "Enables the engine_spectrum command without any pre-configured scope."
+commands.allow = ["engine_spectrum"]
+
+[[permission]]
+identifier = "deny-engine-spectrum"
+description = "Denies the engine_spectrum command without any pre-configured scope."
+commands.deny = ["engine_spectrum"]

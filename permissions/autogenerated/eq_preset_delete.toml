@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-eq-preset-delete"
+description = "Enables the eq_preset_delete command without any pre-configured scope."
+commands.allow = ["eq_preset_delete"]
+
+[[permission]]
+identifier = "deny-eq-preset-delete"
+description = "Denies the eq_preset_delete command without any pre-configured scope."
+commands.deny = ["eq_preset_delete"]

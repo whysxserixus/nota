@@ -77,8 +77,12 @@ pub struct Config {
     /// Нормалізація гучності між треками за `loudnessDb` з player-відповіді YouTube.
     pub normalize: bool,
     pub eq: String,
-    /// Підсилення 4 смуг кастомного еквалайзера в дБ (low/low-mid/high-mid/high), діє коли `eq == "custom"`.
+    /// Підсилення смуг «Свого» еквалайзера в дБ (`sound::BANDS`), діє коли `eq == "custom"`.
     pub eq_bands: Vec<f32>,
+    /// Власні пресети; активний – `eq == "my:<назва>"`.
+    pub eq_presets: Vec<crate::sound::EqPreset>,
+    /// Звуковий ефект (`sound::EFFECTS`).
+    pub effect: String,
     pub crossfade: u32,
     pub language: String,
     pub check_updates: bool,
@@ -119,7 +123,9 @@ impl Default for Config {
             compressor: false,
             normalize: false,
             eq: "off".into(),
-            eq_bands: vec![0.0; 4],
+            eq_bands: vec![0.0; crate::sound::BANDS],
+            eq_presets: Vec::new(),
+            effect: "none".into(),
             crossfade: 3,
             language: String::new(),
             check_updates: true,
@@ -150,13 +156,7 @@ pub fn load(app: &AppHandle) -> Config {
         },
         Err(_) => Config::default(),
     };
-    if !matches!(cfg.eq.as_str(), "off" | "bass" | "vocal" | "custom") {
-        cfg.eq = "off".into();
-    }
-    cfg.eq_bands.resize(4, 0.0);
-    for g in &mut cfg.eq_bands {
-        *g = g.clamp(-12.0, 12.0);
-    }
+    crate::sound::tidy(&mut cfg);
     if !crate::i18n::valid(&cfg.language) {
         cfg.language.clear();
     }

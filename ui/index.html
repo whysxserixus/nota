@@ -256,11 +256,21 @@
           <span><span data-i18n>Еквалайзер</span><small data-i18n>Пресет звуку – діє одразу</small></span>
           <div id="eq-choice"></div>
         </div>
-        <div id="eq-bands" class="eq-bands" hidden>
-          <label class="eq-band"><span data-i18n>Бас</span><input type="range" min="-12" max="12" step="1" value="0" data-band="0" aria-label="Бас" data-i18n-aria-label /><span class="eq-val" aria-hidden="true">0</span></label>
-          <label class="eq-band"><span data-i18n>Низька середина</span><input type="range" min="-12" max="12" step="1" value="0" data-band="1" aria-label="Низька середина" data-i18n-aria-label /><span class="eq-val" aria-hidden="true">0</span></label>
-          <label class="eq-band"><span data-i18n>Висока середина</span><input type="range" min="-12" max="12" step="1" value="0" data-band="2" aria-label="Висока середина" data-i18n-aria-label /><span class="eq-val" aria-hidden="true">0</span></label>
-          <label class="eq-band"><span data-i18n>Верхи</span><input type="range" min="-12" max="12" step="1" value="0" data-band="3" aria-label="Верхи" data-i18n-aria-label /><span class="eq-val" aria-hidden="true">0</span></label>
+        <div id="eq-panel" class="eq-panel">
+          <div id="eq-graph" class="eq-graph">
+            <canvas id="eq-spectrum" class="eq-spectrum" aria-hidden="true"></canvas>
+            <svg class="eq-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="eq-zero" d="M0 50H100" /><path id="eq-curve" class="eq-curve" /></svg>
+          </div>
+          <div id="eq-labels" class="eq-labels" aria-hidden="true"></div>
+          <form id="eq-save-row" class="eq-save-row" hidden>
+            <input id="eq-name" class="sync-input" type="text" maxlength="30" placeholder="Назва пресету" data-i18n-placeholder autocomplete="off" />
+            <button class="secondary" type="submit" data-i18n>Зберегти</button>
+          </form>
+          <button id="eq-delete" class="text-btn" type="button" data-i18n hidden>Видалити пресет</button>
+        </div>
+        <div class="setting-choice">
+          <span><span data-i18n>Звуковий ефект</span><small data-i18n>Накладається поверх еквалайзера</small></span>
+          <div id="effect-choice"></div>
         </div>
         <div class="setting-choice">
           <span><span data-i18n>Плавний перехід між треками</span><small data-i18n>Кінець треку стихає, наступний наростає – без різких стиків</small></span>
@@ -320,6 +330,7 @@
     <script src="player.js"></script>
     <script src="now.js"></script>
     <script src="controls.js"></script>
+    <script src="eq.js"></script>
     <script src="settings.js"></script>
     <script src="palette.js"></script>
     <script src="listen.js"></script>

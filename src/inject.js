@@ -387,13 +387,54 @@
     else p.loadVideoById(id, start);
   };
 
-  const audio = { ctx: null, source: null, comp: null, makeup: null, video: null, compressor: false, eq: "off", bands: null, pre: null, custom: [0, 0, 0, 0], normalize: false, norm: null };
-  const EQ = {
-    bass: [6, 0, 0, 0],
-    vocal: [-2, 2, 4, 1],
+  // `gains` – підсилення смуг у дБ або null, коли еквалайзер вимкнено; пресети знає той, хто шле команду.
+  const audio = { ctx: null, source: null, comp: null, makeup: null, video: null, compressor: false, gains: null, bands: null, pre: null, normalize: false, norm: null, effect: "none", fx: null, analyser: null };
+  const BAND_HZ = [60, 170, 500, 1500, 5000, 12000];
+  const EFFECTS = {
+    underwater: (ctx) => {
+      const input = new BiquadFilterNode(ctx, { type: "lowpass", frequency: 520, Q: 2 });
+      const soft = new BiquadFilterNode(ctx, { type: "lowpass", frequency: 900 });
+      const output = new GainNode(ctx, { gain: 1.3 });
+      const wave = new OscillatorNode(ctx, { frequency: 0.25 });
+      wave.connect(new GainNode(ctx, { gain: 180 })).connect(input.frequency);
+      input.connect(soft).connect(output);
+      wave.start();
+      return { input, output, wave };
+    },
+    hall: (ctx) => {
+      const length = Math.round(ctx.sampleRate * 2.4);
+      const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
+      for (let channel = 0; channel < 2; channel++) {
+        const data = buffer.getChannelData(channel);
+        for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 3);
+      }
+      const input = new GainNode(ctx, { gain: 1 });
+      const output = new GainNode(ctx, { gain: 1 });
+      input.connect(new GainNode(ctx, { gain: 0.7 })).connect(output);
+      input.connect(new ConvolverNode(ctx, { buffer })).connect(new GainNode(ctx, { gain: 0.45 })).connect(output);
+      return { input, output };
+    },
+    orbit: (ctx) => {
+      const pan = new StereoPannerNode(ctx);
+      const wave = new OscillatorNode(ctx, { frequency: 0.12 });
+      wave.connect(new GainNode(ctx, { gain: 0.85 })).connect(pan.pan);
+      wave.start();
+      return { input: pan, output: pan, wave };
+    },
+    phone: (ctx) => {
+      const input = new BiquadFilterNode(ctx, { type: "highpass", frequency: 400 });
+      const top = new BiquadFilterNode(ctx, { type: "lowpass", frequency: 3200 });
+      const output = new BiquadFilterNode(ctx, { type: "peaking", frequency: 1600, gain: 4 });
+      input.connect(top).connect(output);
+      return { input, output };
+    },
   };
-  // Підсилення активних смуг: пресет або кастомні значення.
-  const eqGains = () => (audio.eq === "custom" ? audio.custom : EQ[audio.eq]);
+  // Підсилення смуг; попередній рівень знижуємо на найбільший підйом, щоб звук не хрипів.
+  const tuneEq = () => {
+    const now = audio.ctx.currentTime;
+    audio.bands.forEach((band, i) => band.gain.setTargetAtTime(audio.gains[i], now, 0.02));
+    audio.pre.gain.setTargetAtTime(Math.pow(10, -Math.max(0, ...audio.gains) / 20), now, 0.02);
+  };
   // Нормалізація: YouTube дає гучність треку в `loudnessDb` – компенсуємо, щоб усі треки звучали на одному рівні.
   const updateNorm = () => {
     if (!audio.norm) return;
@@ -411,16 +452,15 @@
   };
   const route = () => {
     if (!audio.source) return;
-    for (const node of [audio.source, audio.norm, audio.pre, ...audio.bands, audio.comp, audio.makeup]) if (node) node.disconnect();
+    for (const node of [audio.source, audio.norm, audio.pre, ...audio.bands, audio.fx && audio.fx.output, audio.comp, audio.makeup]) if (node) node.disconnect();
     let tail = audio.source;
     if (audio.norm) {
       tail.connect(audio.norm);
       tail = audio.norm;
       updateNorm();
     }
-    const preset = eqGains();
-    if (preset) {
-      audio.bands.forEach((band, i) => (band.gain.value = preset[i]));
+    if (audio.gains) {
+      tuneEq();
       tail.connect(audio.pre);
       tail = audio.pre;
       for (const band of audio.bands) {
@@ -428,12 +468,28 @@
         tail = band;
       }
     }
+    if (audio.fx) {
+      tail.connect(audio.fx.input);
+      tail = audio.fx.output;
+    }
     if (audio.compressor) {
       tail.connect(audio.comp);
       audio.comp.connect(audio.makeup);
       tail = audio.makeup;
     }
+    tail.connect(audio.analyser);
     tail.connect(audio.ctx.destination);
+  };
+  // Другий `createMediaElementSource` для того самого елемента кидає помилку, тож джерела пам'ятаємо.
+  const sources = new WeakMap();
+  const sourceOf = (ctx, video) => {
+    let source = sources.get(video);
+    if (source) return source;
+    source = ctx.createMediaElementSource(video);
+    sources.set(video, source);
+    for (const name of ["seeking", "waiting", "play"]) video.addEventListener(name, () => ctx.state !== "running" && ctx.resume().catch(() => {}));
+    for (const name of ["loadeddata", "playing"]) video.addEventListener(name, updateNorm);
+    return source;
   };
   const soundGraph = () => {
     const video = document.querySelector("video");
@@ -441,7 +497,7 @@
     if (audio.video !== video) {
       try {
         const ctx = context();
-        audio.source = ctx.createMediaElementSource(video);
+        audio.source = sourceOf(ctx, video);
         audio.video = video;
         if (!audio.comp) {
           audio.comp = ctx.createDynamicsCompressor();
@@ -453,39 +509,71 @@
           audio.makeup = ctx.createGain();
           audio.makeup.gain.value = 1.5;
           audio.pre = ctx.createGain();
-          audio.pre.gain.value = 0.7;
+          audio.analyser = new AnalyserNode(ctx, { fftSize: 2048, smoothingTimeConstant: 0.75 });
           audio.norm = ctx.createGain();
           audio.norm.gain.value = 1;
-          audio.bands = [
-            ["lowshelf", 110],
-            ["peaking", 1000],
-            ["peaking", 3200],
-            ["highshelf", 8000],
-          ].map(([type, frequency]) => {
-            const band = ctx.createBiquadFilter();
-            band.type = type;
-            band.frequency.value = frequency;
-            band.Q.value = 1;
-            return band;
+          audio.bands = BAND_HZ.map((frequency, i) => {
+            const type = i === 0 ? "lowshelf" : i === BAND_HZ.length - 1 ? "highshelf" : "peaking";
+            return new BiquadFilterNode(ctx, { type, frequency, Q: 0.9 });
           });
         }
-        for (const name of ["seeking", "waiting", "play"]) video.addEventListener(name, () => audio.ctx && audio.ctx.state !== "running" && audio.ctx.resume().catch(() => {}));
-        for (const name of ["loadeddata", "playing"]) video.addEventListener(name, updateNorm);
       } catch (_) {
         return;
       }
     }
     route();
   };
+  // Налаштування могли прийти раніше за елемент відео, або сторінка створила новий.
+  const keepGraph = () => {
+    const wanted = audio.source || audio.gains || audio.fx || audio.compressor || audio.normalize;
+    if (wanted && audio.video !== document.querySelector("video")) soundGraph();
+  };
   const setAudio = (key, value) => {
-    audio[key] = key === "eq" ? (value === "custom" || EQ[value] ? value : "off") : Boolean(value);
-    if (audio.compressor || eqGains() || audio.normalize || audio.source) soundGraph();
+    audio[key] = Boolean(value);
+    if (audio[key] || audio.source) soundGraph();
     if (key === "normalize") updateNorm();
   };
-  const setCustomEq = (value) => {
-    const gains = Array.isArray(value) ? value : [];
-    audio.custom = [0, 1, 2, 3].map((i) => Math.max(-12, Math.min(12, Number(gains[i]) || 0)));
-    if (audio.eq === "custom" && audio.source) route();
+  const setEq = (value) => {
+    const live = audio.source && audio.gains && audio.video === document.querySelector("video");
+    audio.gains = Array.isArray(value) ? BAND_HZ.map((_, i) => Math.max(-12, Math.min(12, Number(value[i]) || 0))) : null;
+    if (live && audio.gains) tuneEq();
+    else if (audio.gains || audio.source) soundGraph();
+  };
+  const setEffect = (value) => {
+    const name = Object.hasOwn(EFFECTS, value) ? value : "none";
+    if (name === audio.effect) return;
+    const old = audio.fx;
+    audio.fx = name === "none" ? null : EFFECTS[name](context());
+    audio.effect = name;
+    if (old) {
+      old.output.disconnect();
+      if (old.wave) old.wave.stop();
+    }
+    soundGraph();
+  };
+
+  const SPECTRUM_BARS = 48;
+  let spectrumTimer = 0;
+  let spectrumUntil = 0;
+  // Інтерфейс повторює запит, поки показує спектр; без нового запиту потік сам стихає.
+  const watchSpectrum = () => {
+    spectrumUntil = Date.now() + 5000;
+    if (spectrumTimer) return;
+    soundGraph();
+    if (!audio.analyser) return;
+    const bytes = new Uint8Array(audio.analyser.frequencyBinCount);
+    const width = audio.ctx.sampleRate / audio.analyser.fftSize;
+    const edge = (i) => Math.floor((40 * Math.pow(400, i / SPECTRUM_BARS)) / width);
+    spectrumTimer = setInterval(() => {
+      if (Date.now() > spectrumUntil) {
+        clearInterval(spectrumTimer);
+        spectrumTimer = 0;
+        return;
+      }
+      audio.analyser.getByteFrequencyData(bytes);
+      const bins = Array.from({ length: SPECTRUM_BARS }, (_, i) => Math.max(...bytes.subarray(edge(i), Math.max(edge(i) + 1, edge(i + 1)))));
+      invoke("engine_spectrum", { bins });
+    }, 50);
   };
 
   const cmd = (action, value) => {
@@ -547,13 +635,18 @@
           setCrossfade(value);
           break;
         case "compressor":
-        case "eq":
         case "normalize":
           setAudio(action, value);
           break;
-        case "eq_custom":
-          setCustomEq(value);
+        case "eq":
+          setEq(value);
           break;
+        case "effect":
+          setEffect(value);
+          break;
+        case "spectrum":
+          watchSpectrum();
+          return;
       }
     } catch (_) {}
     setTimeout(() => tick(true), 120);
@@ -586,7 +679,9 @@
       document.addEventListener(
         name,
         (event) => {
-          if (event.target instanceof HTMLMediaElement) tick(true);
+          if (!(event.target instanceof HTMLMediaElement)) return;
+          keepGraph();
+          tick(true);
         },
         true,
       );

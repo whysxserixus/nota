@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-effect-set"
+description = "Enables the effect_set command without any pre-configured scope."
+commands.allow = ["effect_set"]
+
+[[permission]]
+identifier = "deny-effect-set"
+description = "Denies the effect_set command without any pre-configured scope."
+commands.deny = ["effect_set"]
