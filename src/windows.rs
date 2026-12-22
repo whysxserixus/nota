@@ -144,6 +144,12 @@ pub(crate) fn show_window(window: &WebviewWindow) {
 pub(crate) fn hide_window(window: &WebviewWindow) {
     set_page_shown(window, false);
     let _ = window.hide();
+    // Вікно, яке показав запит на підключення (`remote::attention`), tao вважає схованим і не чіпає.
+    #[cfg(windows)]
+    if let (true, Ok(hwnd)) = (window.is_visible().unwrap_or(false), window.hwnd()) {
+        use ::windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::{ShowWindow, SW_HIDE}};
+        let _ = unsafe { ShowWindow(HWND(hwnd.0), SW_HIDE) };
+    }
     if window.label() == "main" {
         page::rest_later(window.app_handle());
     }
