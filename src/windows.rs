@@ -28,11 +28,11 @@ static ENGINE_TRIM: AtomicBool = AtomicBool::new(true);
 /// `--disable-backgrounding-occluded-windows` потрібен двигуну: його вікно сховане, і без прапорця
 /// Chromium вважав би сторінку невидимою й пригальмовував її таймери (сторож тоді бачить «мертвий» двигун).
 /// Тому сторінки `main` і `mini` ховаємо явно (`hide_window`), інакше вони малюють анімації й у треї.
-pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
 --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
 --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --enable-blink-features=AudioVideoTracks";
 /// У debug-збірці `NOTA_BROWSER_ARGS` дописує свої прапорці (напр. `--remote-debugging-port=…` для перевірок).
-fn browser_args() -> String {
+pub(crate) fn browser_args() -> String {
     #[cfg(debug_assertions)]
     if let Ok(extra) = std::env::var("NOTA_BROWSER_ARGS") {
         return format!("{BROWSER_ARGS} {extra}");

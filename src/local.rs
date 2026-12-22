@@ -529,7 +529,7 @@ pub(crate) fn open(app: &AppHandle) {
             .title("Nota")
             .visible(false)
             .skip_taskbar(true)
-            .additional_browser_args(BROWSER_ARGS)
+            .additional_browser_args(&browser_args())
             .initialization_script(script)
             .build();
         if let Err(err) = built {

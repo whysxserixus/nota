@@ -99,7 +99,8 @@
     player.addListener("account_error", ({ message }) => fail("account", message));
     player.addListener("playback_error", ({ message }) => fail("playback", message));
     player.connect().then(
-      (ok) => ok || fail("connect"),
+      // Справжню причину (`authentication_error`, `account_error`) SDK каже трохи пізніше за саму відмову.
+      (ok) => ok || setTimeout(() => fail("connect"), 1500),
       (error) => fail("connect", error),
     );
   };
