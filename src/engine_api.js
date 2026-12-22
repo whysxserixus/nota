@@ -624,6 +624,25 @@ const notaApi = (() => {
     return { moods, sections };
   };
 
+  // Без `params` – плитки настроїв і жанрів групами, з `params` – добірки обраної категорії.
+  const moods = async (params = "") => {
+    const browseId = "FEmusic_moods_and_genres";
+    if (params) return { sections: collectSections(await call("browse", { browseId: browseId + "_category", params })) };
+    const list = findNode(await call("browse", { browseId }), "sectionListRenderer") || {};
+    const tile = (item) => {
+      const r = item.musicNavigationButtonRenderer;
+      const endpoint = r && r.clickCommand && r.clickCommand.browseEndpoint;
+      if (!endpoint || !endpoint.params) return null;
+      const argb = (r.solid && r.solid.leftStripeColor) || 0;
+      return { title: textOf(r.buttonText), params: endpoint.params, color: argb ? "#" + (argb & 0xffffff).toString(16).padStart(6, "0") : "" };
+    };
+    const groups = (list.contents || []).filter((shelf) => shelf.gridRenderer).map(({ gridRenderer: grid }) => ({
+      title: SHELVES.gridRenderer(grid).title,
+      items: (grid.items || []).map(tile).filter(Boolean),
+    }));
+    return { groups: groups.filter((group) => group.items.length) };
+  };
+
   const webVersion = () => {
     const d = new Date(Date.now() - 30 * 864e5);
     const pad = (n) => String(n).padStart(2, "0");
@@ -986,5 +1005,5 @@ const notaApi = (() => {
     ready: Boolean(cfg("INNERTUBE_API_KEY")),
   });
 
-  return { page, search, suggestions, radio, audioVersion, library, releases, stats, rating, rate, lyrics, playlists, playlistAdd, playlistCreate, artistReleases, librarySave, home, account, setLang, say };
+  return { page, search, moods, suggestions, radio, audioVersion, library, releases, stats, rating, rate, lyrics, playlists, playlistAdd, playlistCreate, artistReleases, librarySave, home, account, setLang, say };
 })();

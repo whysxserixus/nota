@@ -954,6 +954,28 @@ html.remote .shell {
   grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
   gap: 28px 16px;
 }
+.mood-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 12px;
+}
+.mood-tile {
+  --tile: var(--primary);
+  height: 72px;
+  padding: 0 20px;
+  border-radius: var(--r-lg);
+  background: color-mix(in oklab, var(--tile) 40%, var(--surface-container));
+  color: var(--on-surface);
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.25;
+  text-align: left;
+  transition: background-color var(--t-effects) var(--effects), border-radius var(--t-fast) var(--spring-fast);
+}
+.mood-tile:hover {
+  border-radius: var(--r-xl);
+  background: color-mix(in oklab, var(--tile) 52%, var(--surface-container));
+}
 .card {
   display: flex;
   flex-direction: column;

@@ -30,8 +30,8 @@ pub(crate) fn engine_cmd(app: &AppHandle, action: &str, value: &Value) {
 }
 
 pub(crate) async fn engine_call(app: &AppHandle, method: &str, args: Vec<Value>) -> Result<Value, String> {
-    const METHODS: [&str; 17] = [
-        "page", "search", "suggestions", "radio", "audioVersion", "library", "releases", "stats", "rating", "rate", "lyrics", "playlists", "playlistAdd", "playlistCreate", "artistReleases", "librarySave", "home",
+    const METHODS: [&str; 18] = [
+        "page", "search", "moods", "suggestions", "radio", "audioVersion", "library", "releases", "stats", "rating", "rate", "lyrics", "playlists", "playlistAdd", "playlistCreate", "artistReleases", "librarySave", "home",
     ];
     if !METHODS.contains(&method) {
         return Err(tr("невідомий запит").into());

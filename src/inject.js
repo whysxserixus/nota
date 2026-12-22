@@ -652,7 +652,7 @@
     setTimeout(() => tick(true), 120);
   };
 
-  const METHODS = ["page", "search", "suggestions", "radio", "audioVersion", "library", "releases", "stats", "rating", "rate", "lyrics", "playlists", "playlistAdd", "playlistCreate", "artistReleases", "librarySave", "home"];
+  const METHODS = ["page", "search", "moods", "suggestions", "radio", "audioVersion", "library", "releases", "stats", "rating", "rate", "lyrics", "playlists", "playlistAdd", "playlistCreate", "artistReleases", "librarySave", "home"];
   const rpc = async (id, method, args) => {
     try {
       if (!METHODS.includes(method)) throw new Error(notaApi.say("невідомий запит"));

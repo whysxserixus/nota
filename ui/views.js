@@ -268,9 +268,7 @@ const VIEWS = {
 
   async search(route) {
     const query = (route.query || "").trim();
-    if (!query) {
-      return [stateBox(t("Пошук"), t("Введи назву треку, виконавця чи альбому вгорі – або натисни Ctrl+K."))];
-    }
+    if (!query) return searchHome();
     const data = await yt("search", query);
     const nodes = [h("h1", { text: `«${query}»` })];
     if (data.tracks.length) nodes.push(section(t("Треки"), trackList(data.tracks.slice(0, 30), { radio: true })));
