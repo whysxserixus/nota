@@ -303,9 +303,10 @@ impl Playback {
         self.replace(vec![seed], 0)
     }
 
-    /// Дописує треки радіо в кінець, поки черга та сама й `seed` ще грає (інакше користувач уже ввімкнув інше).
-    pub fn append_radio(&mut self, generation: u64, seed: &str, tracks: Vec<Track>) -> usize {
-        if self.generation != generation || self.current().is_none_or(|t| t.video_id != seed) {
+    /// Дописує треки радіо в кінець, поки черга та сама (інакше користувач уже ввімкнув інше). За id не звіряємо:
+    /// замість кліпу, з якого почали, у черзі вже може стояти аудіоверсія.
+    pub fn append_radio(&mut self, generation: u64, tracks: Vec<Track>) -> usize {
+        if self.generation != generation {
             return 0;
         }
         let fresh = self.fresh(tracks);
@@ -586,9 +587,11 @@ mod tests {
         assert!(pb.seed_radio(track("x")));
         let ids = |pb: &Playback| pb.queue.iter().map(|t| t.video_id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(&pb), ["x"]);
-        assert_eq!(pb.append_radio(pb.generation, "x", vec![track("x"), track("m1"), track("m2")]), 2);
-        assert_eq!(ids(&pb), ["x", "m1", "m2"]);
-        assert_eq!(current(&pb), "x");
+        let radio = pb.generation;
+        assert!(pb.replace_current(track("x-audio")));
+        assert_eq!(pb.append_radio(radio, vec![track("x-audio"), track("m1"), track("m2")]), 2);
+        assert_eq!(ids(&pb), ["x-audio", "m1", "m2"]);
+        assert_eq!(current(&pb), "x-audio");
 
         // Той самий трек уже грає: не перезапускаємо, лише відкидаємо решту черги.
         assert!(pb.go_next(false));
@@ -596,7 +599,7 @@ mod tests {
         assert_eq!(ids(&pb), ["m1"]);
 
         // Поки радіо вантажилось, користувач увімкнув інше – запізнілі треки не дописуємо.
-        assert_eq!(pb.append_radio(pb.generation, "x", vec![track("m3")]), 0);
+        assert_eq!(pb.append_radio(radio, vec![track("m3")]), 0);
         assert_eq!(ids(&pb), ["m1"]);
     }
 
@@ -654,7 +657,7 @@ mod tests {
         let radio = pb.generation;
         let id = pb.offer_undo(30.0, false).unwrap();
         assert_eq!(pb.undo(id), Some(Undone::SameTrack));
-        assert_eq!(pb.append_radio(radio, "b", vec![track("m1")]), 0);
+        assert_eq!(pb.append_radio(radio, vec![track("m1")]), 0);
         assert_eq!((ids(&pb), current(&pb)), (vec!["a", "b", "c"], "b"));
         // Після очищення користувач пішов далі: трек старої черги треба вантажити наново.
         pb.keep_only_current();

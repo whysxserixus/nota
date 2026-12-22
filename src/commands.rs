@@ -133,8 +133,9 @@ pub(crate) fn play_tracks(app: AppHandle, shared: State<'_, Shared>, tracks: Vec
     let generation = shared.playback.locked().generation;
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        let tracks = radio_tracks(&handle, seed_id.clone()).await;
-        if handle.state::<Shared>().playback.locked().append_radio(generation, &seed_id, tracks) > 0 {
+        let mut tracks = radio_tracks(&handle, seed_id.clone()).await;
+        tracks.retain(|t| t.video_id != seed_id);
+        if handle.state::<Shared>().playback.locked().append_radio(generation, tracks) > 0 {
             emit_queue(&handle);
             emit_player(&handle);
         }
