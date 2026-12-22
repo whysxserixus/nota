@@ -1702,6 +1702,16 @@ html.remote .shell {
   height: 48px;
   background: var(--surface-high);
 }
+/* Кожна дія – один раз на екрані: поки «Зараз грає» відкрито, дії з піснею стоять біля обкладинки, а таймер сну –
+   у нижній панелі. Де панелі чи її правого краю нема (повний екран, вузьке вікно), таймер лишається біля обкладинки. */
+body:has(> #now:not([hidden], .closing)) .pb-left :is(.rate, .pb-playlist, .spotify-mark) {
+  display: none;
+}
+@media (min-width: 600px) {
+  body:not(.fullscreen) .now-actions .sleep-open {
+    display: none;
+  }
+}
 
 .pb-track {
   display: flex;
@@ -2368,8 +2378,15 @@ body.fullscreen .now-left {
   overflow: visible;
 }
 body.fullscreen .now-cover {
-  width: min(100%, 52vh);
+  width: min(100%, 52vh, max(96px, 100vh - 460px));
   border-radius: var(--r-xxl);
+}
+/* Низький екран: поступається обкладинка, а далі колонка прокручується – кнопки не вилазять за край. */
+@media (max-height: 900px) {
+  body.fullscreen .now-left {
+    overflow-y: auto;
+    padding: 12px 0;
+  }
 }
 body.fullscreen .now-title {
   margin-top: 32px;
