@@ -28,7 +28,7 @@ static ENGINE_TRIM: AtomicBool = AtomicBool::new(true);
 /// `--disable-backgrounding-occluded-windows` потрібен двигуну: його вікно сховане, і без прапорця
 /// Chromium вважав би сторінку невидимою й пригальмовував її таймери (сторож тоді бачить «мертвий» двигун).
 /// Тому сторінки `main` і `mini` ховаємо явно (`hide_window`), інакше вони малюють анімації й у треї.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
 --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
 --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --enable-blink-features=AudioVideoTracks";
 /// У debug-збірці `NOTA_BROWSER_ARGS` дописує свої прапорці (напр. `--remote-debugging-port=…` для перевірок).
@@ -498,6 +498,79 @@ pub(crate) fn mini_hides_main_set(app: AppHandle, shared: State<'_, Shared>, on:
     let mut cfg = shared.config.locked();
     cfg.mini_hides_main = on;
     config::save(&app, &cfg);
+}
+
+#[tauri::command]
+pub(crate) fn cover_motion_get(shared: State<'_, Shared>) -> bool {
+    shared.config.locked().cover_motion
+}
+
+#[tauri::command]
+pub(crate) fn cover_motion_set(app: AppHandle, shared: State<'_, Shared>, on: bool) {
+    let mut cfg = shared.config.locked();
+    cfg.cover_motion = on;
+    config::save(&app, &cfg);
+}
+
+/// Чи закрите вікно іншими повністю: рух обкладинки тоді ніхто не бачить. Chromium сам цього не скаже –
+/// його виявлення перекриття вимкнене прапорцем (`BROWSER_ARGS`). Напівпрозорі вікна (оверлеї) не рахуємо.
+#[tauri::command]
+pub(crate) fn window_covered(window: WebviewWindow) -> bool {
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        return unsafe { covered(::windows::Win32::Foundation::HWND(hwnd.0)) };
+    }
+    let _ = window;
+    false
+}
+
+#[cfg(windows)]
+unsafe fn covered(hwnd: ::windows::Win32::Foundation::HWND) -> bool {
+    use ::windows::Win32::{
+        Foundation::{HWND, RECT},
+        Graphics::{
+            Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWINDOWATTRIBUTE},
+            Gdi::{CombineRgn, CreateRectRgnIndirect, DeleteObject, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, NULLREGION, RGN_AND, RGN_DIFF},
+        },
+        UI::WindowsAndMessaging::{GetWindow, GetWindowLongW, IsIconic, IsWindowVisible, IsZoomed, GWL_EXSTYLE, GW_HWNDPREV, WS_EX_LAYERED, WS_EX_TRANSPARENT},
+    };
+    unsafe fn attribute<T: Default>(hwnd: HWND, name: DWMWINDOWATTRIBUTE) -> T {
+        let mut value = T::default();
+        let _ = unsafe { DwmGetWindowAttribute(hwnd, name, (&mut value as *mut T).cast(), size_of::<T>() as u32) };
+        value
+    }
+    unsafe {
+        if attribute::<u32>(hwnd, DWMWA_CLOAKED) != 0 {
+            return true;
+        }
+        let left = CreateRectRgnIndirect(&attribute::<RECT>(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS));
+        // Розгорнуте вікно на кілька пікселів виступає за монітор: їх ніхто не закриє.
+        if IsZoomed(hwnd).as_bool() {
+            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+                let screen = CreateRectRgnIndirect(&info.rcMonitor);
+                CombineRgn(Some(left), Some(left), Some(screen), RGN_AND);
+                let _ = DeleteObject(screen.into());
+            }
+        }
+        let mut hidden = false;
+        let mut above = GetWindow(hwnd, GW_HWNDPREV);
+        while let Ok(other) = above {
+            let style = GetWindowLongW(other, GWL_EXSTYLE) as u32;
+            let solid = style & (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) == 0;
+            if solid && IsWindowVisible(other).as_bool() && !IsIconic(other).as_bool() && attribute::<u32>(other, DWMWA_CLOAKED) == 0 {
+                let area = CreateRectRgnIndirect(&attribute::<RECT>(other, DWMWA_EXTENDED_FRAME_BOUNDS));
+                hidden = CombineRgn(Some(left), Some(left), Some(area), RGN_DIFF) == NULLREGION;
+                let _ = DeleteObject(area.into());
+                if hidden {
+                    break;
+                }
+            }
+            above = GetWindow(other, GW_HWNDPREV);
+        }
+        let _ = DeleteObject(left.into());
+        hidden
+    }
 }
 
 pub(crate) fn build_engine_window(app: &AppHandle, cfg: &config::Config) -> tauri::Result<()> {

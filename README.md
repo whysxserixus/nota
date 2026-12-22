@@ -36,9 +36,12 @@ Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The inte
 - **Lyrics** – word-synced when available, source shown under the text, optional translation, timing offset, full-screen mode (F11) with a blurred cover background.
 - **Queue** – play next, add to queue, drag to reorder, shuffle, repeat, save as playlist; radio continues with similar tracks when the queue runs out and skips what you heard in the last few hours.
 - **Home** – YouTube Music shelves and moods, Quick picks, new releases from your most played artists and mixes built from your own history ("Mix of the day", "Discover", "Haven't heard in a while").
+- **Search** – songs, artists, albums and playlists; moods and genres while the query is empty; recent searches, not recorded in private mode.
+- **Animated cover** (off by default) – on the Now playing screen the cover slowly moves and catches the light. It animates the still cover, it is not an artist clip: YouTube Music does not provide those.
 - **Library** – playlists, liked songs, albums, artists, subscriptions, history; like / dislike, add to playlist, save albums and playlists.
 - **Playlist import** – bring a playlist into YouTube Music from a CSV file (Exportify or any table with title and artist) or from your own Spotify playlists and liked songs. Nota finds each song, shows what is certain, doubtful or missing, and creates a private playlist only after you confirm.
 - **Spotify mode** – switch the whole app to Spotify and back; the two services never run together, and each keeps its own queue, track and page. Playback uses the official Web Playback SDK and needs Spotify Premium; without it you can browse, and Play opens the track in the Spotify app. Lyrics, crossfade, sound effects, radio, Listen along, party and stats are off in this mode.
+- **Local files** (PC) – add folders with MP3, M4A/AAC, FLAC, OGG/Opus and WAV; they are played by the same queue, mixed with YouTube Music tracks, with the same equalizer, effects, volume and lyrics (text from the tags or an `.lrc` next to the file first, then LRCLIB).
 - **Mini player** on top of other windows, **global hotkeys**, media keys, ⏮ ⏯ ⏭ buttons and track progress on the Windows taskbar icon.
 - **Built-in updates**: Nota checks GitHub Releases at startup and every 6 hours, and installs a new version with one click (it downloads the release, replaces `Nota.exe` and restarts; a `Nota-mobile.apk` next to it is updated too).
 - **Sound** – natural (cubic) volume curve, crossfade, volume levelling and an equalizer.
@@ -63,6 +66,8 @@ nota/
 │   ├── commands.rs          # UI commands and remote_invoke (the same commands from the phone)
 │   ├── windows.rs           # Windows, monitors, tray, global hotkeys
 │   ├── playback.rs          # Queue: order, shuffle, repeat, radio
+│   ├── local.rs             # Local files: folders, scan, tags, the protocol that serves indexed files, the player window
+│   ├── local_player.js      # Replaces engine_api.js in that window: inject.js controls a plain <video> instead of the site's player
 │   ├── inject.js            # Engine script inside music.youtube.com: player control, end of track, Web Audio
 │   ├── engine_api.js        # YouTube Music internal API → plain track/album/playlist/artist objects
 │   ├── lyrics.rs            # Lyrics sources (BetterLyrics, YouTube Music, LRCLIB) and parsing
@@ -83,6 +88,8 @@ nota/
 │   ├── core.js              #   helpers, state, play/queue actions, likes, playlists
 │   ├── components.js        #   track rows, cards, stats and Wrapped widgets
 │   ├── views.js             #   navigation and pages
+│   ├── moods.js             #   search history, moods and genres on the empty search page
+│   ├── local.js             #   "Local files" page
 │   ├── player.js            #   sidebar, account, player bar, queue
 │   ├── now.js               #   track stats, lyrics, Now playing, frame loop
 │   ├── controls.js          #   search, player buttons, remote and pairing dialogs
@@ -109,6 +116,7 @@ nota/
 - **End of track.** The site's gapless prefetch makes the reported duration grow, so Nota takes the real duration from the seekable range, capped by the video length. A track that does not start within 12 s (ads not counted) is treated as unavailable.
 - **Audio instead of music videos.** Before playing, Nota checks the video type. A music video is replaced with its song counterpart or, failing that, with a matching song from search (same title and artist, not much longer than the video).
 - **Audio only.** The desktop engine disables the video track; volume, crossfade, levelling and EQ run on Web Audio inside the engine page.
+- **Local files.** They play in a separate hidden window that is opened when needed; the YouTube Music page has no access to them. The window gets a file by an id from the index, never by a path, and neither paths nor file ids are sent to any online service. YouTube Music and "Listen along" learn nothing about these tracks; the title and artist are used only for LRCLIB lyrics, the Discord status and Last.fm scrobbling when those are on.
 - **Light in the background.** Hiding a window to the tray also hides its page, so the interface draws nothing there. The hidden engine page skips covers, fonts and telemetry (never audio, play history, sign-in checks or ads). After 15 minutes on pause with every window hidden, the engine page is unloaded; playing anything, a data request, the phone remote or opening Nota loads it again and continues from the same spot, and media keys keep working meanwhile.
 - **Android.** The same `engine_api.js` and `inject.js` run in GeckoView (the Firefox engine), because Google does not allow signing in from the Android WebView.
 
@@ -203,7 +211,7 @@ The APK is signed with the key from the `ANDROID_DEBUG_KEYSTORE` secret (base64 
 
 ## Configuration
 
-Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start; restart Nota after editing by hand). Next to it: `history.jsonl` (listening log for stats), `session.json` (saved queue and position) and `window.json` (window placement) – delete any of them to reset that part.
+Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start; restart Nota after editing by hand). Next to it: `history.jsonl` (listening log for stats), `session.json` (saved queue and position), `local.json` (local folders and the tag index) and `window.json` (window placement) – delete any of them to reset that part.
 
 ```json
 {
@@ -220,6 +228,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
   "mini_always_on_top": true,
   "mini_monitor": "same",
   "mini_hides_main": false,
+  "cover_motion": false,
   "user_agent": "",
   "hotkeys": {
     "play_pause": "Ctrl+Alt+P",
@@ -256,6 +265,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 | `mini_always_on_top` | Keep the mini player above other windows. |
 | `mini_monitor` | Monitor for the mini player: `same` – the one with the main window (or where it was last, if hidden), `""` – where the mini player was last, or a monitor name like `\\.\DISPLAY2`. |
 | `mini_hides_main` | Hide the main window while the mini player is open; it comes back when the mini player closes. |
+| `cover_motion` | Animate the cover on the Now playing screen (30 fps, only while it is visible and playing; has no effect when Windows animations are off). |
 | `user_agent` | Custom User-Agent for the YouTube Music window – a fallback if Google refuses the sign-in, e.g. a regular Firefox User-Agent. |
 | `hotkeys` | Global hotkeys; an empty string disables one. |
 | `remote_port` | Phone remote port; `0` disables the remote. |

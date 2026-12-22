@@ -215,15 +215,16 @@ private fun CoverPane(ctx: Ctx, track: TrackUi, onClose: () -> Unit, modifier: M
 @Composable
 private fun NowActions(ctx: Ctx, track: TrackUi, showQueue: Boolean, toggleQueue: () -> Unit, onClose: () -> Unit) {
     var rating by remember(track.videoId) { mutableStateOf("INDIFFERENT") }
-    LaunchedEffect(track.videoId, UiState.loggedIn) {
-        if (UiState.loggedIn) rating = ctx.backend.obj("rating", track.videoId)?.optString("status")?.ifEmpty { null } ?: "INDIFFERENT"
+    val rated = UiState.loggedIn && !track.local
+    LaunchedEffect(track.videoId, rated) {
+        if (rated) rating = ctx.backend.obj("rating", track.videoId)?.optString("status")?.ifEmpty { null } ?: "INDIFFERENT"
     }
     val size = 40.dp
     val icon = 20.dp
     Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         GlassPill {
             IconBtn(Icons.Rounded.KeyboardArrowDown, tr("Закрити"), onClose, size = size, iconSize = 24.dp, tint = tone.onSurface)
-            if (UiState.loggedIn) {
+            if (rated) {
                 fun rate(value: String) {
                     val next = if (rating == value) "INDIFFERENT" else value
                     rating = next

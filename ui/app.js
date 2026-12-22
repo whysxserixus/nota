@@ -133,7 +133,7 @@ listen("queue", (event) => {
 });
 listen("account", () => applyAccount(true));
 listen("playback-error", (event) =>
-  toast(event.payload === "skip" ? t("Трек недоступний – пропускаю") : t("Не вдалося відтворити – перевір мережу")),
+  toast({ skip: t("Трек недоступний – пропускаю"), file: t("Файл не знайдено або він пошкоджений") }[event.payload] || t("Не вдалося відтворити – перевір мережу")),
 );
 listen("lastfm-expired", () => {
   renderLastfm("");

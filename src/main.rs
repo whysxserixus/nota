@@ -9,6 +9,7 @@ mod i18n;
 mod import;
 mod lastfm;
 mod listen;
+mod local;
 mod logs;
 mod lyrics;
 mod offsets;
@@ -239,6 +240,7 @@ fn main() {
     );
 
     builder
+        .register_asynchronous_uri_scheme_protocol(local::SCHEME, local::serve)
         .invoke_handler(tauri::generate_handler![
             engine_state,
             engine_reply,
@@ -273,6 +275,9 @@ fn main() {
             monitors_get,
             monitor_set,
             mini_hides_main_set,
+            cover_motion_get,
+            cover_motion_set,
+            window_covered,
             pair_answer,
             translate_lyrics,
             wrapped,
@@ -332,6 +337,12 @@ fn main() {
             import::import_match,
             import::import_write,
             import::import_cancel,
+            local::local_get,
+            local::local_add_folder,
+            local::local_remove_folder,
+            local::local_scan,
+            local::local_search,
+            local::local_play,
             lyric_offset_get,
             lyric_offset_set
         ])
@@ -358,6 +369,7 @@ fn main() {
             app.manage(sync::Sync::default());
             app.manage(spotify::Spotify::restore());
             app.manage(import::Import::default());
+            app.manage(local::Local::load(data_dir.as_ref().map(|dir| dir.join("local.json"))));
             app.manage(Shared {
                 engine: Mutex::new(EngineState::default()),
                 engine_seen: Mutex::new(None),
@@ -401,6 +413,10 @@ fn main() {
             sync::start(&handle);
             sync::pull(&handle);
             watch_engine(&handle);
+            // «Продовжувати відтворення» для локального файлу: чекати на готовність двигуна йому не треба.
+            if plays_local(&handle.state::<Shared>()) {
+                resume_session(&handle, false);
+            }
             retry_scrobbles(&handle);
             open_listen_links(&handle);
             if cfg.service == Source::Spotify {

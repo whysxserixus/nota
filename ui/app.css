@@ -762,6 +762,11 @@ html.remote .shell {
 .suggestion-forget:hover {
   background: var(--hover);
 }
+@media (hover: none) {
+  .suggestion-forget {
+    opacity: 1;
+  }
+}
 .suggestion-item {
   display: flex;
   align-items: center;
@@ -953,6 +958,90 @@ html.remote .shell {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
   gap: 28px 16px;
+}
+.local-folders {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 16px;
+}
+.local-folder {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 4px 4px 16px;
+  border-radius: var(--r-md);
+  background: var(--surface-container);
+}
+.local-folder > svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.local-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.local-search {
+  max-width: 560px;
+  margin-bottom: 16px;
+}
+.search-history {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 32px;
+}
+.search-history:empty {
+  display: none;
+}
+.search-history > .suggestion {
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+  padding: 0 16px;
+  height: 40px;
+  border: 1px solid var(--outline);
+  border-radius: var(--r-full);
+  font-size: 14px;
+}
+.search-history > .suggestion-past {
+  gap: 8px;
+  padding: 0 4px 0 12px;
+}
+.search-history > .suggestion.suggestion-item {
+  margin: 0;
+  padding: 0 16px;
+  border-color: transparent;
+  color: var(--primary);
+}
+.search-history .suggestion-forget {
+  opacity: 1;
+}
+.mood-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 12px;
+}
+.mood-tile {
+  --tile: var(--primary);
+  height: 72px;
+  padding: 0 20px;
+  border-radius: var(--r-lg);
+  background: color-mix(in oklab, var(--tile) 40%, var(--surface-container));
+  color: var(--on-surface);
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.25;
+  text-align: left;
+  transition: background-color var(--t-effects) var(--effects), border-radius var(--t-fast) var(--spring-fast);
+}
+.mood-tile:hover {
+  border-radius: var(--r-xl);
+  background: color-mix(in oklab, var(--tile) 52%, var(--surface-container));
 }
 .card {
   display: flex;
@@ -1945,6 +2034,89 @@ body:has(#pb-play [data-shown="pause"]) .now-cover {
   height: 100%;
   object-fit: cover;
   display: block;
+}
+/* Жива обкладинка (`syncMotion`): дрейф, наближення й нахил – окремі transform-и з різними періодами,
+   тож рух не повторюється помітно. Найменший масштаб ховає краї при найбільшому зсуві й нахилі.
+   Кроки (`steps`) – рівно 30 кадрів за секунду для всіх чотирьох разом: рух повільний, а на моніторі 180 Гц
+   плавна крива коштувала цілого ядра. Проміжні точки – синусоїда, бо `steps` не має згладжування. */
+.now-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.now-light {
+  display: none;
+  position: absolute;
+  inset: -60%;
+  background: linear-gradient(90deg, rgb(255 255 255 / 0.16) 12%, transparent 50%, rgb(0 0 0 / 0.2) 88%);
+}
+.now-stage.alive {
+  animation: cover-drift 28s steps(210) infinite alternate, cover-zoom 20s steps(150) infinite alternate, cover-tilt 12s steps(90) infinite alternate;
+  animation-play-state: paused;
+}
+.now-stage.alive > .now-light {
+  display: block;
+  animation: cover-light 24s steps(720) infinite paused;
+}
+.now-stage.moving,
+.now-stage.moving > .now-light {
+  animation-play-state: running;
+}
+@keyframes cover-drift {
+  0% {
+    translate: -2.5% 1.8%;
+  }
+  25% {
+    translate: -1.77% 1.27%;
+  }
+  50% {
+    translate: 0% 0%;
+  }
+  75% {
+    translate: 1.77% -1.27%;
+  }
+  100% {
+    translate: 2.5% -1.8%;
+  }
+}
+@keyframes cover-zoom {
+  0% {
+    scale: 1.11;
+  }
+  25% {
+    scale: 1.126;
+  }
+  50% {
+    scale: 1.165;
+  }
+  75% {
+    scale: 1.204;
+  }
+  100% {
+    scale: 1.22;
+  }
+}
+@keyframes cover-tilt {
+  0% {
+    transform: perspective(900px) rotateX(2.5deg) rotateY(-5deg);
+  }
+  25% {
+    transform: perspective(900px) rotateX(1.77deg) rotateY(-3.54deg);
+  }
+  50% {
+    transform: perspective(900px) rotateX(0deg) rotateY(0deg);
+  }
+  75% {
+    transform: perspective(900px) rotateX(-1.77deg) rotateY(3.54deg);
+  }
+  100% {
+    transform: perspective(900px) rotateX(-2.5deg) rotateY(5deg);
+  }
+}
+@keyframes cover-light {
+  to {
+    rotate: 1turn;
+  }
 }
 .now-title {
   margin-top: 28px;

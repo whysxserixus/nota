@@ -49,7 +49,7 @@ async function loadStats() {
   const id = currentId();
   if ($("now").hidden || id === statsFor) return;
   statsFor = id;
-  if (!id || onSpotify()) return paintStats(null);
+  if (!id || onSpotify() || isLocal(player.track)) return paintStats(null);
   if (!statsCache.has(id)) paintStats("loading");
   try {
     const data = await statsOf(id);
@@ -272,13 +272,50 @@ function openNow(queue) {
   loadStats();
   activeLine = -2;
   startLoop();
+  syncMotion();
 }
 function closeNow() {
   setFullscreen(false);
   hideAnimated($("now"));
+  syncMotion();
   $("pb-lyrics").setAttribute("aria-pressed", "false");
   syncQueueButton();
 }
+
+// Жива обкладинка: рухається сам малюнок (`cover-*` в app.css), кадри робить композитор без JS.
+// Рух іде, лише поки його видно; без малюнка чи з вимкненою у Windows анімацією лишається звичайна обкладинка.
+const motion = { on: false, covered: false, timer: 0 };
+function syncMotion() {
+  const cover = $("now-cover");
+  const stage = $("now-stage");
+  // Поки вантажиться обкладинка наступного треку, рух не скидаємо.
+  const drawn = cover.complete ? cover.naturalWidth > 0 : stage.classList.contains("alive");
+  const alive = motion.on && !reducedMotion.matches && !cover.hidden && drawn;
+  const seen = alive && isOpen($("now")) && !player.paused && !document.hidden;
+  if (!seen) {
+    clearInterval(motion.timer);
+    motion.timer = 0;
+    motion.covered = false;
+  } else if (!motion.timer) {
+    motion.timer = setInterval(checkCovered, 2000);
+    checkCovered();
+  }
+  stage.classList.toggle("alive", alive);
+  stage.classList.toggle("moving", seen && !motion.covered);
+}
+async function checkCovered() {
+  const covered = await invoke("window_covered").catch(() => false);
+  if (!motion.timer || covered === motion.covered) return;
+  motion.covered = covered;
+  syncMotion();
+}
+function setCoverMotion(on) {
+  motion.on = on;
+  syncMotion();
+}
+for (const type of ["load", "error"]) $("now-cover").addEventListener(type, syncMotion);
+reducedMotion.addEventListener("change", syncMotion);
+invoke("cover_motion_get").then(setCoverMotion, () => {});
 
 let fullscreen = false;
 let idleTimer = 0;
@@ -396,6 +433,7 @@ setInterval(() => {
 
 document.addEventListener("visibilitychange", () => {
   document.documentElement.classList.toggle("page-hidden", document.hidden);
+  syncMotion();
   if (document.hidden) {
     cancelAnimationFrame(loopFrame);
     loopFrame = 0;

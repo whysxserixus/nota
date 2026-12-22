@@ -30,9 +30,9 @@ function artistLinks(track) {
 }
 
 // radio: клік по пісні грає її й мікс від неї (пошук, полиці головної), інакше – весь перелік по черзі.
-function trackRow(track, list, index, { numbered = false, radio = false } = {}) {
+function trackRow(track, list, index, { numbered = false, radio = false, play = () => (radio ? playRadio(track) : playTracks(list, index)) } = {}) {
   const artistNodes = artistLinks(track);
-  const play = () => (radio ? playRadio(track) : playTracks(list, index));
+  const local = isLocal(track);
 
   const row = h(
     "div",
@@ -58,13 +58,15 @@ function trackRow(track, list, index, { numbered = false, radio = false } = {}) 
         "div",
         { class: "track-title" },
         h("span", {
-          class: "link",
+          class: local ? null : "link",
           text: track.title,
-          title: songHint(),
-          onclick: (event) => {
-            event.stopPropagation();
-            openSong(track);
-          },
+          title: local ? null : songHint(),
+          onclick: local
+            ? null
+            : (event) => {
+                event.stopPropagation();
+                openSong(track);
+              },
         }),
         track.explicit ? h("span", { class: "badge", text: "E" }) : null,
       ),
@@ -131,6 +133,7 @@ function trackRow(track, list, index, { numbered = false, radio = false } = {}) 
             "button",
             {
               class: "icon-btn track-playlist",
+              hidden: local,
               title: t("Додати в плейлист"),
               "aria-label": t("Додати в плейлист"),
               onclick: (event) => {

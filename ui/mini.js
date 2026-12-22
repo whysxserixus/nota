@@ -291,7 +291,7 @@ const adapt = (np) => ({
   duration: np.duration,
   videoId: np.track ? np.track.videoId : "",
   rating: np.rating || "",
-  canRate: Boolean(np.track) && Boolean(np.loggedIn) && np.status !== "ad",
+  canRate: Boolean(np.track) && np.track.source !== "local" && Boolean(np.loggedIn) && np.status !== "ad",
   volume: np.volume ?? 100,
   service: np.service || "youtube",
 });

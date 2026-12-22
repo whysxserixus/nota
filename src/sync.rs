@@ -102,7 +102,7 @@ fn creds(shared: &Shared) -> Option<(String, String)> {
 fn snap(np: &NowPlaying) -> Option<Snap> {
     let track = np.track.as_ref()?;
     // Інші пристрої вміють продовжити лише трек YouTube Music.
-    if track.is_spotify() || !playback::valid_video_id(&track.video_id) {
+    if track.source != Source::Youtube || !playback::valid_video_id(&track.video_id) {
         return None;
     }
     let ms = |s: f64| if s.is_finite() && s > 0.0 { (s * 1000.0).round() as i64 } else { 0 };

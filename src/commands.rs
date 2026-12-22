@@ -166,7 +166,8 @@ pub(crate) fn party_state(app: &AppHandle) -> Value {
     let shared = app.state::<Shared>();
     let np = now_playing(&shared);
     let pb = shared.playback.locked();
-    let brief = |t: &Track| serde_json::json!({ "title": t.title, "artist": t.artist, "cover": t.cover });
+    let cover = |t: &Track| if t.is_local() { String::new() } else { t.cover.clone() };
+    let brief = |t: &Track| serde_json::json!({ "title": t.title, "artist": t.artist, "cover": cover(t) });
     let upcoming: Vec<Value> = match pb.index {
         Some(i) => pb.queue.iter().skip(i + 1).take(10).map(brief).collect(),
         None => Vec::new(),
@@ -180,7 +181,7 @@ pub(crate) fn party_state(app: &AppHandle) -> Value {
 
 pub(crate) fn party_add(app: &AppHandle, track: Value) -> Result<(), String> {
     let track: Track = serde_json::from_value(track).map_err(|_| tr("не той трек").to_string())?;
-    if !playback::valid_video_id(&track.video_id) || track.video_id.is_empty() {
+    if !playback::valid_video_id(&track.video_id) || track.video_id.is_empty() || playback::is_local(&track.video_id) {
         return Err(tr("не той трек").into());
     }
     let title = format!("{} – {}", track.title, track.artist);
@@ -302,7 +303,7 @@ pub(crate) fn queue_remove(app: AppHandle, shared: State<'_, Shared>, index: usi
         if has_current {
             load_current(&app);
         } else {
-            engine_cmd(&app, "stop", &Value::Null);
+            stop_sources(&app);
         }
     }
     emit_queue(&app);
@@ -498,7 +499,8 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
                 .map_err(|err| err.to_string())?;
             let _ = app.emit("history", ());
             let cursor = plays.iter().map(|p| p.at).max().unwrap_or(since);
-            let fresh: Vec<&stats::Play> = plays.iter().filter(|p| p.at > since).collect();
+            // Локальні файли ПК телефон не зіграє: їхню статистику йому не віддаємо.
+            let fresh: Vec<&stats::Play> = plays.iter().filter(|p| p.at > since && !p.track.is_local()).collect();
             Ok(serde_json::json!({ "plays": fresh, "cursor": cursor }))
         }
         "play_from" => {
@@ -533,7 +535,7 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
 
 #[tauri::command]
 pub(crate) async fn rate(app: AppHandle, video_id: String, status: String) -> Result<(), String> {
-    if video_id.is_empty() || !playback::valid_video_id(&video_id) {
+    if video_id.is_empty() || !playback::valid_video_id(&video_id) || playback::is_local(&video_id) {
         return Err(tr("невідомий трек").into());
     }
     if !matches!(status.as_str(), "LIKE" | "DISLIKE" | "INDIFFERENT") {

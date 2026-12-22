@@ -44,6 +44,7 @@ const ICONS = {
   playlistAdd: '<rect x="7" y="3" width="14" height="14" rx="2"/><path d="M3 7v12a2 2 0 0 0 2 2h12M14 6.5v7M10.5 10h7"/>',
   libraryDone: '<rect x="7" y="3" width="14" height="14" rx="2"/><path d="M3 7v12a2 2 0 0 0 2 2h12M10.5 10l2.5 2.5 4.5-5"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  folder: '<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
 };
 const SOLID = {
@@ -163,6 +164,8 @@ let lyrics = { key: "", status: "idle", lines: [], plain: "", source: "" };
 let loggedIn = null;
 
 const currentId = () => (player.track ? player.track.videoId : "");
+// Файл із цього ПК: оцінок, радіо, плейлистів і сторінки пісні в YouTube Music для нього немає.
+const isLocal = (track) => Boolean(track) && track.source === "local";
 
 const position = () => {
   let p = player.position || 0;

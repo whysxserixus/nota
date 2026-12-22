@@ -19,6 +19,9 @@ data class TrackUi(
     val duration: Double,
     val raw: JSONObject,
 ) {
+    /** Файл на ПК, яким керує цей пульт: у YouTube Music його немає. */
+    val local get() = raw.optString("source") == "local"
+
     companion object {
         fun from(json: JSONObject) = TrackUi(
             videoId = json.optString("videoId"),

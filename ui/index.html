@@ -53,6 +53,7 @@
           <button class="side-link side-quick-item" data-quick="songs" title="Улюблені треки" data-i18n-title><span data-icon="heart"></span><span data-i18n>Улюблені треки</span></button>
           <button class="side-link side-quick-item yt-only" data-quick="history" title="Історія прослуховувань" data-i18n-title><span data-icon="history"></span><span data-i18n>Історія</span></button>
           <button class="side-link side-quick-item yt-only" data-quick="releases" title="Нові релізи" data-i18n-title><span data-icon="sparkle"></span><span data-i18n>Нові релізи</span></button>
+          <button class="side-link side-quick-item yt-only" data-quick="local" title="Локальні файли" data-i18n-title hidden><span data-icon="folder"></span><span data-i18n>Локальні файли</span></button>
           <button class="side-link side-quick-item yt-only" id="side-radio" data-quick="radio" title="Радіо від цього треку" data-i18n-title disabled><span data-icon="radio"></span><span data-i18n>Радіо від цього треку</span></button>
         </div>
         <div class="side-title yt-only" data-i18n>Нещодавно слухали</div>
@@ -139,7 +140,7 @@
       <button id="now-fullscreen" class="icon-btn now-fullscreen yt-only" title="Текст на весь екран (F11)" aria-label="На весь екран" data-i18n-aria-label><span data-icon="fullscreen"></span></button>
       <div class="now-body">
         <div class="now-left">
-          <div class="now-cover"><img id="now-cover" alt="" hidden /></div>
+          <div class="now-cover"><div id="now-stage" class="now-stage"><img id="now-cover" alt="" hidden /><i class="now-light"></i></div></div>
           <div id="now-title" class="now-title"></div>
           <div id="now-artist" class="now-artist"></div>
           <div id="now-controls" class="now-controls"></div>
@@ -255,7 +256,7 @@
           <input id="discord-enabled" class="switch" type="checkbox" role="switch" />
         </label>
         <label class="switch-row yt-only" hidden>
-          <span><span data-i18n>Рядок тексту в Discord</span><small data-i18n>Поточний рядок пісні в статусі Discord (не частіше разу на 4 с – так дозволяє Discord)</small></span>
+          <span><span data-i18n>Рядок тексту в Discord</span><small data-i18n>Поточний рядок пісні в статусі Discord (до 5 оновлень за 20 с – так дозволяє Discord)</small></span>
           <input id="discord-lyrics" class="switch" type="checkbox" role="switch" />
         </label>
         <div class="switch-row yt-only">
@@ -316,6 +317,10 @@
           <span><span data-i18n>Ховати головне вікно, коли відкрито міні-плеєр</span><small data-i18n>Після закриття міні-плеєра Nota повернеться</small></span>
           <input id="mini-hides-main" class="switch" type="checkbox" role="switch" />
         </label>
+        <label class="switch-row">
+          <span><span data-i18n>Жива обкладинка</span><small data-i18n>На екрані «Зараз грає» обкладинка повільно рухається й ловить світло. Це анімація самої обкладинки, а не кліп артиста. Не діє, якщо у Windows вимкнено анімацію</small></span>
+          <input id="cover-motion" class="switch" type="checkbox" role="switch" />
+        </label>
         <div class="switch-row">
           <span><span data-i18n>Оновлення Nota</span><small id="update-status"></small></span>
           <button id="update-check" class="secondary" type="button" data-i18n>Перевірити оновлення</button>
@@ -341,6 +346,8 @@
     <script src="import.js"></script>
     <script src="player.js"></script>
     <script src="now.js"></script>
+    <script src="moods.js"></script>
+    <script src="local.js"></script>
     <script src="controls.js"></script>
     <script src="eq.js"></script>
     <script src="settings.js"></script>

@@ -5,6 +5,7 @@ const QUICK_ROUTES = {
   songs: { name: "library", tab: "songs" },
   history: { name: "library", tab: "history" },
   releases: { name: "releases" },
+  local: { name: "local" },
 };
 for (const button of document.querySelectorAll("[data-quick]")) {
   button.addEventListener("click", () => {
@@ -106,14 +107,14 @@ function applyPlayer(next) {
     if (document.activeElement !== slider && slider.value !== volume) slider.value = volume;
     paintVolume(slider);
   }
-  const showRate = Boolean(track) && Boolean(next.loggedIn) && next.status !== "ad";
+  const online = Boolean(track) && !isLocal(track) && next.status !== "ad" && next.service !== "spotify";
+  const showRate = online && Boolean(next.loggedIn);
   for (const box of document.querySelectorAll(".pb-left [data-rate], .now-rate")) {
     hide(box, !showRate);
     for (const button of box.querySelectorAll("[data-rate-value]")) attr(button, "aria-pressed", String(button.dataset.rateValue === next.rating));
   }
-  const showPlaylist = Boolean(track) && next.status !== "ad" && next.service !== "spotify";
-  for (const id of ["pb-playlist", "now-playlist"]) hide($(id), !showPlaylist);
-  const radioOff = !track || next.status === "ad";
+  for (const id of ["pb-playlist", "now-playlist"]) hide($(id), !online);
+  const radioOff = !online;
   if ($("side-radio").disabled !== radioOff) $("side-radio").disabled = radioOff;
 
   paintSpotifyMark(track);
@@ -149,6 +150,7 @@ function applyPlayer(next) {
     markCurrent();
     loadStats();
   }
+  syncMotion();
   frame();
 }
 
@@ -244,7 +246,7 @@ enableQueueDrag($("queue-list"));
 enableQueueDrag($("now-queue-list"));
 
 async function saveQueue() {
-  const ids = queue.tracks.map((t) => t.videoId).filter(Boolean);
+  const ids = queue.tracks.filter((track) => !isLocal(track)).map((track) => track.videoId).filter(Boolean);
   if (!ids.length) return toast(t("Черга порожня"));
   const title = t("Черга Nota – {date}", { date: new Date().toLocaleDateString(i18n.locale, { day: "numeric", month: "long", year: "numeric" }) });
   try {

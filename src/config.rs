@@ -64,6 +64,8 @@ pub struct Config {
     pub mini_monitor: String,
     /// Ховати головне вікно, поки відкрито міні-плеєр.
     pub mini_hides_main: bool,
+    /// Рухати обкладинку на екрані «Зараз грає».
+    pub cover_motion: bool,
     pub user_agent: String,
     pub hotkeys: Hotkeys,
     pub remote_port: u16,
@@ -117,6 +119,7 @@ impl Default for Config {
             mini_always_on_top: true,
             mini_monitor: "same".into(),
             mini_hides_main: false,
+            cover_motion: false,
             user_agent: String::new(),
             hotkeys: Hotkeys::default(),
             remote_port: 7710,

@@ -169,7 +169,8 @@ pub struct MixSeeds {
 pub fn mix_seeds(plays: &[Play], now: i64) -> MixSeeds {
     const LIMIT: usize = 40;
     let mut by_id: HashMap<&str, (u32, u32, i64, &Track)> = HashMap::new();
-    for play in plays {
+    // Мікси будує радіо YouTube Music, а від локального файлу його немає.
+    for play in plays.iter().filter(|p| !p.track.is_local()) {
         let entry = by_id.entry(play.track.video_id.as_str()).or_insert((0, 0, 0, &play.track));
         if play.at >= now - 30 * 86_400 {
             entry.0 += 1;
