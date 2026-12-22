@@ -83,7 +83,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.media:media:1.7.0")
-    implementation("org.mozilla.geckoview:geckoview-arm64-v8a:161.0.20261118180411")
+    // Емулятор на ПК: -PnotaAbi=x86_64
+    val abi = providers.gradleProperty("notaAbi").getOrElse("arm64-v8a")
+    implementation("org.mozilla.geckoview:geckoview-$abi:161.0.20261118180411")
 
     val compose = platform("androidx.compose:compose-bom:2026.04.01")
     implementation(compose)
