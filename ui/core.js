@@ -153,7 +153,6 @@ function replay(el, cls) {
 }
 
 let toastTimer = 0;
-// `action` – кнопка в тості: `{ label, run }`; з нею тост тримається довше.
 function toast(message) {
   const box = $("toast");
   box.textContent = message;
