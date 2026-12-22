@@ -481,21 +481,20 @@ const notaApi = (() => {
     return { playlistId, saved, own: false };
   };
 
-  // Радіо-мікси YouTube Music («Мій Мікс», «Супермікс», editorial RDCLAK…) мають id RD… і не
-  // віддаються через browse (HTTP 400) – їх треба брати через next, як звичайне радіо.
+  // Запасний шлях для міксів (id RD…), яких browse не віддав: беремо через next, як звичайне радіо.
   const mixPage = async (playlistId) => {
     const data = await call("next", {
       playlistId,
       isAudioOnly: true,
       enablePersistentPlaylistPanel: true,
     });
-    const panel = findNode(data, "playlistPanelRenderer");
+    const queue = findNode(data, "musicQueueHeaderRenderer");
     const tracks = collectSections(data)
       .flatMap((section) => section.items)
       .filter((item) => item.type === "track");
     const header = {
-      title: textOf(panel && panel.title),
-      subtitle: textOf(panel && panel.subtitle),
+      title: textOf(queue && queue.subtitle),
+      subtitle: "",
       secondSubtitle: "",
       artist: "",
       artists: [],
@@ -508,14 +507,17 @@ const notaApi = (() => {
 
   const page = async (browseId, { all = false } = {}) => {
     const playlistId = /^VL/.test(browseId) ? browseId.slice(2) : browseId;
-    if (/^RD/.test(playlistId)) return mixPage(playlistId);
-    let data = await call("browse", { browseId });
+    const mix = /^RD/.test(playlistId);
+    let data = await (mix ? call("browse", { browseId: "VL" + playlistId }).catch(() => null) : call("browse", { browseId }));
+    const shelf = findNode(data, "musicPlaylistShelfRenderer");
+    if (mix && !shelf) return mixPage(playlistId);
     const header = findHeader(data);
     if (header) header.library = libraryOf(data, browseId);
     const sections = collectSections(data);
 
-    const shelf = findNode(data, "musicPlaylistShelfRenderer");
-    if (all && shelf && sections.length) {
+    // Персональні мікси нескінченні (continuation віддає тисячі треків), тож від них – лише перша сторінка.
+    const endless = mix && !/^RDCLAK/.test(playlistId);
+    if (all && !endless && shelf && sections.length) {
       const target = sections.reduce((a, b) => (b.items.length > a.items.length ? b : a));
       let scope = shelf;
       for (let guard = 0; guard < 40; guard += 1) {
