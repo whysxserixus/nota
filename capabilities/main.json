@@ -78,6 +78,17 @@
     "allow-sync-get",
     "allow-sync-set",
     "allow-sync-generate",
+    "allow-spotify-get",
+    "allow-spotify-login",
+    "allow-spotify-cancel",
+    "allow-spotify-logout",
+    "allow-spotify-playlists",
+    "allow-spotify-open",
+    "allow-import-spotify",
+    "allow-import-csv",
+    "allow-import-match",
+    "allow-import-write",
+    "allow-import-cancel",
     "allow-lyric-offset-get",
     "allow-lyric-offset-set"
   ]

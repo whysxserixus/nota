@@ -6,6 +6,7 @@ mod discord;
 mod engine;
 mod files;
 mod i18n;
+mod import;
 mod lastfm;
 mod listen;
 mod logs;
@@ -17,6 +18,7 @@ mod player;
 mod remote;
 mod session;
 mod sound;
+mod spotify;
 mod stats;
 mod sync;
 mod update;
@@ -307,6 +309,17 @@ fn main() {
             sync::sync_get,
             sync::sync_set,
             sync::sync_generate,
+            spotify::spotify_get,
+            spotify::spotify_login,
+            spotify::spotify_cancel,
+            spotify::spotify_logout,
+            spotify::spotify_playlists,
+            spotify::spotify_open,
+            import::import_spotify,
+            import::import_csv,
+            import::import_match,
+            import::import_write,
+            import::import_cancel,
             lyric_offset_get,
             lyric_offset_set
         ])
@@ -331,6 +344,8 @@ fn main() {
 
             app.manage(listen::Listen::default());
             app.manage(sync::Sync::default());
+            app.manage(spotify::Spotify::restore());
+            app.manage(import::Import::default());
             app.manage(Shared {
                 engine: Mutex::new(EngineState::default()),
                 engine_seen: Mutex::new(None),

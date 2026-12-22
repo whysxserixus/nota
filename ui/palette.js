@@ -25,6 +25,7 @@
     { icon: "home", title: t("Головна"), keys: "home головна", run: () => navigate({ name: "home" }) },
     { icon: "search", title: t("Пошук"), keys: "search пошук", run: () => navigate({ name: "search" }) },
     { icon: "library", title: t("Бібліотека"), keys: "library бібліотека", run: () => navigate({ name: "library" }) },
+    { icon: "playlistAdd", title: t("Імпорт плейлиста"), keys: "import імпорт spotify csv", when: () => !onPhone, run: () => navigate({ name: "import" }) },
     { icon: "chart", title: t("Статистика"), keys: "stats статистика", run: () => navigate({ name: "stats" }) },
     { icon: "fullscreen", title: t("Зараз грає"), keys: "now зараз грає", when: () => player.track, run: () => (isOpen($("now")) ? closeNow() : openNow()) },
     { icon: "phone", title: t("Міні-плеєр"), keys: "mini міні", run: () => invoke("toggle_mini_player").catch(() => {}) },

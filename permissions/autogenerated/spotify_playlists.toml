@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-spotify-playlists"
+description = "Enables the spotify_playlists command without any pre-configured scope."
+commands.allow = ["spotify_playlists"]
+
+[[permission]]
+identifier = "deny-spotify-playlists"
+description = "Denies the spotify_playlists command without any pre-configured scope."
+commands.deny = ["spotify_playlists"]

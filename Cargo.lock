@@ -2571,6 +2571,7 @@ name = "nota"
 version = "0.5.7"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "discord-rich-presence",
  "ed25519-dalek",
  "futures-util",

@@ -31,6 +31,14 @@ static ENGINE_TRIM: AtomicBool = AtomicBool::new(true);
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
 --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
 --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --enable-blink-features=AudioVideoTracks";
+/// У debug-збірці `NOTA_BROWSER_ARGS` дописує свої прапорці (напр. `--remote-debugging-port=…` для перевірок).
+fn browser_args() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(extra) = std::env::var("NOTA_BROWSER_ARGS") {
+        return format!("{BROWSER_ARGS} {extra}");
+    }
+    BROWSER_ARGS.into()
+}
 pub(crate) const MINIMIZED_ARG: &str = "--minimized";
 const MAIN_SIZE: placement::Sizes = placement::Sizes { default: (1240.0, 800.0), min: (400.0, 560.0), frame: (0.0, 0.0) };
 
@@ -302,7 +310,7 @@ pub(crate) fn build_main_window(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .decorations(false)
         .theme(Some(tauri::Theme::Dark))
-        .additional_browser_args(BROWSER_ARGS)
+        .additional_browser_args(&browser_args())
         .build()?;
     let shared = app.state::<Shared>();
     let wanted = shared.config.locked().window_monitor.clone();
@@ -502,7 +510,7 @@ pub(crate) fn build_engine_window(app: &AppHandle, cfg: &config::Config) -> taur
         .center()
         .visible(false)
         .skip_taskbar(false)
-        .additional_browser_args(BROWSER_ARGS)
+        .additional_browser_args(&browser_args())
         .initialization_script(engine_script(&host));
     if !cfg.user_agent.trim().is_empty() {
         builder = builder.user_agent(cfg.user_agent.trim());
@@ -605,7 +613,7 @@ fn build_mini_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .skip_taskbar(true)
         .always_on_top(on_top)
         .visible(false)
-        .additional_browser_args(BROWSER_ARGS)
+        .additional_browser_args(&browser_args())
         .build()
 }
 

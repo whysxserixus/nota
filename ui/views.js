@@ -284,7 +284,7 @@ const VIEWS = {
   async library(route) {
     if (!loggedIn) return [loginPrompt(t("Тут будуть твої плейлисти, улюблені пісні, альбоми, виконавці й історія з YouTube Music."))];
     const tab = route.tab || "playlists";
-    const head = [h("h1", { text: t("Бібліотека") }), chips(LIBRARY_TABS(), tab, (value) => navigate({ name: "library", tab: value }, { replace: true }))];
+    const head = [h("div", { class: "home-head" }, h("h1", { text: t("Бібліотека") }), importButton()), chips(LIBRARY_TABS(), tab, (value) => navigate({ name: "library", tab: value }, { replace: true }))];
 
     if (tab === "songs") {
       const data = await yt("page", "VLLM", { all: true });

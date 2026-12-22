@@ -173,6 +173,85 @@ const DICT: &[(&str, [&str; 2])] = &[
     ("Хост завершив «Слухати разом»", ["The host ended Listen along", "Хост завершил «Слушать вместе»"]),
     ("Хост не повертається – виходжу з «Слухати разом»", ["The host isn't coming back – leaving Listen along", "Хост не возвращается – выхожу из «Слушать вместе»"]),
     ("Кімнату вже створюю…", ["Already creating a room…", "Комнату уже создаю…"]),
+    ("Увійди в Spotify ще раз", ["Sign in to Spotify again", "Войди в Spotify ещё раз"]),
+    (
+        "Вхід у Spotify більше не діє – увійди знову",
+        ["Your Spotify sign-in has expired – sign in again", "Вход в Spotify больше не действует – войди снова"],
+    ),
+    (
+        "Spotify не знає такого Client ID – перевір його в Dashboard",
+        ["Spotify doesn't know this Client ID – check it in the Dashboard", "Spotify не знает такого Client ID – проверь его в Dashboard"],
+    ),
+    ("Ти не дозволив доступ на сторінці Spotify", ["You didn't allow access on the Spotify page", "Ты не разрешил доступ на странице Spotify"]),
+    ("Spotify відхилив запит – спробуй увійти ще раз", ["Spotify rejected the request – try signing in again", "Spotify отклонил запрос – попробуй войти ещё раз"]),
+    ("Вхід у Spotify скасовано", ["Spotify sign-in cancelled", "Вход в Spotify отменён"]),
+    (
+        "Не дочекались відповіді зі сторінки Spotify. Якщо там була помилка, перевір Client ID і Redirect URI",
+        [
+            "No answer came from the Spotify page. If it showed an error, check the Client ID and Redirect URI",
+            "Не дождались ответа со страницы Spotify. Если там была ошибка, проверь Client ID и Redirect URI",
+        ],
+    ),
+    ("Не вдалося відкрити локальну адресу для входу", ["Couldn't open a local address for sign-in", "Не удалось открыть локальный адрес для входа"]),
+    (
+        "Windows не дала зберегти вхід у Credential Manager",
+        ["Windows didn't let Nota save the sign-in in Credential Manager", "Windows не дала сохранить вход в Credential Manager"],
+    ),
+    ("Немає зв'язку зі Spotify", ["No connection to Spotify", "Нет связи со Spotify"]),
+    (
+        "Цього акаунта немає в застосунку Spotify: власник Client ID має додати твій email у Dashboard → User Management",
+        [
+            "This account isn't on the Spotify app's list: the owner of the Client ID has to add your email in Dashboard → User Management",
+            "Этого аккаунта нет в приложении Spotify: владелец Client ID должен добавить твой email в Dashboard → User Management",
+        ],
+    ),
+    (
+        "Власник цього Client ID не має Spotify Premium, тому Spotify не пускає застосунок",
+        ["The owner of this Client ID has no Spotify Premium, so Spotify blocks the app", "У владельца этого Client ID нет Spotify Premium, поэтому Spotify не пускает приложение"],
+    ),
+    ("Spotify не дає доступу до цього", ["Spotify doesn't give access to this", "Spotify не даёт к этому доступа"]),
+    ("Spotify цього не знайшов", ["Spotify couldn't find this", "Spotify этого не нашёл"]),
+    (
+        "Забагато запитів до Spotify – спробуй за {seconds} с",
+        ["Too many requests to Spotify – try again in {seconds} s", "Слишком много запросов к Spotify – попробуй через {seconds} с"],
+    ),
+    (
+        "Ліміт запитів Spotify вичерпано – спробуй за {minutes} хв",
+        ["The Spotify request quota is used up – try again in {minutes} min", "Лимит запросов Spotify исчерпан – попробуй через {minutes} мин"],
+    ),
+    ("Spotify зараз не працює (HTTP {status})", ["Spotify is down right now (HTTP {status})", "Spotify сейчас не работает (HTTP {status})"]),
+    (
+        "Client ID – це 32 символи (цифри й літери a–f) зі сторінки твого застосунку в Dashboard",
+        ["A Client ID is 32 characters (digits and letters a–f) from your app's page in the Dashboard", "Client ID – это 32 символа (цифры и буквы a–f) со страницы твоего приложения в Dashboard"],
+    ),
+    ("Готово. Закрий вкладку й повертайся в Nota.", ["Done. Close this tab and go back to Nota.", "Готово. Закрой вкладку и возвращайся в Nota."]),
+    (
+        "Доступ не дозволено. Повернись у Nota й спробуй ще раз.",
+        ["Access wasn't allowed. Go back to Nota and try again.", "Доступ не разрешён. Вернись в Nota и попробуй ещё раз."],
+    ),
+    (
+        "Spotify не завершив вхід. Повернись у Nota й спробуй ще раз.",
+        ["Spotify didn't finish the sign-in. Go back to Nota and try again.", "Spotify не завершил вход. Вернись в Nota и попробуй ещё раз."],
+    ),
+    (
+        "Це посилання входу вже не діє. Почни вхід у Nota знову.",
+        ["This sign-in link no longer works. Start signing in from Nota again.", "Эта ссылка входа уже не действует. Начни вход в Nota заново."],
+    ),
+    ("Імпорт скасовано", ["Import cancelled", "Импорт отменён"]),
+    ("Файл порожній", ["The file is empty", "Файл пустой"]),
+    ("Файл завеликий для плейлиста", ["The file is too big for a playlist", "Файл слишком большой для плейлиста"]),
+    (
+        "Не вдалося прочитати файл – збережи його як CSV у кодуванні UTF-8",
+        ["Couldn't read the file – save it as CSV in UTF-8", "Не удалось прочитать файл – сохрани его как CSV в кодировке UTF-8"],
+    ),
+    (
+        "У першому рядку файлу мають бути назви колонок: щонайменше «Track Name» і «Artist Name(s)»",
+        ["The first line of the file must name the columns: at least “Track Name” and “Artist Name(s)”", "В первой строке файла должны быть названия колонок: как минимум «Track Name» и «Artist Name(s)»"],
+    ),
+    ("У файлі немає жодної пісні", ["There are no songs in the file", "В файле нет ни одной песни"]),
+    ("Дай плейлисту назву", ["Give the playlist a name", "Дай плейлисту название"]),
+    ("Не вибрано жодного треку", ["No tracks selected", "Не выбран ни один трек"]),
+    ("Плейлист уже створюється", ["The playlist is already being created", "Плейлист уже создаётся"]),
 ];
 
 #[cfg(test)]

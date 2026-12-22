@@ -94,6 +94,8 @@ pub struct Config {
     pub listen_auto_host: bool,
     /// Спільний ключ синхронізації «де зупинився» між пристроями (той самий relay). Порожній → вимкнено.
     pub sync_key: String,
+    /// Client ID власного застосунку зі Spotify Dashboard (не секрет). Сам вхід – у Windows Credential Manager.
+    pub spotify_client_id: String,
 }
 
 impl Default for Config {
@@ -133,6 +135,7 @@ impl Default for Config {
             listen_name: String::new(),
             listen_auto_host: true,
             sync_key: String::new(),
+            spotify_client_id: String::new(),
         }
     }
 }
