@@ -555,12 +555,15 @@ pub(crate) async fn rate(app: AppHandle, video_id: String, status: String) -> Re
     }
     let previous = {
         let shared = app.state::<Shared>();
+        remember_rating(&shared, &video_id, &status);
         let mut rating = shared.rating.locked();
         std::mem::replace(&mut *rating, (video_id.clone(), status.clone()))
     };
     emit_player(&app);
+    let id = video_id.clone();
     let result = engine_call(&app, "rate", vec![Value::from(video_id), Value::from(status)]).await;
     if let Err(err) = result {
+        app.state::<Shared>().disliked.locked().remove(&id);
         *app.state::<Shared>().rating.locked() = previous;
         emit_player(&app);
         return Err(err);
@@ -616,6 +619,18 @@ pub(crate) fn resume_set(app: AppHandle, shared: State<'_, Shared>, mode: String
     cfg.resume = mode;
     config::save(&app, &cfg);
     Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn skip_disliked_get(shared: State<'_, Shared>) -> bool {
+    shared.config.locked().skip_disliked
+}
+
+#[tauri::command]
+pub(crate) fn skip_disliked_set(app: AppHandle, shared: State<'_, Shared>, on: bool) {
+    let mut cfg = shared.config.locked();
+    cfg.skip_disliked = on;
+    config::save(&app, &cfg);
 }
 
 #[tauri::command]

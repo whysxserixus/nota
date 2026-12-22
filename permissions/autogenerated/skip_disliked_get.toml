@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skip-disliked-get"
+description = "Enables the skip_disliked_get command without any pre-configured scope."
+commands.allow = ["skip_disliked_get"]
+
+[[permission]]
+identifier = "deny-skip-disliked-get"
+description = "Denies the skip_disliked_get command without any pre-configured scope."
+commands.deny = ["skip_disliked_get"]

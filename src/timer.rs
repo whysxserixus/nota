@@ -160,7 +160,7 @@ pub(crate) fn track_ended(app: &AppHandle) -> bool {
     push(app);
     emit(app);
     listen::leave_guest(app);
-    if app.state::<Shared>().playback.locked().go_next(true) {
+    if next_in_queue(&app.state::<Shared>(), true) {
         load_at(app, 0.0, true);
     } else {
         stop_playback(app);

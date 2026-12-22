@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const QUEUE_LIMIT: usize = 5000;
+/// Стільки треків із дизлайком минаємо поспіль; наступний грає, хоч би який він був.
+const SKIP_LIMIT: u32 = 5;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -107,6 +109,9 @@ pub struct Playback {
     previous: Option<Previous>,
     /// `generation`, для якого показано тост «Повернути».
     offered: Option<u64>,
+    /// Поточний трек увімкнула черга, а не людина: лише такий можна минути через дизлайк.
+    auto: bool,
+    skipped: u32,
     seed: u64,
 }
 
@@ -136,6 +141,8 @@ impl Playback {
             generation: 0,
             previous: None,
             offered: None,
+            auto: false,
+            skipped: 0,
             seed,
         }
     }
@@ -196,6 +203,7 @@ impl Playback {
             paused: true,
         });
         self.offered = None;
+        self.auto = false;
         self.generation += 1;
         self.revision += 1;
     }
@@ -320,6 +328,7 @@ impl Playback {
         }
         self.index = Some(index);
         self.errors = 0;
+        self.auto = false;
         true
     }
 
@@ -384,7 +393,38 @@ impl Playback {
         self.swap(current.into_iter().collect(), index, true);
     }
 
+    /// Автоматичний перехід, що минає треки з дизлайком (`disliked`: None – оцінка невідома).
+    /// Коли далі лишились тільки такі, стоїть на місці, як у кінці черги.
+    pub fn go_next_liked(&mut self, disliked: impl Fn(&str) -> Option<bool>) -> bool {
+        let place = (self.index, self.history.clone());
+        while self.go_next(true) {
+            match self.current().and_then(|t| disliked(&t.video_id)) {
+                Some(true) if self.skip() => {}
+                Some(false) => {
+                    self.played();
+                    return true;
+                }
+                _ => return true,
+            }
+        }
+        (self.index, self.history) = place;
+        false
+    }
+
+    /// Чи минути поточний трек із дизлайком. Свій вибір, повтор треку й шостий поспіль – грають.
+    pub fn skip(&mut self) -> bool {
+        let skip = self.auto && self.repeat != "one" && self.skipped < SKIP_LIMIT;
+        self.skipped = if skip { self.skipped + 1 } else { 0 };
+        skip
+    }
+
+    /// Трек без дизлайка або дограв до кінця: лік пропусків починається знову.
+    pub fn played(&mut self) {
+        self.skipped = 0;
+    }
+
     pub fn go_next(&mut self, auto: bool) -> bool {
+        self.auto = auto;
         let count = self.queue.len();
         let Some(current) = self.index else {
             return false;
@@ -441,6 +481,7 @@ impl Playback {
         match previous {
             Some(index) if index != current => {
                 self.index = Some(index);
+                self.auto = false;
                 true
             }
             _ => false,
@@ -621,6 +662,69 @@ mod tests {
         pb.add(vec![track("x")], true);
         assert!(pb.go_next(false));
         assert_eq!(pb.undo(id), Some(Undone::Load { position: 31.0, paused: false }));
+    }
+
+    /// Оцінки для тестів: `x…` – дизлайк, `u…` – невідома.
+    fn rated(id: &str) -> Option<bool> {
+        (!id.starts_with('u')).then(|| id.starts_with('x'))
+    }
+
+    #[test]
+    fn auto_advance_passes_disliked_tracks() {
+        let mut pb = playback(&["a", "x1", "x2", "b", "x3"], 0);
+        assert!(pb.go_next_liked(rated));
+        assert_eq!(current(&pb), "b");
+        // Далі лише дизлайк: черга закінчилась, місце не змінилося.
+        assert!(!pb.go_next_liked(rated));
+        assert_eq!((current(&pb), pb.history.len()), ("b", 3));
+    }
+
+    #[test]
+    fn skipping_is_capped_when_everything_is_disliked() {
+        let mut pb = playback(&["x0", "x1", "x2"], 0);
+        pb.repeat = "all".into();
+        // П'ять минули, шостий грає; потім лік починається знову.
+        assert!(pb.go_next_liked(rated));
+        assert_eq!(current(&pb), "x0");
+        assert!(pb.go_next_liked(rated));
+        assert_eq!(current(&pb), "x0");
+        // Один трек на повторі черги теж не зациклює.
+        let mut pb = playback(&["x0"], 0);
+        pb.repeat = "all".into();
+        assert!(pb.go_next_liked(rated));
+    }
+
+    #[test]
+    fn late_ratings_share_the_same_cap() {
+        let ids: Vec<String> = (0..9).map(|i| format!("u{i}")).collect();
+        let mut pb = playback(&ids.iter().map(String::as_str).collect::<Vec<_>>(), 0);
+        let mut passed = 0;
+        assert!(pb.go_next_liked(rated));
+        // Кожна оцінка приходить уже після старту треку й виявляється дизлайком.
+        while pb.skip() {
+            passed += 1;
+            assert!(pb.go_next_liked(rated));
+        }
+        assert_eq!((passed, current(&pb)), (5, "u6"));
+        // Трек дограв: наступні п'ять знову можна минути.
+        pb.played();
+        assert!(pb.go_next_liked(rated) && pb.skip());
+    }
+
+    #[test]
+    fn own_choice_and_repeat_one_are_never_skipped() {
+        let mut pb = playback(&["a", "x1", "x2"], 0);
+        assert!(pb.go_next(false));
+        assert!(!pb.skip());
+        assert!(pb.jump(2));
+        assert!(!pb.skip());
+        assert!(pb.go_previous());
+        assert!(!pb.skip());
+        pb.repeat = "one".into();
+        assert!(pb.go_next_liked(rated));
+        assert_eq!(current(&pb), "x1");
+        assert!(pb.replace(vec![track("x9")], 0));
+        assert!(!pb.skip());
     }
 
     #[test]

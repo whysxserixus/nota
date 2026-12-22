@@ -40,6 +40,8 @@
     "allow-autostart-set",
     "allow-resume-get",
     "allow-resume-set",
+    "allow-skip-disliked-get",
+    "allow-skip-disliked-set",
     "allow-recent-tracks",
     "allow-monitors-get",
     "allow-monitor-set",

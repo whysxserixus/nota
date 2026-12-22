@@ -133,6 +133,7 @@ pub(crate) fn engine_state(app: AppHandle, shared: State<'_, Shared>, state: Eng
                 }
                 if pb.started && state.status == "ended" {
                     pb.started = false;
+                    pb.played();
                     step = Step::Next;
                 }
                 if state.duration > 0.0 {

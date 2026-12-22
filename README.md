@@ -218,6 +218,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
   "discord_lyrics": true,
   "private_mode": false,
   "autoplay_radio": true,
+  "skip_disliked": false,
   "volume": 100,
   "shuffle": false,
   "repeat": "off",
@@ -256,6 +257,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 | `discord_enabled`, `discord_lyrics` | Discord status on / off and whether it shows the current lyric line. |
 | `private_mode` | No Discord status and no Last.fm while `true`. |
 | `autoplay_radio` | Add similar tracks when the queue ends. |
+| `skip_disliked` | Skip tracks you disliked when the next one starts on its own, at most 5 in a row. |
 | `volume`, `shuffle`, `repeat` | Updated by Nota itself. |
 | `mini_always_on_top` | Keep the mini player above other windows. |
 | `mini_monitor` | Monitor for the mini player: `same` – the one with the main window (or where it was last, if hidden), `""` – where the mini player was last, or a monitor name like `\\.\DISPLAY2`. |

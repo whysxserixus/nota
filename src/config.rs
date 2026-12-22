@@ -56,6 +56,8 @@ pub struct Config {
     pub lastfm_session: String,
     pub discord_buttons: Vec<DiscordButton>,
     pub autoplay_radio: bool,
+    /// Минати треки з дизлайком, коли трек вмикається сам.
+    pub skip_disliked: bool,
     pub volume: u32,
     pub shuffle: bool,
     pub repeat: String,
@@ -107,6 +109,7 @@ impl Default for Config {
             lastfm_session: String::new(),
             discord_buttons: Vec::new(),
             autoplay_radio: true,
+            skip_disliked: false,
             volume: 100,
             shuffle: false,
             repeat: "off".into(),

@@ -35,6 +35,8 @@ fn main() {
             "autostart_set",
             "resume_get",
             "resume_set",
+            "skip_disliked_get",
+            "skip_disliked_set",
             "recent_tracks",
             "monitors_get",
             "monitor_set",

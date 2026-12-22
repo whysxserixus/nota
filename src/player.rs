@@ -184,16 +184,50 @@ async fn audio_version(app: &AppHandle, video_id: &str) -> Option<Track> {
     song
 }
 
-fn prefetch_audio_version(app: &AppHandle) {
+/// Заздалегідь дізнається про наступний трек: аудіоверсію і, якщо треба минати дизлайки, оцінку.
+fn prefetch_next(app: &AppHandle) {
     let shared = app.state::<Shared>();
     let Some(id) = shared.playback.locked().upcoming().map(|t| t.video_id.clone()) else { return };
-    if shared.audio.locked().contains_key(&id) {
+    let rate = shared.config.locked().skip_disliked && shared.engine.locked().logged_in;
+    if !rate && shared.audio.locked().contains_key(&id) {
         return;
     }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        audio_version(&handle, &id).await;
+        let song = audio_version(&handle, &id).await;
+        if !rate {
+            return;
+        }
+        // Оцінку має та версія, що гратиме, а в черзі поки стоїть початкова.
+        let playing = song.map_or_else(|| id.clone(), |s| s.video_id);
+        if let Some(status) = rating_of(&handle, &playing).await {
+            remember_rating(&handle.state::<Shared>(), &id, &status);
+        }
     });
+}
+
+async fn rating_of(app: &AppHandle, video_id: &str) -> Option<String> {
+    let value = engine_call(app, "rating", vec![Value::from(video_id)]).await.ok()?;
+    let status = value.get("status").and_then(Value::as_str).unwrap_or("INDIFFERENT").to_string();
+    remember_rating(&app.state::<Shared>(), video_id, &status);
+    Some(status)
+}
+
+pub(crate) fn remember_rating(shared: &Shared, video_id: &str, status: &str) {
+    let mut disliked = shared.disliked.locked();
+    if disliked.len() > 2000 {
+        disliked.clear();
+    }
+    disliked.insert(video_id.to_string(), status == "DISLIKE");
+}
+
+/// Переводить чергу на наступний трек; автоматично – повз дизлайки, якщо так налаштовано.
+pub(crate) fn next_in_queue(shared: &Shared, auto: bool) -> bool {
+    if !auto || !shared.config.locked().skip_disliked {
+        return shared.playback.locked().go_next(auto);
+    }
+    let disliked = shared.disliked.locked();
+    shared.playback.locked().go_next_liked(|id| disliked.get(id).copied())
 }
 
 /// Де зараз поточний трек і чи він на паузі. Поки трек чекає в `Resume`, двигун про це не знає.
@@ -277,7 +311,7 @@ fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Trac
 
     emit_player(app);
     emit_queue(app);
-    prefetch_audio_version(app);
+    prefetch_next(app);
 }
 
 pub(crate) fn stop_playback(app: &AppHandle) {
@@ -381,21 +415,38 @@ fn fetch_rating(app: &AppHandle, video_id: String) {
     }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        let Ok(value) = engine_call(&handle, "rating", vec![Value::from(video_id.as_str())]).await else {
+        let Some(status) = rating_of(&handle, &video_id).await else { return };
+        let shared = handle.state::<Shared>();
+        // Запізніла відповідь про трек, який уже змінився, нового не стосується.
+        if shared.playback.locked().current().is_none_or(|t| t.video_id != video_id) {
             return;
-        };
-        let status = value.get("status").and_then(Value::as_str).unwrap_or("INDIFFERENT").to_string();
-        *handle.state::<Shared>().rating.locked() = (video_id, status);
-        emit_player(&handle);
+        }
+        *shared.rating.locked() = (video_id, status.clone());
+        if skip_current(&handle, &status) {
+            advance(&handle, true);
+        } else {
+            emit_player(&handle);
+        }
     });
+}
+
+/// Оцінка прийшла, коли трек уже ввімкнувся: чи йти далі. На паузі лишаємось, щоб музика не заграла сама.
+fn skip_current(app: &AppHandle, status: &str) -> bool {
+    let shared = app.state::<Shared>();
+    if status != "DISLIKE" {
+        shared.playback.locked().played();
+        return false;
+    }
+    let on = shared.config.locked().skip_disliked;
+    let paused = place(&shared, &now_playing(&shared)).1;
+    on && !paused && !listen::is_guest(app) && shared.playback.locked().skip()
 }
 
 pub(crate) fn advance(app: &AppHandle, auto: bool) {
     let shared = app.state::<Shared>();
     let (moved, last_id) = {
-        let mut pb = shared.playback.locked();
-        let last = pb.current().map(|t| t.video_id.clone()).unwrap_or_default();
-        (pb.go_next(auto), last)
+        let last = shared.playback.locked().current().map(|t| t.video_id.clone()).unwrap_or_default();
+        (next_in_queue(&shared, auto), last)
     };
     if moved {
         load_current(app);

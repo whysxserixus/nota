@@ -183,6 +183,11 @@ async function loadSettings() {
   try {
     renderResume(await invoke("resume_get"));
   } catch (_) {}
+  try {
+    $("skip-disliked").checked = await invoke("skip_disliked_get");
+  } catch (_) {
+    $("skip-disliked").closest(".switch-row").hidden = true;
+  }
   await loadSync();
   try {
     renderMonitors(await invoke("monitors_get"));
@@ -196,6 +201,9 @@ $("settings-open").addEventListener("click", openSettings);
 $("settings-close").addEventListener("click", closeSettings);
 $("settings-dialog").addEventListener("click", (event) => {
   if (event.target === event.currentTarget) closeSettings();
+});
+$("skip-disliked").addEventListener("change", (event) => {
+  invoke("skip_disliked_set", { on: event.target.checked }).catch((error) => toast(String(error)));
 });
 $("autostart").addEventListener("change", async (event) => {
   const wanted = event.target.checked;
