@@ -321,7 +321,7 @@
     "Статус у Discord": ["Discord status", "Статус в Discord"],
     "Що грає – у профілі Discord. Приватний режим (кнопка вгорі) теж його ховає": ["Shows what's playing on your Discord profile. Private mode (button at the top) hides it too", "Что играет – в профиле Discord. Приватный режим (кнопка вверху) тоже его скрывает"],
     "Рядок тексту в Discord": ["Lyrics line in Discord", "Строка текста в Discord"],
-    "Поточний рядок пісні в статусі Discord (не частіше разу на 4 с – так дозволяє Discord)": ["The current lyrics line in your Discord status (at most every 4 s – Discord's limit)", "Текущая строка песни в статусе Discord (не чаще раза в 4 с – так разрешает Discord)"],
+    "Поточний рядок пісні в статусі Discord (до 5 оновлень за 20 с – так дозволяє Discord)": ["The current lyrics line in your Discord status (up to 5 updates per 20 s – Discord's limit)", "Текущая строка песни в статусе Discord (до 5 обновлений за 20 с – так разрешает Discord)"],
     "Еквалайзер": ["Equalizer", "Эквалайзер"],
     "Пресет звуку – діє одразу": ["Sound preset – applies instantly", "Пресет звука – действует сразу"],
     "Плавний перехід між треками": ["Crossfade", "Плавный переход между треками"],
