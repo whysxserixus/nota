@@ -36,6 +36,7 @@ Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The inte
 - **Lyrics** – word-synced when available, source shown under the text, optional translation, timing offset, full-screen mode (F11) with a blurred cover background.
 - **Queue** – play next, add to queue, drag to reorder, shuffle, repeat, save as playlist; radio continues with similar tracks when the queue runs out and skips what you heard in the last few hours.
 - **Home** – YouTube Music shelves and moods, Quick picks, new releases from your most played artists and mixes built from your own history ("Mix of the day", "Discover", "Haven't heard in a while").
+- **Search** – songs, artists, albums and playlists; moods and genres while the query is empty; recent searches, not recorded in private mode.
 - **Library** – playlists, liked songs, albums, artists, subscriptions, history; like / dislike, add to playlist, save albums and playlists.
 - **Mini player** on top of other windows, **global hotkeys**, media keys, ⏮ ⏯ ⏭ buttons and track progress on the Windows taskbar icon.
 - **Built-in updates**: Nota checks GitHub Releases at startup and every 6 hours, and installs a new version with one click (it downloads the release, replaces `Nota.exe` and restarts; a `Nota-mobile.apk` next to it is updated too).
@@ -80,6 +81,7 @@ nota/
 │   ├── core.js              #   helpers, state, play/queue actions, likes, playlists
 │   ├── components.js        #   track rows, cards, stats and Wrapped widgets
 │   ├── views.js             #   navigation and pages
+│   ├── moods.js             #   moods and genres on the empty search page
 │   ├── player.js            #   sidebar, account, player bar, queue
 │   ├── now.js               #   track stats, lyrics, Now playing, frame loop
 │   ├── controls.js          #   search, player buttons, remote and pairing dialogs

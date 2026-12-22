@@ -762,6 +762,11 @@ html.remote .shell {
 .suggestion-forget:hover {
   background: var(--hover);
 }
+@media (hover: none) {
+  .suggestion-forget {
+    opacity: 1;
+  }
+}
 .suggestion-item {
   display: flex;
   align-items: center;

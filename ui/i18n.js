@@ -126,6 +126,7 @@
     "Тут з'являться треки, які ти слухав у Nota.": ["Tracks you play in Nota will show up here.", "Здесь появятся треки, которые ты слушал в Nota."],
     "Увійди в Google, щоб слухати зі своїм Premium і бачити бібліотеку.": ["Sign in with Google to use your Premium and see your library.", "Войди в Google, чтобы слушать со своим Premium и видеть библиотеку."],
     "Прибрати з історії": ["Remove from history", "Убрать из истории"],
+    "Очистити історію пошуку": ["Clear search history", "Очистить историю поиска"],
 
     "7 днів": ["7 days", "7 дней"],
     "30 днів": ["30 days", "30 дней"],

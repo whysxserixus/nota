@@ -50,6 +50,7 @@ const searchHistory = () => {
   }
 };
 function rememberSearch(query) {
+  if (privacyState?.private) return;
   const list = searchHistory().filter((q) => q.toLowerCase() !== query.toLowerCase());
   localStorage.setItem(SEARCH_HISTORY, JSON.stringify([query, ...list].slice(0, 15)));
 }
@@ -105,6 +106,14 @@ function showSuggestions(past, queries, entities = []) {
       ),
     ),
   ];
+  if (past.length && !searchInput.value.trim()) {
+    const clear = () => {
+      localStorage.removeItem(SEARCH_HISTORY);
+      searchInput.value = "";
+      refreshSuggestions();
+    };
+    rows.push(h("button", { class: "suggestion suggestion-item", type: "button", text: t("Очистити історію пошуку"), onmousedown: (event) => event.preventDefault(), onclick: clear }));
+  }
   suggestionBox.replaceChildren(...rows);
   suggestionBox.hidden = !rows.length;
   suggestIndex = -1;
@@ -132,7 +141,7 @@ function runSearch(query) {
   hideSuggestions();
   suggestToken += 1;
   clearTimeout(suggestTimer);
-  if (!query.trim()) return;
+  if (!query.trim()) return navigate({ name: "search" });
   searchInput.value = query;
   rememberSearch(query.trim());
   navigate({ name: "search", query });
