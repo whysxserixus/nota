@@ -23,6 +23,17 @@ object Player {
     private var recents: MutableList<JSONObject> = mutableListOf()
     private val audio = HashMap<String, JSONObject?>()
     private var generation = 0
+    /** Трек хочуть чути, а двигун ще не грає: з якої секунди. Вмикається сам, щойно двигун зможе. */
+    private var wish: Double? = null
+    /** Черга стоїть на паузі, і двигун про неї не знає: з якої секунди продовжити. */
+    private var parked: Double? = null
+    private var loadedAt = 0L
+    private var lastPosition = 0.0
+    /** У цьому запуску вже щось вмикали: відновлена черга не рахується. */
+    var started = false
+        private set
+    /** Музика грає або має от-от заграти. */
+    val wanted get() = wish != null || playing
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     fun id(track: JSONObject) = track.optString("videoId")
@@ -30,6 +41,7 @@ object Player {
 
     fun init() {
         Engine.onState = { onEngine() }
+        Engine.onPlayer = { ready -> if (ready) begin() else interrupted() }
         Engine.onMedia = { action -> if (action == "next") next() else if (action == "previous") previous() }
     }
 
@@ -45,31 +57,61 @@ object Player {
         return out
     }
 
-    fun play(tracks: List<JSONObject>, start: Int, at: Double = 0.0, paused: Boolean = false) {
+    /** Черга з минулого разу: показуємо на паузі, двигуна не чіпаємо. */
+    fun restore(tracks: List<JSONObject>, index: Int, at: Double) {
+        if (current != null || tracks.isEmpty()) return
+        queue = tracks
+        this.index = index.coerceIn(0, tracks.size - 1)
+        parked = at
+        // Її вже слухали, тож заміну кліпу на аудіо зроблено тоді.
+        audio[id(queue[this.index])] = null
+        changed()
+    }
+
+    fun play(tracks: List<JSONObject>, start: Int, at: Double = 0.0) {
         if (tracks.isEmpty()) return
         queue = if (shuffle) shuffledFrom(tracks, start) else tracks
         val i = if (shuffle) 0 else start.coerceIn(0, tracks.size - 1)
-        jump(i, at, paused)
+        jump(i, at)
     }
 
-    fun jump(i: Int, at: Double = 0.0, paused: Boolean = false) {
-        val track = queue.getOrNull(i) ?: return
+    fun jump(i: Int, at: Double = 0.0) {
+        if (i !in queue.indices) return
         index = i
         lastEnded = ""
-        val gen = ++generation
-        val vid = id(track)
-        if (audio.containsKey(vid)) { start(i, at, audio[vid], paused); return }
+        started = true
+        parked = null
+        wish = at
+        generation++
+        if (Engine.playerReady) begin() else { Engine.wake(); changed() }
+    }
+
+    /** Вмикає бажаний трек: одразу після натискання або щойно на сторінці з'явився плеєр. */
+    private fun begin() {
+        val at = wish ?: return
+        val i = index
+        val vid = id(queue.getOrNull(i) ?: return)
+        val gen = generation
+        if (audio.containsKey(vid)) { start(i, at, audio[vid]); return }
         changed()
         var settled = false
         val finish = { song: JSONObject? ->
-            if (!settled && gen == generation && current?.let { id(it) } == vid) start(i, at, song, paused)
+            if (!settled && gen == generation && Engine.playerReady && current?.let { id(it) } == vid) start(i, wish ?: at, song)
             settled = true
         }
         main.postDelayed({ finish(null) }, 2_500)
         audioVersion(vid) { finish(it) }
     }
 
-    private fun start(i: Int, at: Double, song: JSONObject?, paused: Boolean = false) {
+    /** Сторінка зникла посеред роботи: музика, яка грала, продовжиться з того ж місця. */
+    private fun interrupted() {
+        if (current == null || parked != null) return
+        generation++
+        if (wish == null) if (heard) wish = lastPosition else parked = lastPosition
+        changed()
+    }
+
+    private fun start(i: Int, at: Double, song: JSONObject?) {
         var from = at
         if (song != null && id(song) != id(queue[i])) {
             // Audio-версія інколи приходить без тривалості – не втрачаємо її з оригіналу,
@@ -83,7 +125,7 @@ object Player {
         Engine.cmd("volume", volume)
         val load = JSONObject().put("id", id(track)).put("title", track.optString("title")).put("duration", duration(track))
         if (from > 0) load.put("start", from)
-        if (paused) load.put("paused", true)
+        loadedAt = android.os.SystemClock.elapsedRealtime()
         Engine.cmd("load", load)
         Sound.apply()
         remember(track)
@@ -111,19 +153,51 @@ object Player {
 
     fun stop() {
         Stats.finish()
+        generation++
+        wish = null
+        parked = null
         Engine.cmd("stop")
     }
 
     fun control(action: String, value: Double?) {
         when (action) {
-            "toggle" -> if (current != null) { AuxResume.forget(); Engine.cmd("toggle") }
+            "toggle" -> if (wanted) pause() else resume()
             "next" -> next()
             "previous" -> previous()
-            "seek" -> value?.let { Engine.cmd("seek", it) }
+            "seek" -> value?.let {
+                when {
+                    parked != null -> { parked = it; changed() }
+                    wish != null -> { wish = it; if (Engine.playerReady) Engine.cmd("seek", it); changed() }
+                    else -> Engine.cmd("seek", it)
+                }
+            }
             "volume" -> value?.let { volume = it.toInt().coerceIn(0, 100); Engine.cmd("volume", volume); changed() }
             "shuffle" -> { shuffle = !shuffle; changed() }
             "repeat" -> { repeat = when (repeat) { "off" -> "all"; "all" -> "one"; else -> "off" }; changed() }
         }
+    }
+
+    fun resume() {
+        if (current == null) return
+        AuxResume.forget()
+        val from = parked
+        when {
+            from != null -> jump(index, from)
+            wish == null && !playing -> if (Engine.playerReady) Engine.cmd("play") else jump(index, lastPosition)
+        }
+    }
+
+    fun pause(now: Boolean = false) {
+        if (current == null) return
+        AuxResume.forget()
+        wish?.let {
+            // Ще не заграло: лишаємо на тому ж місці й не вмикаємо, коли довантажиться.
+            generation++
+            parked = it
+            wish = null
+        }
+        Engine.cmd("pause", if (now) "now" else null)
+        changed()
     }
 
     fun next() {
@@ -135,8 +209,8 @@ object Player {
     }
 
     fun previous() {
-        val position = Engine.state.optDouble("position", 0.0)
-        if (position > 4 || index <= 0) Engine.cmd("seek", 0) else jump(index - 1)
+        val position = parked ?: wish ?: Engine.state.optDouble("position", 0.0)
+        if (position > 4 || index <= 0) control("seek", 0.0) else jump(index - 1)
     }
 
     fun addAll(tracks: List<JSONObject>, next: Boolean) {
@@ -156,7 +230,11 @@ object Player {
         when {
             list.isEmpty() -> { index = -1; stop(); }
             i < index -> index--
-            i == index -> { index = index.coerceAtMost(list.size - 1); jump(index); return }
+            i == index -> {
+                index = index.coerceAtMost(list.size - 1)
+                if (parked == null) { jump(index); return }
+                parked = 0.0
+            }
         }
         changed()
     }
@@ -180,8 +258,11 @@ object Player {
         changed()
     }
 
-    val playing get() = !Engine.state.optBoolean("ad") &&
+    val playing get() = parked == null && !Engine.state.optBoolean("ad") &&
         Engine.state.optString("status") in setOf("playing", "buffering") && current != null
+
+    /** Двигун грав, коли востаннє звітував. */
+    private var heard = false
 
     fun playerState(): JSONObject {
         val engine = Engine.state
@@ -208,8 +289,12 @@ object Player {
         val same = engineId == id(track) ||
             (hasMedia && engineId.isNotEmpty() && queue.withIndex().none { (i, t) -> i != index && id(t) == engineId })
         var duration = duration(track)
+        val stands = parked
+        val coming = wish
         when {
+            stands != null -> out.put("position", stands).put("status", "paused")
             engine.optBoolean("ad") -> { out.put("status", "ad").put("paused", false) }
+            coming != null -> out.put("position", coming).put("status", "loading").put("paused", false)
             same -> {
                 out.put("position", engine.optDouble("position", 0.0))
                 if (engine.optDouble("duration", 0.0) > 0) duration = engine.optDouble("duration", 0.0)
@@ -228,6 +313,14 @@ object Player {
     private fun onEngine() {
         val engine = Engine.state
         val id = engine.optString("videoId")
+        val status = engine.optString("status")
+        heard = playing
+        if (id.isNotEmpty() && id == current?.let { id(it) } && !engine.optBoolean("ad")) {
+            if (status == "playing" || status == "paused") lastPosition = engine.optDouble("position", lastPosition)
+            // Не заграло само (заборона чи помилка): далі це звичайна пауза, а не вічне «завантажую».
+            val refused = status in setOf("paused", "error") && android.os.SystemClock.elapsedRealtime() - loadedAt > 5_000
+            if (wish != null && loadedAt > 0 && (status == "playing" || refused)) wish = null
+        }
         Stats.tick(playing)
         if (engine.optString("status") == "ended" && id.isNotEmpty() && id == current?.let { id(it) } && id != lastEnded) {
             lastEnded = id

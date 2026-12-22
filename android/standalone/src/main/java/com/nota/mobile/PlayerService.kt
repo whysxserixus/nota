@@ -54,13 +54,13 @@ class PlayerService : Service() {
 
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && Player.playing) {
-                Engine.cmd("pause", "now")
+            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && Player.wanted) {
+                Player.pause(now = true)
                 AuxResume.pausedByUnplug()
             }
         }
     }
-    private val devices by lazy { AuxResume.callback(this) { Engine.cmd("play") } }
+    private val devices by lazy { AuxResume.callback(this) { Player.resume() } }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -72,8 +72,8 @@ class PlayerService : Service() {
         )
         session = MediaSessionCompat(this, "NotaMobile").apply {
             setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() = Player.control("toggle", null)
-                override fun onPause() = Player.control("toggle", null)
+                override fun onPlay() = Player.resume()
+                override fun onPause() = Player.pause()
                 override fun onSkipToNext() = Player.next()
                 override fun onSkipToPrevious() = Player.previous()
                 override fun onSeekTo(pos: Long) = Player.control("seek", pos / 1000.0)
@@ -101,7 +101,7 @@ class PlayerService : Service() {
             ACTION_TOGGLE -> Player.control("toggle", null)
             ACTION_NEXT -> Player.next()
             ACTION_STOP -> {
-                Engine.cmd("pause")
+                Player.pause()
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -124,8 +124,9 @@ class PlayerService : Service() {
 
     private fun update() {
         val track = Player.current
-        val state = Engine.state
-        val playing = Player.playing
+        val state = Player.playerState()
+        // Поки трек вантажиться, кнопка – «пауза»: автомобіль і навушники бачать, що музику вже ввімкнено.
+        val playing = Player.wanted
         val position = (state.optDouble("position", 0.0) * 1000).toLong()
         val duration = (state.optDouble("duration", 0.0) * 1000).toLong()
         session.setPlaybackState(
@@ -134,7 +135,10 @@ class PlayerService : Service() {
                     PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_PLAY_PAUSE or
                         PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or PlaybackStateCompat.ACTION_SEEK_TO,
                 )
-                .setState(if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED, position, if (playing) 1f else 0f)
+                .setState(
+                    if (Player.playing) PlaybackStateCompat.STATE_PLAYING else if (playing) PlaybackStateCompat.STATE_BUFFERING else PlaybackStateCompat.STATE_PAUSED,
+                    position, if (Player.playing) 1f else 0f,
+                )
                 .build(),
         )
         val id = track?.let { Player.id(it) }.orEmpty()
@@ -186,7 +190,7 @@ class PlayerService : Service() {
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         .addAction(android.R.drawable.ic_media_previous, tr("Попередній"), action(ACTION_PREVIOUS))
         .addAction(
-            if (Player.playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+            if (Player.wanted) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
             tr("Пауза / відтворення"),
             action(ACTION_TOGGLE),
         )

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Nota engine",
-  "version": "1.0",
+  "version": "1.1",
   "description": "Підключає двигун Nota (src/inject.js) до сторінки YouTube Music і зв'язує її із застосунком.",
   "browser_specific_settings": {
     "gecko": { "id": "nota@nota.mobile" }
