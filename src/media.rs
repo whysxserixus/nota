@@ -30,7 +30,9 @@ fn wanted(app: &AppHandle) -> Option<Show> {
     let pb = shared.playback.locked();
     let track = pb.current();
     let spotify = pb.service == Source::Spotify;
-    (spotify || engine_asleep()).then(|| Show {
+    // Вікно локальних файлів має свою медіасесію, як і сторінка двигуна.
+    let files = track.is_some_and(Track::is_local) && app.get_webview_window(local::WINDOW).is_some();
+    (spotify || (engine_asleep() && !files)).then(|| Show {
         title: track.map(|t| t.title.clone()).unwrap_or_default(),
         artist: track.map(|t| t.artist.clone()).unwrap_or_default(),
         playing: spotify && (pb.loading || matches!(shared.spotify.locked().status.as_str(), "playing" | "buffering")),

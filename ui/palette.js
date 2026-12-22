@@ -30,6 +30,7 @@
     { icon: "fullscreen", title: t("Зараз грає"), keys: "now зараз грає", when: () => player.track, run: () => (isOpen($("now")) ? closeNow() : openNow()) },
     { icon: "phone", title: t("Міні-плеєр"), keys: "mini міні", run: () => invoke("toggle_mini_player").catch(() => {}) },
     { icon: "refresh", title: onSpotify() ? t("Увімкнути YouTube Music") : t("Увімкнути Spotify"), keys: "service сервіс spotify youtube", run: () => chooseService(onSpotify() ? "youtube" : "spotify") },
+    { icon: "sleep", title: t("Таймер сну"), keys: "sleep timer сон таймер", run: () => openSleep() },
     { icon: "settings", title: t("Налаштування"), keys: "settings налаштування", run: settings },
   ];
 

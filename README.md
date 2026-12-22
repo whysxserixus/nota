@@ -34,7 +34,7 @@ Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The inte
 ## Features
 
 - **Lyrics** – word-synced when available, source shown under the text, optional translation, timing offset, full-screen mode (F11) with a blurred cover background.
-- **Queue** – play next, add to queue, drag to reorder, shuffle, repeat, save as playlist; radio continues with similar tracks when the queue runs out and skips what you heard in the last few hours.
+- **Queue** – play next, add to queue, drag to reorder, shuffle, repeat, save as playlist, one-click undo after the queue was replaced or cleared; radio continues with similar tracks when the queue runs out and skips what you heard in the last few hours.
 - **Home** – YouTube Music shelves and moods, Quick picks, new releases from your most played artists and mixes built from your own history ("Mix of the day", "Discover", "Haven't heard in a while").
 - **Search** – songs, artists, albums and playlists; moods and genres while the query is empty; recent searches, not recorded in private mode.
 - **Animated cover** (off by default) – on the Now playing screen the cover slowly moves and catches the light. It animates the still cover, it is not an artist clip: YouTube Music does not provide those.
@@ -45,6 +45,7 @@ Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The inte
 - **Mini player** on top of other windows, **global hotkeys**, media keys, ⏮ ⏯ ⏭ buttons and track progress on the Windows taskbar icon.
 - **Built-in updates**: Nota checks GitHub Releases at startup and every 6 hours, and installs a new version with one click (it downloads the release, replaces `Nota.exe` and restarts; a `Nota-mobile.apk` next to it is updated too).
 - **Sound** – natural (cubic) volume curve, crossfade, volume levelling and an equalizer.
+- **Sleep timer** – pause after a set time or at the end of the track, with a fade; also from the phone remote.
 - **Discord Rich Presence** with an optional current lyric line; **Last.fm** "now playing" and scrobbling; **private mode** turns both off.
 - **Local stats and Wrapped** – minutes, plays, top artists and tracks, monthly / yearly summaries with a shareable story image.
 - **Phone remote** in the browser and **party mode** – guests on the same Wi-Fi add tracks to the queue by scanning a QR code.
@@ -65,9 +66,11 @@ nota/
 │   ├── service.rs           # The active service (YouTube Music or Spotify): switching, one queue per service
 │   ├── commands.rs          # UI commands and remote_invoke (the same commands from the phone)
 │   ├── windows.rs           # Windows, monitors, tray, global hotkeys
+│   ├── page.rs              # Unloads the main window's page while it stays hidden
 │   ├── playback.rs          # Queue: order, shuffle, repeat, radio
 │   ├── local.rs             # Local files: folders, scan, tags, the protocol that serves indexed files, the player window
 │   ├── local_player.js      # Replaces engine_api.js in that window: inject.js controls a plain <video> instead of the site's player
+│   ├── timer.rs             # Sleep timer
 │   ├── inject.js            # Engine script inside music.youtube.com: player control, end of track, Web Audio
 │   ├── engine_api.js        # YouTube Music internal API → plain track/album/playlist/artist objects
 │   ├── lyrics.rs            # Lyrics sources (BetterLyrics, YouTube Music, LRCLIB) and parsing
@@ -94,6 +97,8 @@ nota/
 │   ├── now.js               #   track stats, lyrics, Now playing, frame loop
 │   ├── controls.js          #   search, player buttons, remote and pairing dialogs
 │   ├── settings.js          #   settings, party, privacy, Last.fm
+│   ├── sleep.js             #   sleep timer dialog
+│   ├── rest.js              #   restores the place after the page was unloaded
 │   ├── app.js               #   progress/volume, shortcuts, Rust events, startup
 │   ├── app.css, tokens.css  # Material 3 Expressive styles and tokens
 │   ├── theme.js             # Dynamic color from the cover art
@@ -117,7 +122,7 @@ nota/
 - **Audio instead of music videos.** Before playing, Nota checks the video type. A music video is replaced with its song counterpart or, failing that, with a matching song from search (same title and artist, not much longer than the video).
 - **Audio only.** The desktop engine disables the video track; volume, crossfade, levelling and EQ run on Web Audio inside the engine page.
 - **Local files.** They play in a separate hidden window that is opened when needed; the YouTube Music page has no access to them. The window gets a file by an id from the index, never by a path, and neither paths nor file ids are sent to any online service. YouTube Music and "Listen along" learn nothing about these tracks; the title and artist are used only for LRCLIB lyrics, the Discord status and Last.fm scrobbling when those are on.
-- **Light in the background.** Hiding a window to the tray also hides its page, so the interface draws nothing there. The hidden engine page skips covers, fonts and telemetry (never audio, play history, sign-in checks or ads). After 15 minutes on pause with every window hidden, the engine page is unloaded; playing anything, a data request, the phone remote or opening Nota loads it again and continues from the same spot, and media keys keep working meanwhile.
+- **Light in the background.** Hiding a window to the tray also hides its page, so the interface draws nothing there (with `unload_page` on, the main page is also unloaded after 5 minutes in the tray and comes back in the same place). The hidden engine page skips covers, fonts and telemetry (never audio, play history, sign-in checks or ads). After 15 minutes on pause with every window hidden, the engine page is unloaded; playing anything, a data request, the phone remote or opening Nota loads it again and continues from the same spot, and media keys keep working meanwhile.
 - **Android.** The same `engine_api.js` and `inject.js` run in GeckoView (the Firefox engine), because Google does not allow signing in from the Android WebView.
 
 </details>
@@ -222,6 +227,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
   "discord_lyrics": true,
   "private_mode": false,
   "autoplay_radio": true,
+  "skip_disliked": false,
   "volume": 100,
   "shuffle": false,
   "repeat": "off",
@@ -261,6 +267,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 | `discord_enabled`, `discord_lyrics` | Discord status on / off and whether it shows the current lyric line. |
 | `private_mode` | No Discord status and no Last.fm while `true`. |
 | `autoplay_radio` | Add similar tracks when the queue ends. |
+| `skip_disliked` | Skip tracks you disliked when the next one starts on its own, at most 5 in a row. |
 | `volume`, `shuffle`, `repeat` | Updated by Nota itself. |
 | `mini_always_on_top` | Keep the mini player above other windows. |
 | `mini_monitor` | Monitor for the mini player: `same` – the one with the main window (or where it was last, if hidden), `""` – where the mini player was last, or a monitor name like `\\.\DISPLAY2`. |
@@ -279,6 +286,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 | `effect` | Sound effect: `none`, `underwater`, `hall`, `orbit`, `phone`. |
 | `crossfade` | Crossfade in seconds, 0–8 (`0` – off). |
 | `listen_relay` | Listen along relay URL (`https://…`); empty – the built-in one. Use it for a self-hosted copy of `relay/`. |
+| `unload_page` | Unload the main window's page after 5 minutes in the tray to save memory. Experimental, off by default (`false`). |
 | `service` | The active service: `youtube` (default) or `spotify`. |
 | `spotify_client_id` | Client ID of your own app in the [Spotify Dashboard](https://developer.spotify.com/dashboard) for Spotify mode and playlist import (not a secret). Redirect URI: `http://127.0.0.1:8898/callback`. Spotify requires the app's owner to have Premium; CSV import needs none of this. |
 | `listen_name` | Your name in guests' "Listening along with …"; empty – your Windows user name. |
@@ -295,6 +303,18 @@ Works out of the box: Nota uses its built-in Discord application "Nota", so the 
 Want a different app name in your status? Create an application at <https://discord.com/developers/applications>, put its **Application ID** into `discord_client_id` and restart Nota.
 
 If friends don't see your status, check **User Settings → Activity Privacy → Share my activity**, the per-server activity privacy setting, and that you are not **Invisible**.
+
+### Command line
+
+While Nota runs, a second launch with one of these arguments controls it – handy for shortcuts, Stream Deck or scripts:
+
+| Command | What it does |
+| --- | --- |
+| `Nota.exe --toggle` | Play or pause. |
+| `Nota.exe --next`, `Nota.exe --previous` | Next or previous track. |
+| `Nota.exe --show` | Show the window. |
+
+The first three don't open the window. Exactly one argument is accepted; anything else just shows the window. If Nota isn't running, it starts as usual and the command is ignored.
 
 ### Listen along
 

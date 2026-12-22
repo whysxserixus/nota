@@ -57,8 +57,8 @@ pub struct Spot {
 /// Файл черги сервісу. YouTube Music лишається в `session.json`, як у старих версіях Nota.
 pub fn path(youtube: &Path, service: Source) -> PathBuf {
     match service {
-        Source::Youtube => youtube.to_path_buf(),
         Source::Spotify => youtube.with_file_name("session-spotify.json"),
+        _ => youtube.to_path_buf(),
     }
 }
 
@@ -184,6 +184,7 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    #[test]
     fn queue_saved_before_local_files_still_loads() {
         let raw = r#"{"queue":[{"videoId":"dQw4w9WgXcQ","title":"Стара","artist":"Х","artists":[{"name":"Х","id":"UC1"}],"album":null,"duration":212.0,"cover":"https://x/y","explicit":false}],"index":0,"position":12.5,"listen":null}"#;
         let saved = parse(raw);

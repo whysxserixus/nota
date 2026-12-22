@@ -1,7 +1,12 @@
 "use strict";
 
 const { invoke } = window.__TAURI__.core;
-const { listen } = window.__TAURI__.event;
+const subscriptions = [];
+const listen = (event, handler) => {
+  const done = window.__TAURI__.event.listen(event, handler);
+  subscriptions.push(done);
+  return done;
+};
 
 const $ = (id) => document.getElementById(id);
 const volumeSliders = () => [$("pb-volume"), $("now-volume")];
@@ -29,6 +34,7 @@ const ICONS = {
   addNext: '<path d="M4 6h10M4 11h10M4 16h6M17 9v8M13 13h8"/>',
   calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
   headphones: '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>',
+  sleep: '<path d="M20 14.2A8 8 0 1 1 9.8 4a6.5 6.5 0 0 0 10.2 10.2z"/>',
   heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.600-7 10-7 10z"/>',
   phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
   party: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0"/><circle cx="17" cy="9" r="2.4"/><path d="M15.2 14.6a4.5 4.5 0 0 1 5.8 4.9"/>',
@@ -147,15 +153,31 @@ function replay(el, cls) {
 }
 
 let toastTimer = 0;
-function toast(message) {
+// `action` – кнопка в тості: `{ label, run }`; з нею тост тримається довше.
+function toast(message, action) {
   const box = $("toast");
-  box.textContent = message;
+  const press = () => {
+    hideAnimated(box);
+    action.run();
+  };
+  box.replaceChildren(message, ...(action ? [h("button", { class: "toast-action", type: "button", text: action.label, onclick: press })] : []));
   showAnimated(box);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => hideAnimated(box), 3200);
+  toastTimer = setTimeout(() => hideAnimated(box), action ? 8000 : 3200);
 }
 
-const yt = (method, ...args) => invoke("yt", { method, args });
+// Відповіді, з яких складено відкриту сторінку. Після вивантаження (`rest.js`) вона складається з них, а не з мережі.
+const pageData = new Map();
+let savedData = null;
+const pageKey = (command, args) => JSON.stringify([command, args]);
+async function ask(command, args) {
+  const key = pageKey(command, args);
+  const data = savedData?.has(key) ? savedData.get(key) : await invoke(command, args);
+  pageData.set(key, data);
+  return data;
+}
+const PAGE_METHODS = new Set(["home", "releases", "artistReleases", "radio", "search", "moods", "library", "page", "stats"]);
+const yt = (method, ...args) => (PAGE_METHODS.has(method) ? ask : invoke)("yt", { method, args });
 
 let player = { track: null, paused: true, position: 0, duration: 0, status: "idle", volume: 100, repeat: "off" };
 let receivedAt = performance.now();
@@ -194,7 +216,7 @@ const addToQueue = (tracks, next) =>
 
 async function withoutRecent(tracks) {
   try {
-    const recent = new Set(await invoke("recent_ids", { hours: 3 }));
+    const recent = new Set(await ask("recent_ids", { hours: 3 }));
     const fresh = tracks.filter((t) => !recent.has(t.videoId));
     return fresh.length >= 5 ? fresh : tracks;
   } catch (_) {

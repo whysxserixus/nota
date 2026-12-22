@@ -312,6 +312,19 @@ pub(crate) async fn spotify_page(app: AppHandle, kind: String, id: String, offse
     show(browse::open(&app, &kind, &id, offset).await)
 }
 
+/// Чужий текст для журналу, який можна комусь надіслати: без пошти й довгих кодів (токени, Client ID).
+fn redact(text: &str) -> String {
+    let secret = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | '+');
+    let mut out = String::new();
+    for part in text.split_inclusive(|c| !secret(c)) {
+        let word = part.trim_end_matches(|c| !secret(c));
+        let hide = word.contains('@') || word.len() >= 20;
+        out.push_str(if hide { "…" } else { word });
+        out.push_str(&part[word.len()..]);
+    }
+    out.chars().take(200).collect()
+}
+
 /// `spotify:track:<id>` → адреса для застосунку Spotify, а без нього – та сама сторінка в браузері.
 fn link(uri: &str, installed: bool) -> Option<String> {
     if uri == "dashboard" {
@@ -368,6 +381,13 @@ mod tests {
         for bad in ["spotify:track:../../calc", "spotify:user:4iV5W9uYEdYUVa79Axb7Rh", "https://evil.example", "file:///C:/x", "spotify:track:"] {
             assert_eq!(link(bad, true), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn journal_text_has_no_secrets() {
+        assert_eq!(redact("Invalid token scopes."), "Invalid token scopes.");
+        assert_eq!(redact("user me@mail.com, key=0123456789abcdef0123456789abcdef; retry"), "user …, key=…; retry");
+        assert_eq!(redact("Bearer BQD-abc_defghijklmnopqrstuvwxyz"), "Bearer …");
     }
 
     #[test]

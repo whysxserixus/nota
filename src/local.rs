@@ -515,9 +515,6 @@ pub(crate) fn open(app: &AppHandle) {
         }
         *opened = Some(Instant::now());
     }
-    // Медіаклавіші сплячого двигуна ловило головне вікно: далі в сторінки, що грає, своя сесія.
-    #[cfg(windows)]
-    media::stop(app);
     if let Some(window) = app.get_webview_window(WINDOW) {
         let _ = window.navigate(page_url());
         return;

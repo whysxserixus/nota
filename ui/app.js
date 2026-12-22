@@ -144,7 +144,10 @@ loadRecent();
 
 invoke("get_snapshot")
   .then((snapshot) => {
-    if (!queueLive) queue = snapshot.queue;
+    if (!queueLive) {
+      queue = snapshot.queue;
+      renderQueue();
+    }
     if (!playerLive) applyPlayer(snapshot.player);
     if (!lyricsLive) applyLyrics(snapshot.lyrics);
   })
@@ -152,6 +155,7 @@ invoke("get_snapshot")
 
 let update = null;
 let updateDismissed = "";
+let updateSeen = "";
 let updateStatus = null;
 let updateManual = false;
 function renderUpdate() {
@@ -205,7 +209,8 @@ function applyUpdate(status) {
   if (found && (manual || (found.version !== update?.version && found.version !== updateDismissed))) {
     update = found;
     renderUpdate();
-    toast(t("Вийшла Nota {version}", { version: found.version }));
+    if (manual || found.version !== updateSeen) toast(t("Вийшла Nota {version}", { version: found.version }));
+    updateSeen = found.version;
   } else if (manual) {
     toast(status.error ? t("Не вдалося перевірити оновлення: {error}", { error: status.error }) : t("Встановлено останню версію – {version}", { version: status.current }));
   }
@@ -248,9 +253,4 @@ i18n.onChange(() => {
   refresh();
 });
 
-invoke("service_get")
-  .catch(() => "youtube")
-  .then((now) => {
-    applyService(now, { silent: true });
-    if (historyIndex < 0) navigate({ name: "home" });
-  });
+openPage();

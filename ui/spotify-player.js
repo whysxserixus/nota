@@ -62,7 +62,19 @@
     },
   };
 
+  const checkDrm = async () => {
+    const audio = [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }];
+    try {
+      const access = await navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{ initDataTypes: ["cenc"], audioCapabilities: audio }]);
+      await access.createMediaKeys();
+      send("drm", "ok");
+    } catch (error) {
+      send("drm", `${error.name}: ${error.message}`);
+    }
+  };
+
   window.onSpotifyWebPlaybackSDKReady = () => {
+    checkDrm();
     player = new window.Spotify.Player({
       name: "Nota",
       getOAuthToken: async (done) => {

@@ -128,6 +128,7 @@
       <div class="pb-right">
         <button id="pb-lyrics" class="icon-btn yt-only" title="Текст" aria-label="Текст пісні" data-i18n-title data-i18n-aria-label><span data-icon="lyrics"></span></button>
         <button id="pb-queue" class="icon-btn" title="Черга" aria-label="Черга" data-i18n-title data-i18n-aria-label aria-pressed="false"><span data-icon="queue"></span></button>
+        <button class="icon-btn sleep-open" title="Таймер сну" aria-label="Таймер сну" aria-pressed="false"><span data-icon="sleep"></span></button>
         <button id="pb-mini" class="icon-btn" title="Міні-плеєр" aria-label="Міні-плеєр" data-i18n-title data-i18n-aria-label><span data-icon="mini"></span></button>
         <span data-icon="volume" class="vol-icon"></span>
         <input id="pb-volume" class="volume" type="range" min="0" max="100" value="100" aria-label="Гучність" data-i18n-aria-label /><span class="vol-value" aria-hidden="true"></span>
@@ -152,6 +153,7 @@
             <button id="now-spotify" class="icon-btn spotify-mark" title="Відкрити в Spotify" aria-label="Відкрити в Spotify" data-i18n-title data-i18n-aria-label hidden><img src="spotify-icon.svg" alt="Spotify" draggable="false" /></button>
             <button id="now-playlist" class="icon-btn now-playlist" title="Додати в плейлист" aria-label="Додати в плейлист" data-i18n-title data-i18n-aria-label hidden><span data-icon="playlistAdd"></span></button>
             <button id="now-translate" class="icon-btn now-playlist yt-only" title="Переклад тексту" aria-label="Переклад тексту" data-i18n-title data-i18n-aria-label aria-pressed="false"><span data-icon="translate"></span></button>
+            <button class="icon-btn now-playlist sleep-open" title="Таймер сну" aria-label="Таймер сну" aria-pressed="false"><span data-icon="sleep"></span></button>
             <div id="lyric-offset" class="lyric-offset yt-only" title="Зсув тексту для цього треку" data-i18n-title hidden>
               <button id="lyric-earlier" class="icon-btn" title="Текст раніше на 0.5 с" aria-label="Текст раніше на 0.5 секунди" data-i18n-title data-i18n-aria-label>−</button>
               <button id="lyric-offset-value" class="lyric-offset-value" title="Скинути зсув" data-i18n-title></button>
@@ -212,6 +214,20 @@
         <p id="listen-text"></p>
         <div id="listen-body"></div>
         <div id="listen-actions" class="dialog-actions"></div>
+      </div>
+    </div>
+
+    <div id="sleep-dialog" class="scrim" hidden>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="sleep-title">
+        <span data-icon="sleep" class="dialog-icon"></span>
+        <h2 id="sleep-title" data-i18n>Таймер сну</h2>
+        <p id="sleep-text" role="status"></p>
+        <div id="sleep-choice" class="sleep-choice"></div>
+        <form id="sleep-custom" class="listen-join">
+          <input id="sleep-minutes" class="pl-input" type="number" min="1" max="720" inputmode="numeric" placeholder="Свій час, хв" aria-label="Свій час, хвилин" data-i18n-placeholder data-i18n-aria-label />
+          <button class="secondary" type="submit" data-i18n>Поставити</button>
+        </form>
+        <div class="dialog-actions"><button id="sleep-off" class="text-btn" data-i18n hidden>Вимкнути</button><button id="sleep-close" class="text-btn" data-i18n>Готово</button></div>
       </div>
     </div>
 
@@ -287,6 +303,10 @@
           <span><span data-i18n>Плавний перехід між треками</span><small data-i18n>Кінець треку стихає, наступний наростає – без різких стиків</small></span>
           <div id="crossfade-choice"></div>
         </div>
+        <label class="switch-row yt-only">
+          <span><span data-i18n>Пропускати треки з дизлайком</span><small data-i18n>Коли трек вмикається сам. Те, що ти вибрав, грає завжди</small></span>
+          <input id="skip-disliked" class="switch" type="checkbox" role="switch" />
+        </label>
         <div class="setting-choice">
           <span><span data-i18n>Продовжувати з того ж місця</span><small data-i18n>Черга, трек і позиція після запуску Nota</small></span>
           <div id="resume-mode"></div>
@@ -354,6 +374,8 @@
     <script src="palette.js"></script>
     <script src="listen.js"></script>
     <script src="service.js"></script>
+    <script src="sleep.js"></script>
+    <script src="rest.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

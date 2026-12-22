@@ -357,7 +357,7 @@ if (window.__TAURI__.window) {
     await appWindow.toggleMaximize().catch(() => {});
     syncMax();
   });
-  appWindow.onResized(() => syncMax()).catch(() => {});
+  subscriptions.push(appWindow.onResized(() => syncMax()));
   window.addEventListener("language", syncMax);
   syncMax();
   for (const handle of document.querySelectorAll(".win-resize .rz")) {

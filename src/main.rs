@@ -13,6 +13,7 @@ mod local;
 mod logs;
 mod lyrics;
 mod offsets;
+mod page;
 mod playback;
 mod placement;
 mod player;
@@ -23,6 +24,7 @@ mod sound;
 mod spotify;
 mod stats;
 mod sync;
+mod timer;
 mod update;
 mod windows;
 #[cfg(windows)]
@@ -39,7 +41,7 @@ use std::{
     collections::HashMap,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Mutex, MutexGuard,
+        LazyLock, Mutex, MutexGuard,
     },
     time::{Duration, Instant},
 };
@@ -166,6 +168,8 @@ struct Shared {
     window_saved: Mutex<placement::Saved>,
     window_moves: AtomicU64,
     audio: Mutex<HashMap<String, Option<Track>>>,
+    /// Відомі оцінки: чи має трек дизлайк (`player::next_in_queue`).
+    disliked: Mutex<HashMap<String, bool>>,
     load_generation: AtomicU64,
     lyric_offsets: Mutex<HashMap<String, f64>>,
     offsets_file: Option<std::path::PathBuf>,
@@ -222,9 +226,7 @@ fn open_listen_links(app: &AppHandle) {
 fn main() {
     update::wait_for_parent();
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main_window(app);
-        }))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| second_launch(app, &args)))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
@@ -254,6 +256,9 @@ fn main() {
             recent_ids,
             crossfade_set,
             queue_clear,
+            queue_undo,
+            timer::sleep_get,
+            timer::sleep_set,
             control,
             get_snapshot,
             open_login,
@@ -262,6 +267,8 @@ fn main() {
             mini_sync_size,
             mini_hide,
             show_main,
+            page::page_rest,
+            page::page_ready,
             remote_info,
             remote_devices,
             remote_forget,
@@ -272,6 +279,8 @@ fn main() {
             autostart_set,
             resume_get,
             resume_set,
+            skip_disliked_get,
+            skip_disliked_set,
             monitors_get,
             monitor_set,
             mini_hides_main_set,
@@ -398,6 +407,7 @@ fn main() {
                 window_saved: Mutex::new(window_saved),
                 window_moves: AtomicU64::new(0),
                 audio: Mutex::new(HashMap::new()),
+                disliked: Mutex::new(HashMap::new()),
                 load_generation: AtomicU64::new(0),
                 lyric_offsets: Mutex::new(lyric_offsets),
                 offsets_file,

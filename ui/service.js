@@ -7,7 +7,8 @@ const onSpotify = () => service === "spotify";
 const SERVICE_NAMES = { youtube: "YouTube Music", spotify: "Spotify" };
 const savedNavigation = { youtube: null, spotify: null };
 
-function applyService(next, { silent = false } = {}) {
+// `start` – перше відкриття сторінки: навігацію далі веде `openPage`.
+function applyService(next, { start = false } = {}) {
   if (next === service && document.documentElement.dataset.service) return;
   savedNavigation[service] = { stack: historyStack.slice(), index: historyIndex };
   const changed = next !== service;
@@ -16,7 +17,7 @@ function applyService(next, { silent = false } = {}) {
   paintServiceSwitch();
   searchInput.value = "";
   searchInput.placeholder = onSpotify() ? t("Треки, виконавці, альбоми у Spotify") : t("Треки, виконавці, альбоми");
-  if (!changed) return;
+  if (!changed || start) return;
   closeNow();
   hideSuggestions();
   for (const dialog of ["listen-dialog", "party-dialog", "playlist-dialog"]) hideAnimated($(dialog));
@@ -28,7 +29,7 @@ function applyService(next, { silent = false } = {}) {
   historyIndex = back ? back.index : -1;
   if (historyIndex >= 0) navigate(historyStack[historyIndex], { push: false });
   else navigate({ name: "home" });
-  if (!silent) toast(t("Увімкнено {name}", { name: SERVICE_NAMES[next] }));
+  toast(t("Увімкнено {name}", { name: SERVICE_NAMES[next] }));
 }
 
 let switching = false;

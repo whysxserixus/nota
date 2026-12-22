@@ -122,7 +122,8 @@ pub(super) async fn request(app: &AppHandle, method: reqwest::Method, path: &str
             return Ok(serde_json::from_str(&raw).unwrap_or_default());
         }
         let retry_after = response.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
-        let fault = fault(status.as_u16(), &response.text().await.unwrap_or_default(), retry_after);
+        let raw = response.text().await.unwrap_or_default();
+        let fault = fault(status.as_u16(), &raw, retry_after);
         match fault {
             Fault::Expired if rejected.is_none() => rejected = Some(token),
             Fault::Limited(seconds) if seconds <= PATIENCE && waits < 3 => {
@@ -133,7 +134,9 @@ pub(super) async fn request(app: &AppHandle, method: reqwest::Method, path: &str
                 if let Fault::Quota(seconds) = fault {
                     *spotify.quota.locked() = Some(Instant::now() + Duration::from_secs(seconds.min(86_400)));
                 }
-                log::warn!("Spotify {path}: HTTP {} – {fault}", status.as_u16());
+                let told: Value = serde_json::from_str(&raw).unwrap_or_default();
+                let told = super::redact(&format!("{} {}", text(&told["error"]["reason"]), text(&told["error"]["message"])));
+                log::warn!("Spotify {path}: HTTP {} – {fault} [{}]", status.as_u16(), told.trim());
                 return Err(fault);
             }
         }

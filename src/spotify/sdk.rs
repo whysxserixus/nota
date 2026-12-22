@@ -401,12 +401,14 @@ pub(crate) fn spotify_event(app: AppHandle, kind: String, data: Value) {
             super::set_premium(&app, true);
         }
         "not_ready" => {
+            log::warn!("Web Playback SDK: пристрій не на зв'язку");
             link.send_replace(Link::Off);
         }
+        "drm" => log::info!("Web Playback SDK завантажено, Widevine: {}", super::redact(data.as_str().unwrap_or_default())),
         "state" => heard(&app, serde_json::from_value(data).unwrap_or_default()),
         "error" => {
             let code = data["code"].as_str().unwrap_or_default();
-            let message: String = data["message"].as_str().unwrap_or_default().chars().take(200).collect();
+            let message = super::redact(data["message"].as_str().unwrap_or_default());
             log::warn!("Web Playback SDK, {code}: {message}");
             let fault = match code {
                 "account" => Fault::Premium,

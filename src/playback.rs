@@ -20,6 +20,8 @@ pub enum Source {
 pub fn is_local(id: &str) -> bool {
     id.len() == 20 && id.starts_with(LOCAL_PREFIX)
 }
+/// Стільки треків із дизлайком минаємо поспіль; наступний грає, хоч би який він був.
+const SKIP_LIMIT: u32 = 5;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -113,6 +115,24 @@ fn clean(tracks: Vec<Track>, service: Source) -> Vec<Track> {
     tracks.into_iter().filter(|t| t.is_spotify() == (service == Source::Spotify)).filter_map(Track::sanitized).collect()
 }
 
+/// Черга, яку замінили цілком, – для «Повернути».
+struct Previous {
+    queue: Vec<Track>,
+    index: Option<usize>,
+    history: Vec<usize>,
+    /// Трек при заміні грав далі (очищення черги, радіо від поточного треку).
+    kept: bool,
+    position: f64,
+    paused: bool,
+}
+
+/// Що робити з плеєром, коли попередню чергу повернуто.
+#[derive(Debug, PartialEq)]
+pub enum Undone {
+    SameTrack,
+    Load { position: f64, paused: bool },
+}
+
 pub struct Playback {
     /// Який сервіс зараз увімкнено; `queue` – його черга.
     pub service: Source,
@@ -129,6 +149,14 @@ pub struct Playback {
     pub radio_pending: bool,
     /// Росте при кожній зміні складу черги (не індексу): за ним шлемо чергу й пишемо session.json.
     pub revision: u64,
+    /// Росте, коли чергу замінено цілком: радіо для старої черги й застарілий тост це бачать.
+    pub generation: u64,
+    previous: Option<Previous>,
+    /// `generation`, для якого показано тост «Повернути».
+    offered: Option<u64>,
+    /// Поточний трек увімкнула черга, а не людина: лише такий можна минути через дизлайк.
+    auto: bool,
+    skipped: u32,
     seed: u64,
 }
 
@@ -156,6 +184,11 @@ impl Playback {
             errors: 0,
             radio_pending: false,
             revision: 0,
+            generation: 0,
+            previous: None,
+            offered: None,
+            auto: false,
+            skipped: 0,
             seed,
         }
     }
@@ -199,12 +232,56 @@ impl Playback {
         if tracks.is_empty() {
             return false;
         }
-        self.index = Some(start.min(tracks.len() - 1));
-        self.queue = tracks;
-        self.revision += 1;
-        self.history.clear();
+        let index = Some(start.min(tracks.len() - 1));
+        self.swap(tracks, index, false);
         self.errors = 0;
         true
+    }
+
+    /// Ставить нову чергу, а стару відкладає на випадок «Повернути».
+    fn swap(&mut self, queue: Vec<Track>, index: Option<usize>, kept: bool) {
+        self.previous = Some(Previous {
+            queue: std::mem::replace(&mut self.queue, queue),
+            index: std::mem::replace(&mut self.index, index),
+            history: std::mem::take(&mut self.history),
+            kept,
+            position: 0.0,
+            paused: true,
+        });
+        self.offered = None;
+        self.auto = false;
+        self.generation += 1;
+        self.revision += 1;
+    }
+
+    /// Чи є що повертати після заміни черги; `position` і `paused` – де стара черга грала. Повертає номер для `undo`.
+    pub fn offer_undo(&mut self, position: f64, paused: bool) -> Option<u64> {
+        let previous = self.previous.as_mut()?;
+        let same = previous.queue.iter().map(|t| &t.video_id).eq(self.queue.iter().map(|t| &t.video_id));
+        if previous.queue.is_empty() || same {
+            return None;
+        }
+        (previous.position, previous.paused) = (position, paused);
+        self.offered = Some(self.generation);
+        self.offered
+    }
+
+    /// Повертає чергу, яку замінили при `generation == id`; None – тим часом її замінили ще раз або вже повернули.
+    pub fn undo(&mut self, id: u64) -> Option<Undone> {
+        if self.offered != Some(id) {
+            return None;
+        }
+        self.offered = None;
+        let previous = self.previous.take()?;
+        let playing = self.current().map(|t| t.video_id.clone());
+        self.queue = previous.queue;
+        self.index = previous.index;
+        self.history = previous.history;
+        self.errors = 0;
+        self.generation += 1;
+        self.revision += 1;
+        let same = previous.kept && self.current().map(|t| &t.video_id) == playing.as_ref();
+        Some(if same { Undone::SameTrack } else { Undone::Load { position: previous.position, paused: previous.paused } })
     }
 
     pub fn is_full(&self) -> bool {
@@ -272,9 +349,10 @@ impl Playback {
         self.replace(vec![seed], 0)
     }
 
-    /// Дописує треки радіо в кінець, поки `seed` ще грає (інакше користувач уже ввімкнув інше).
-    pub fn append_radio(&mut self, seed: &str, tracks: Vec<Track>) -> usize {
-        if self.current().is_none_or(|t| t.video_id != seed) {
+    /// Дописує треки радіо в кінець, поки черга та сама (інакше користувач уже ввімкнув інше). За id не звіряємо:
+    /// замість кліпу, з якого почали, у черзі вже може стояти аудіоверсія.
+    pub fn append_radio(&mut self, generation: u64, tracks: Vec<Track>) -> usize {
+        if self.generation != generation {
             return 0;
         }
         let fresh = self.fresh(tracks);
@@ -297,6 +375,7 @@ impl Playback {
         }
         self.index = Some(index);
         self.errors = 0;
+        self.auto = false;
         true
     }
 
@@ -342,6 +421,10 @@ impl Playback {
         self.radio_pending = false;
         self.revision += 1;
         self.replace(tracks, index);
+        // «Повернути» й запізніле радіо не мають перетягти чергу з одного сервісу в інший.
+        self.previous = None;
+        self.offered = None;
+        self.generation += 1;
     }
 
     /// Прибирає всі треки, для яких `gone`. Повертає, чи зник поточний: тоді індекс – на наступному, що лишився.
@@ -388,21 +471,43 @@ impl Playback {
     }
 
     pub fn keep_only_current(&mut self) {
-        match self.current().cloned() {
-            Some(track) => {
-                self.queue = vec![track];
-                self.index = Some(0);
-            }
-            None => {
-                self.queue.clear();
-                self.index = None;
+        let current = self.current().cloned();
+        let index = current.as_ref().map(|_| 0);
+        self.swap(current.into_iter().collect(), index, true);
+    }
+
+    /// Автоматичний перехід, що минає треки з дизлайком (`disliked`: None – оцінка невідома).
+    /// Коли далі лишились тільки такі, стоїть на місці, як у кінці черги.
+    pub fn go_next_liked(&mut self, disliked: impl Fn(&str) -> Option<bool>) -> bool {
+        let place = (self.index, self.history.clone());
+        while self.go_next(true) {
+            match self.current().and_then(|t| disliked(&t.video_id)) {
+                Some(true) if self.skip() => {}
+                Some(false) => {
+                    self.played();
+                    return true;
+                }
+                _ => return true,
             }
         }
-        self.history.clear();
-        self.revision += 1;
+        (self.index, self.history) = place;
+        false
+    }
+
+    /// Чи минути поточний трек із дизлайком. Свій вибір, повтор треку й шостий поспіль – грають.
+    pub fn skip(&mut self) -> bool {
+        let skip = self.auto && self.repeat != "one" && self.skipped < SKIP_LIMIT;
+        self.skipped = if skip { self.skipped + 1 } else { 0 };
+        skip
+    }
+
+    /// Трек без дизлайка або дограв до кінця: лік пропусків починається знову.
+    pub fn played(&mut self) {
+        self.skipped = 0;
     }
 
     pub fn go_next(&mut self, auto: bool) -> bool {
+        self.auto = auto;
         let count = self.queue.len();
         let Some(current) = self.index else {
             return false;
@@ -459,6 +564,7 @@ impl Playback {
         match previous {
             Some(index) if index != current => {
                 self.index = Some(index);
+                self.auto = false;
                 true
             }
             _ => false,
@@ -563,9 +669,11 @@ mod tests {
         assert!(pb.seed_radio(track("x")));
         let ids = |pb: &Playback| pb.queue.iter().map(|t| t.video_id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(&pb), ["x"]);
-        assert_eq!(pb.append_radio("x", vec![track("x"), track("m1"), track("m2")]), 2);
-        assert_eq!(ids(&pb), ["x", "m1", "m2"]);
-        assert_eq!(current(&pb), "x");
+        let radio = pb.generation;
+        assert!(pb.replace_current(track("x-audio")));
+        assert_eq!(pb.append_radio(radio, vec![track("x-audio"), track("m1"), track("m2")]), 2);
+        assert_eq!(ids(&pb), ["x-audio", "m1", "m2"]);
+        assert_eq!(current(&pb), "x-audio");
 
         // Той самий трек уже грає: не перезапускаємо, лише відкидаємо решту черги.
         assert!(pb.go_next(false));
@@ -573,8 +681,135 @@ mod tests {
         assert_eq!(ids(&pb), ["m1"]);
 
         // Поки радіо вантажилось, користувач увімкнув інше – запізнілі треки не дописуємо.
-        assert_eq!(pb.append_radio("x", vec![track("m3")]), 0);
+        assert_eq!(pb.append_radio(radio, vec![track("m3")]), 0);
         assert_eq!(ids(&pb), ["m1"]);
+    }
+
+    fn ids(pb: &Playback) -> Vec<&str> {
+        pb.queue.iter().map(|t| t.video_id.as_str()).collect()
+    }
+
+    #[test]
+    fn undo_returns_queue_track_and_position_once() {
+        let mut pb = playback(&["a", "b", "c"], 0);
+        assert!(pb.go_next(false));
+        assert!(pb.replace(vec![track("x"), track("y")], 0));
+        let id = pb.offer_undo(42.0, false).expect("є що повертати");
+        // Нова черга встигла піти далі – повертаємо все одно стару.
+        assert!(pb.go_next(true));
+        assert_eq!(pb.undo(id), Some(Undone::Load { position: 42.0, paused: false }));
+        assert_eq!((ids(&pb), current(&pb)), (vec!["a", "b", "c"], "b"));
+        assert!(pb.go_previous());
+        assert_eq!(current(&pb), "a");
+        assert_eq!(pb.undo(id), None);
+        assert_eq!(ids(&pb), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn undo_belongs_to_the_last_replacement() {
+        let mut pb = playback(&["a"], 0);
+        assert!(pb.replace(vec![track("b")], 0));
+        let first = pb.offer_undo(1.0, true).unwrap();
+        assert!(pb.replace(vec![track("c")], 0));
+        assert_eq!(pb.undo(first), None);
+        let second = pb.offer_undo(2.0, true).unwrap();
+        assert!(pb.undo(second).is_some());
+        assert_eq!(ids(&pb), ["b"]);
+    }
+
+    #[test]
+    fn undo_is_not_offered_when_nothing_was_lost() {
+        // Перша черга після запуску: до неї була порожня.
+        let mut pb = playback(&["a", "b"], 0);
+        assert_eq!(pb.offer_undo(0.0, true), None);
+        assert_eq!(pb.undo(pb.generation), None);
+        // Той самий альбом з іншого треку.
+        assert!(pb.replace(vec![track("a"), track("b")], 1));
+        assert_eq!(pb.offer_undo(5.0, false), None);
+        // Очищення черги з одного треку.
+        let mut pb = playback(&["a"], 0);
+        pb.keep_only_current();
+        assert_eq!(pb.offer_undo(5.0, false), None);
+    }
+
+    #[test]
+    fn undo_after_clearing_keeps_the_track_playing_and_ignores_late_radio() {
+        let mut pb = playback(&["a", "b", "c"], 1);
+        assert!(!pb.seed_radio(track("b")));
+        let radio = pb.generation;
+        let id = pb.offer_undo(30.0, false).unwrap();
+        assert_eq!(pb.undo(id), Some(Undone::SameTrack));
+        assert_eq!(pb.append_radio(radio, vec![track("m1")]), 0);
+        assert_eq!((ids(&pb), current(&pb)), (vec!["a", "b", "c"], "b"));
+        // Після очищення користувач пішов далі: трек старої черги треба вантажити наново.
+        pb.keep_only_current();
+        let id = pb.offer_undo(31.0, false).unwrap();
+        pb.add(vec![track("x")], true);
+        assert!(pb.go_next(false));
+        assert_eq!(pb.undo(id), Some(Undone::Load { position: 31.0, paused: false }));
+    }
+
+    /// Оцінки для тестів: `x…` – дизлайк, `u…` – невідома.
+    fn rated(id: &str) -> Option<bool> {
+        (!id.starts_with('u')).then(|| id.starts_with('x'))
+    }
+
+    #[test]
+    fn auto_advance_passes_disliked_tracks() {
+        let mut pb = playback(&["a", "x1", "x2", "b", "x3"], 0);
+        assert!(pb.go_next_liked(rated));
+        assert_eq!(current(&pb), "b");
+        // Далі лише дизлайк: черга закінчилась, місце не змінилося.
+        assert!(!pb.go_next_liked(rated));
+        assert_eq!((current(&pb), pb.history.len()), ("b", 3));
+    }
+
+    #[test]
+    fn skipping_is_capped_when_everything_is_disliked() {
+        let mut pb = playback(&["x0", "x1", "x2"], 0);
+        pb.repeat = "all".into();
+        // П'ять минули, шостий грає; потім лік починається знову.
+        assert!(pb.go_next_liked(rated));
+        assert_eq!(current(&pb), "x0");
+        assert!(pb.go_next_liked(rated));
+        assert_eq!(current(&pb), "x0");
+        // Один трек на повторі черги теж не зациклює.
+        let mut pb = playback(&["x0"], 0);
+        pb.repeat = "all".into();
+        assert!(pb.go_next_liked(rated));
+    }
+
+    #[test]
+    fn late_ratings_share_the_same_cap() {
+        let ids: Vec<String> = (0..9).map(|i| format!("u{i}")).collect();
+        let mut pb = playback(&ids.iter().map(String::as_str).collect::<Vec<_>>(), 0);
+        let mut passed = 0;
+        assert!(pb.go_next_liked(rated));
+        // Кожна оцінка приходить уже після старту треку й виявляється дизлайком.
+        while pb.skip() {
+            passed += 1;
+            assert!(pb.go_next_liked(rated));
+        }
+        assert_eq!((passed, current(&pb)), (5, "u6"));
+        // Трек дограв: наступні п'ять знову можна минути.
+        pb.played();
+        assert!(pb.go_next_liked(rated) && pb.skip());
+    }
+
+    #[test]
+    fn own_choice_and_repeat_one_are_never_skipped() {
+        let mut pb = playback(&["a", "x1", "x2"], 0);
+        assert!(pb.go_next(false));
+        assert!(!pb.skip());
+        assert!(pb.jump(2));
+        assert!(!pb.skip());
+        assert!(pb.go_previous());
+        assert!(!pb.skip());
+        pb.repeat = "one".into();
+        assert!(pb.go_next_liked(rated));
+        assert_eq!(current(&pb), "x1");
+        assert!(pb.replace(vec![track("x9")], 0));
+        assert!(!pb.skip());
     }
 
     #[test]
@@ -617,7 +852,13 @@ mod tests {
         assert!(pb.jump(2));
         pb.started = true;
         let before = pb.revision;
+        assert!(pb.replace(vec![track("a"), track("b"), track("c")], 0));
+        let (undo, radio) = (pb.offer_undo(1.0, true), pb.generation);
+        assert_eq!(undo, None);
+        assert!(pb.replace(vec![track("z")], 0));
+        let undo = pb.offer_undo(1.0, true).unwrap();
         pb.switch(Source::Spotify, Vec::new(), 0);
+        assert_eq!((pb.undo(undo), pb.append_radio(radio, vec![track("m")])), (None, 0));
         assert!(pb.current().is_none() && pb.history.is_empty() && !pb.started && pb.revision > before);
         assert_eq!((pb.volume, pb.repeat.as_str()), (30, "all"));
         pb.switch(Source::Youtube, vec![track("a"), track("b")], 1);

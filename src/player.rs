@@ -32,7 +32,7 @@ pub(crate) fn now_playing(shared: &Shared) -> NowPlaying {
         out.duration = track.duration;
         if engine.ad {
             out.status = "ad".into();
-            out.paused = false;
+            out.paused = engine.status == "paused";
         } else if same && pb.started {
             out.position = engine.position;
             if engine.duration > 0.0 {
@@ -88,6 +88,7 @@ pub(crate) fn emit_player(app: &AppHandle) {
         _ if !show_status => None,
         // Без id, обкладинки й кімнати: посилатися на локальний файл нікуди.
         (Some(track), false, "playing" | "buffering") if track.is_local() => Some(discord::Presence {
+            spotify: false,
             title: track.title.clone(),
             artist: lyrics::first_artist(&track.artist),
             album: track.album_name(),
@@ -202,16 +203,72 @@ async fn audio_version(app: &AppHandle, video_id: &str) -> Option<Track> {
     song
 }
 
-fn prefetch_audio_version(app: &AppHandle) {
+/// Заздалегідь дізнається про наступний трек: аудіоверсію і, якщо треба минати дизлайки, оцінку.
+fn prefetch_next(app: &AppHandle) {
     let shared = app.state::<Shared>();
     let Some(id) = shared.playback.locked().upcoming().filter(|t| !t.is_spotify()).map(|t| t.video_id.clone()) else { return };
-    if playback::is_local(&id) || shared.audio.locked().contains_key(&id) {
+    let rate = shared.config.locked().skip_disliked && shared.engine.locked().logged_in;
+    if playback::is_local(&id) || (!rate && shared.audio.locked().contains_key(&id)) {
         return;
     }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        audio_version(&handle, &id).await;
+        let song = audio_version(&handle, &id).await;
+        if !rate {
+            return;
+        }
+        // Оцінку має та версія, що гратиме, а в черзі поки стоїть початкова.
+        let playing = song.map_or_else(|| id.clone(), |s| s.video_id);
+        if let Some(status) = rating_of(&handle, &playing).await {
+            remember_rating(&handle.state::<Shared>(), &id, &status);
+        }
     });
+}
+
+async fn rating_of(app: &AppHandle, video_id: &str) -> Option<String> {
+    let value = engine_call(app, "rating", vec![Value::from(video_id)]).await.ok()?;
+    let status = value.get("status").and_then(Value::as_str).unwrap_or("INDIFFERENT").to_string();
+    remember_rating(&app.state::<Shared>(), video_id, &status);
+    Some(status)
+}
+
+pub(crate) fn remember_rating(shared: &Shared, video_id: &str, status: &str) {
+    let mut disliked = shared.disliked.locked();
+    if disliked.len() > 2000 {
+        disliked.clear();
+    }
+    disliked.insert(video_id.to_string(), status == "DISLIKE");
+}
+
+/// Переводить чергу на наступний трек; автоматично – повз дизлайки, якщо так налаштовано.
+pub(crate) fn next_in_queue(shared: &Shared, auto: bool) -> bool {
+    if !auto || service::is_spotify(shared) || !shared.config.locked().skip_disliked {
+        return shared.playback.locked().go_next(auto);
+    }
+    let disliked = shared.disliked.locked();
+    shared.playback.locked().go_next_liked(|id| disliked.get(id).copied())
+}
+
+/// Де зараз поточний трек і чи він на паузі. Поки трек чекає в `Resume`, двигун про це не знає.
+fn place(shared: &Shared, np: &NowPlaying) -> (f64, bool) {
+    let current = np.track.as_ref().map(|t| t.video_id.as_str()).unwrap_or_default();
+    let resume = shared.resume.locked();
+    resume.as_ref().filter(|r| r.video_id == current).map_or((np.position, np.paused), |r| (r.start, r.paused))
+}
+
+/// Місце в черзі, яку ось-ось замінять. None – гість «Слухати разом»: там грає черга хоста, а не його.
+pub(crate) fn undo_place(app: &AppHandle) -> Option<(f64, bool)> {
+    let shared = app.state::<Shared>();
+    (!listen::is_guest(app)).then(|| place(&shared, &now_playing(&shared)))
+}
+
+/// Чергу щойно замінили: якщо є що повертати, інтерфейс показує тост «Повернути».
+pub(crate) fn offer_undo(app: &AppHandle, place: Option<(f64, bool)>, cleared: bool) {
+    let Some((position, paused)) = place else { return };
+    let id = app.state::<Shared>().playback.locked().offer_undo(position, paused);
+    if let Some(id) = id {
+        page::notice(app, "queue-replaced", serde_json::json!({ "id": id, "cleared": cleared }));
+    }
 }
 
 fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Track>) {
@@ -262,6 +319,7 @@ fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Trac
         engine_cmd(app, "normalize", &Value::from(shared.config.locked().normalize));
         sound::push(app, &shared.config.locked());
         engine_cmd(app, "crossfade", &Value::from(shared.config.locked().crossfade));
+        timer::push(app);
         engine_cmd(app, "lang", &Value::from(i18n::current()));
         let mut load = serde_json::json!({ "id": track.video_id, "title": track.title, "duration": track.duration });
         if let Some((start, paused)) = from {
@@ -282,7 +340,7 @@ fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Trac
 
     emit_player(app);
     emit_queue(app);
-    prefetch_audio_version(app);
+    prefetch_next(app);
 }
 
 /// Будить вікно, яке має грати поточний трек.
@@ -307,7 +365,7 @@ pub(crate) fn stop_playback(app: &AppHandle) {
 }
 
 /// Команда плеєру ввімкненого сервісу.
-fn source_cmd(app: &AppHandle, action: &str, value: f64) {
+pub(crate) fn source_cmd(app: &AppHandle, action: &str, value: f64) {
     if service::is_spotify(&app.state::<Shared>()) {
         spotify::control(app, action, value);
     } else {
@@ -409,22 +467,39 @@ fn fetch_rating(app: &AppHandle, video_id: String) {
     }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        let Ok(value) = engine_call(&handle, "rating", vec![Value::from(video_id.as_str())]).await else {
+        let Some(status) = rating_of(&handle, &video_id).await else { return };
+        let shared = handle.state::<Shared>();
+        // Запізніла відповідь про трек, який уже змінився, нового не стосується.
+        if shared.playback.locked().current().is_none_or(|t| t.video_id != video_id) {
             return;
-        };
-        let status = value.get("status").and_then(Value::as_str).unwrap_or("INDIFFERENT").to_string();
-        *handle.state::<Shared>().rating.locked() = (video_id, status);
-        emit_player(&handle);
+        }
+        *shared.rating.locked() = (video_id, status.clone());
+        if skip_current(&handle, &status) {
+            advance(&handle, true);
+        } else {
+            emit_player(&handle);
+        }
     });
+}
+
+/// Оцінка прийшла, коли трек уже ввімкнувся: чи йти далі. На паузі лишаємось, щоб музика не заграла сама.
+fn skip_current(app: &AppHandle, status: &str) -> bool {
+    let shared = app.state::<Shared>();
+    if status != "DISLIKE" {
+        shared.playback.locked().played();
+        return false;
+    }
+    let on = shared.config.locked().skip_disliked;
+    let paused = place(&shared, &now_playing(&shared)).1;
+    on && !paused && !listen::is_guest(app) && shared.playback.locked().skip()
 }
 
 pub(crate) fn advance(app: &AppHandle, auto: bool) {
     let shared = app.state::<Shared>();
     let (moved, last_id) = {
-        let mut pb = shared.playback.locked();
         // Радіо будує YouTube Music зі свого треку: після Spotify черга просто закінчується.
-        let last = pb.current().filter(|t| !t.is_spotify()).map(|t| t.video_id.clone()).unwrap_or_default();
-        (pb.go_next(auto), last)
+        let last = shared.playback.locked().current().filter(|t| !t.is_spotify()).map(|t| t.video_id.clone()).unwrap_or_default();
+        (next_in_queue(&shared, auto), last)
     };
     if moved {
         load_current(app);
@@ -435,13 +510,14 @@ pub(crate) fn advance(app: &AppHandle, auto: bool) {
         stop_playback(app);
         return;
     }
-    {
+    let generation = {
         let mut pb = shared.playback.locked();
         if pb.radio_pending {
             return;
         }
         pb.radio_pending = true;
-    }
+        pb.generation
+    };
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let tracks = radio_tracks(&handle, last_id).await;
@@ -449,6 +525,10 @@ pub(crate) fn advance(app: &AppHandle, auto: bool) {
         let started = {
             let mut pb = shared.playback.locked();
             pb.radio_pending = false;
+            // Поки радіо збиралось, користувач увімкнув іншу чергу або повернув попередню.
+            if pb.generation != generation {
+                return;
+            }
             pb.append_and_jump(tracks)
         };
         if started {
@@ -550,6 +630,23 @@ pub(crate) fn resume_session(app: &AppHandle, play: bool) -> bool {
     true
 }
 
+/// Вантажить поточний трек з потрібного місця, за потреби на паузі: тоді він чекає в `Resume`, як після запуску.
+pub(crate) fn load_at(app: &AppHandle, start: f64, paused: bool) {
+    let shared = app.state::<Shared>();
+    let current = {
+        let mut pb = shared.playback.locked();
+        pb.started = false;
+        pb.loading = false;
+        pb.current().map(|t| t.video_id.clone())
+    };
+    if paused && service::is_spotify(&shared) {
+        spotify::control(app, "pause", 0.0);
+    }
+    *shared.resume.locked() = current.map(|video_id| Resume { video_id, start, paused, sent: false });
+    resume_session(app, false);
+    emit_player(app);
+}
+
 pub(crate) fn save_session(app: &AppHandle, force: bool) {
     write_session(app, force, false);
 }
@@ -569,13 +666,9 @@ pub(crate) fn forget_session(app: &AppHandle, service: Source) {
 pub(crate) fn write_session(app: &AppHandle, force: bool, now: bool) {
     let shared = app.state::<Shared>();
     let Some(path) = shared.session.clone() else { return };
-    let pending = shared.resume.locked().as_ref().map(|r| (r.video_id.clone(), r.start));
     let np = now_playing(&shared);
     let current = np.track.as_ref().map(|t| t.video_id.clone()).unwrap_or_default();
-    let position = match pending {
-        Some((id, start)) if id == current => start,
-        _ => np.position,
-    };
+    let (position, _) = place(&shared, &np);
     let listen = shared.listening.locked().progress().and_then(|(id, at, seconds)| {
         (id == current).then(|| session::Listen { video_id: id.to_string(), at, seconds })
     });

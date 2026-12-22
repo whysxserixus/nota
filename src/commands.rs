@@ -112,11 +112,13 @@ pub(crate) fn normalize_set(app: AppHandle, shared: State<'_, Shared>, on: bool)
 /// в пошуку чи на головній YTM). Інакше – весь перелік по черзі (альбом, плейлист…).
 #[tauri::command]
 pub(crate) fn play_tracks(app: AppHandle, shared: State<'_, Shared>, tracks: Vec<Track>, start: usize, radio: bool) {
+    let before = undo_place(&app);
     listen::leave_guest(&app);
     // Радіо буває лише від треку YouTube Music.
     if !radio || tracks.get(start).is_some_and(Track::is_spotify) {
         if shared.playback.locked().replace(tracks, start) {
             load_current(&app);
+            offer_undo(&app, before, false);
         }
         return;
     }
@@ -128,10 +130,13 @@ pub(crate) fn play_tracks(app: AppHandle, shared: State<'_, Shared>, tracks: Vec
         emit_queue(&app);
         emit_player(&app);
     }
+    offer_undo(&app, before, false);
+    let generation = shared.playback.locked().generation;
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        let tracks = radio_tracks(&handle, seed_id.clone()).await;
-        if handle.state::<Shared>().playback.locked().append_radio(&seed_id, tracks) > 0 {
+        let mut tracks = radio_tracks(&handle, seed_id.clone()).await;
+        tracks.retain(|t| t.video_id != seed_id);
+        if handle.state::<Shared>().playback.locked().append_radio(generation, tracks) > 0 {
             emit_queue(&handle);
             emit_player(&handle);
         }
@@ -188,7 +193,7 @@ pub(crate) fn party_add(app: &AppHandle, track: Value) -> Result<(), String> {
     if queue_add(app.clone(), app.state(), vec![track], false).added == 0 {
         return Err(tr("Черга заповнена").into());
     }
-    let _ = app.emit_to("main", "party-added", title);
+    page::notice(app, "party-added", title);
     Ok(())
 }
 
@@ -332,9 +337,24 @@ pub(crate) async fn recent_ids(app: AppHandle, hours: u32) -> Result<Vec<String>
 
 #[tauri::command]
 pub(crate) fn queue_clear(app: AppHandle, shared: State<'_, Shared>) {
+    let before = undo_place(&app);
     shared.playback.locked().keep_only_current();
     emit_queue(&app);
     emit_player(&app);
+    offer_undo(&app, before, true);
+}
+
+/// «Повернути» з тоста: попередня черга, трек і позиція. `id` – з події `queue-replaced`.
+#[tauri::command]
+pub(crate) fn queue_undo(app: AppHandle, shared: State<'_, Shared>, id: u64) -> Result<(), String> {
+    let undone = shared.playback.locked().undo(id).ok_or(tr("Цю чергу вже не повернути"))?;
+    listen::leave_guest(&app);
+    emit_queue(&app);
+    match undone {
+        playback::Undone::SameTrack => emit_player(&app),
+        playback::Undone::Load { position, paused } => load_at(&app, position, paused),
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -455,6 +475,9 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
             queue_clear(app.clone(), app.state());
             Ok(Value::Null)
         }
+        "queue_undo" => queue_undo(app.clone(), app.state(), arg(&args, "id")?).map(|_| Value::Null),
+        "sleep_get" => serde_json::to_value(timer::sleep_get()).map_err(|err| err.to_string()),
+        "sleep_set" => serde_json::to_value(timer::sleep_set(app.clone(), arg(&args, "minutes")?, arg(&args, "track")?)?).map_err(|err| err.to_string()),
         "control" => {
             do_control(app, &arg::<String>(&args, "action")?, arg(&args, "value")?);
             Ok(Value::Null)
@@ -509,10 +532,12 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
             let position: f64 = arg::<f64>(&args, "position")?.max(0.0);
             // Телефон передає чергу YouTube Music.
             service::youtube_only(&app.state::<Shared>())?;
+            let before = undo_place(app);
             listen::leave_guest(app);
             if app.state::<Shared>().playback.locked().replace(tracks, start) {
                 app.state::<Shared>().resume.locked().take();
                 load_track(app, Some((position, false)));
+                offer_undo(app, before, false);
             }
             Ok(Value::Null)
         }
@@ -543,12 +568,15 @@ pub(crate) async fn rate(app: AppHandle, video_id: String, status: String) -> Re
     }
     let previous = {
         let shared = app.state::<Shared>();
+        remember_rating(&shared, &video_id, &status);
         let mut rating = shared.rating.locked();
         std::mem::replace(&mut *rating, (video_id.clone(), status.clone()))
     };
     emit_player(&app);
+    let id = video_id.clone();
     let result = engine_call(&app, "rate", vec![Value::from(video_id), Value::from(status)]).await;
     if let Err(err) = result {
+        app.state::<Shared>().disliked.locked().remove(&id);
         *app.state::<Shared>().rating.locked() = previous;
         emit_player(&app);
         return Err(err);
@@ -604,6 +632,18 @@ pub(crate) fn resume_set(app: AppHandle, shared: State<'_, Shared>, mode: String
     cfg.resume = mode;
     config::save(&app, &cfg);
     Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn skip_disliked_get(shared: State<'_, Shared>) -> bool {
+    shared.config.locked().skip_disliked
+}
+
+#[tauri::command]
+pub(crate) fn skip_disliked_set(app: AppHandle, shared: State<'_, Shared>, on: bool) {
+    let mut cfg = shared.config.locked();
+    cfg.skip_disliked = on;
+    config::save(&app, &cfg);
 }
 
 #[tauri::command]

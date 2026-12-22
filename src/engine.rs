@@ -219,6 +219,7 @@ pub(crate) fn follow(app: &AppHandle, state: &EngineState) {
                 }
                 if pb.started && state.status == "ended" {
                     pb.started = false;
+                    pb.played();
                     step = Step::Next;
                 }
                 if state.duration > 0.0 {
@@ -244,14 +245,15 @@ pub(crate) fn follow(app: &AppHandle, state: &EngineState) {
         request_lyrics(app, &track, duration);
     }
     match step {
+        Step::Next if timer::track_ended(app) => {}
         Step::Next | Step::Skip | Step::Failed if listen::guest_hold(app, !matches!(step, Step::Next)) => {}
         Step::Next => advance(app, true),
         Step::Skip => {
-            let _ = app.emit("playback-error", "skip");
+            page::notice(app, "playback-error", "skip");
             advance(app, true);
         }
         Step::Failed => {
-            let _ = app.emit("playback-error", if plays_local(&shared) { "file" } else { "failed" });
+            page::notice(app, "playback-error", if plays_local(&shared) { "file" } else { "failed" });
             stop_playback(app);
         }
         Step::None => emit_player(app),

@@ -51,7 +51,7 @@ fn switch(app: &AppHandle, to: Source) {
             remote::party_stop();
             engine_cmd(app, "pause", &Value::from("now"));
         }
-        Source::Youtube => spotify::sdk::close(app),
+        _ => spotify::sdk::close(app),
     }
     let saved = shared.session.as_deref().map(|path| session::load(&session::path(path, to))).unwrap_or_default();
     let mut listening = stats::Session::default();
@@ -85,7 +85,7 @@ fn switch(app: &AppHandle, to: Source) {
             hide_engine(app);
             sleep_engine(app);
         }
-        Source::Youtube => wake_engine(app),
+        _ => wake_engine(app),
     }
     log::info!("сервіс: {}", if to == Source::Spotify { "Spotify" } else { "YouTube Music" });
     let idle = lyrics::Lyrics::with_status("", "idle");

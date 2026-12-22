@@ -40,6 +40,8 @@ fn browser_args() -> String {
     BROWSER_ARGS.into()
 }
 pub(crate) const MINIMIZED_ARG: &str = "--minimized";
+/// Тло вікна, поки сторінка вантажиться: `--surface` стандартної теми з `ui/tokens.css`, а не біле.
+const MAIN_BACKGROUND: tauri::window::Color = tauri::window::Color(13, 11, 17, 255);
 const MAIN_SIZE: placement::Sizes = placement::Sizes { default: (1240.0, 800.0), min: (400.0, 560.0), frame: (0.0, 0.0) };
 
 #[tauri::command]
@@ -110,6 +112,25 @@ pub(crate) fn show_main(app: AppHandle) {
     show_main_window(&app);
 }
 
+/// Дія для аргументів другого запуску: рівно один і лише зі списку. Решта – звичайний запуск, він показує вікно.
+fn launch_action<S: AsRef<str>>(args: &[S]) -> Option<&'static str> {
+    let [_, arg] = args else { return None };
+    match arg.as_ref() {
+        "--next" => Some("next"),
+        "--previous" => Some("previous"),
+        "--toggle" => Some("toggle"),
+        _ => None,
+    }
+}
+
+/// Nota запустили, коли вона вже працює: ярлик, скрипт чи посилання `nota://`.
+pub(crate) fn second_launch(app: &AppHandle, args: &[String]) {
+    match launch_action(args) {
+        Some(action) => do_control(app, action, None),
+        None => show_main_window(app),
+    }
+}
+
 pub(crate) fn show_main_window(app: &AppHandle) {
     MAIN_HIDDEN_BY_MINI.store(false, Ordering::Relaxed);
     if let Some(main) = app.get_webview_window("main") {
@@ -131,6 +152,15 @@ pub(crate) fn show_window(window: &WebviewWindow) {
 pub(crate) fn hide_window(window: &WebviewWindow) {
     set_page_shown(window, false);
     let _ = window.hide();
+    // Вікно, яке показав запит на підключення (`remote::attention`), tao вважає схованим і не чіпає.
+    #[cfg(windows)]
+    if let (true, Ok(hwnd)) = (window.is_visible().unwrap_or(false), window.hwnd()) {
+        use ::windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::{ShowWindow, SW_HIDE}};
+        let _ = unsafe { ShowWindow(HWND(hwnd.0), SW_HIDE) };
+    }
+    if window.label() == "main" {
+        page::rest_later(window.app_handle());
+    }
 }
 
 /// `Webview::hide` – це `controller.SetIsVisible(false)`: сторінка отримує `document.hidden`,
@@ -142,6 +172,7 @@ fn set_page_shown(window: &WebviewWindow, shown: bool) {
     #[cfg(windows)]
     memory_level(window, !shown);
     if shown && window.label() == "main" {
+        page::wake(window.app_handle());
         wake_engine(window.app_handle());
     }
 }
@@ -310,6 +341,7 @@ pub(crate) fn build_main_window(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .decorations(false)
         .theme(Some(tauri::Theme::Dark))
+        .background_color(MAIN_BACKGROUND)
         .additional_browser_args(&browser_args())
         .build()?;
     let shared = app.state::<Shared>();
@@ -776,4 +808,31 @@ pub(crate) fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     }
     tray.build(app)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_single_known_argument_controls_playback() {
+        assert_eq!(launch_action(&["nota.exe", "--next"]), Some("next"));
+        assert_eq!(launch_action(&["nota.exe", "--previous"]), Some("previous"));
+        assert_eq!(launch_action(&["nota.exe", "--toggle"]), Some("toggle"));
+        // Решта лише показує вікно.
+        for args in [
+            &["nota.exe"][..],
+            &["nota.exe", "--show"],
+            &["nota.exe", "--minimized"],
+            &["nota.exe", "next"],
+            &["nota.exe", "--NEXT"],
+            &["nota.exe", "--next "],
+            &["nota.exe", "--quit"],
+            &["nota.exe", "--next", "--next"],
+            &["nota.exe", "nota://listen/abcdef", "--next"],
+            &["nota.exe", "nota://listen/abcdef"],
+        ] {
+            assert_eq!(launch_action(args), None, "{args:?}");
+        }
+    }
 }

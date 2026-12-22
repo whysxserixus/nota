@@ -56,6 +56,8 @@ pub struct Config {
     pub lastfm_session: String,
     pub discord_buttons: Vec<DiscordButton>,
     pub autoplay_radio: bool,
+    /// Минати треки з дизлайком, коли трек вмикається сам.
+    pub skip_disliked: bool,
     pub volume: u32,
     pub shuffle: bool,
     pub repeat: String,
@@ -96,6 +98,8 @@ pub struct Config {
     pub listen_auto_host: bool,
     /// Спільний ключ синхронізації «де зупинився» між пристроями (той самий relay). Порожній → вимкнено.
     pub sync_key: String,
+    /// Вивантажувати сторінку головного вікна, коли воно довго в треї. Ще не перевірено до кінця, тож вимкнено.
+    pub unload_page: bool,
     /// Увімкнений сервіс: `youtube` або `spotify`.
     pub service: crate::playback::Source,
     /// Client ID власного застосунку зі Spotify Dashboard (не секрет). Сам вхід – у Windows Credential Manager.
@@ -113,6 +117,7 @@ impl Default for Config {
             lastfm_session: String::new(),
             discord_buttons: Vec::new(),
             autoplay_radio: true,
+            skip_disliked: false,
             volume: 100,
             shuffle: false,
             repeat: "off".into(),
@@ -140,6 +145,7 @@ impl Default for Config {
             listen_name: String::new(),
             listen_auto_host: true,
             sync_key: String::new(),
+            unload_page: false,
             service: Default::default(),
             spotify_client_id: String::new(),
         }
