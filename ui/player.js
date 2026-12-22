@@ -150,6 +150,7 @@ function applyPlayer(next) {
     markCurrent();
     loadStats();
   }
+  watchCover();
   syncMotion();
   frame();
 }

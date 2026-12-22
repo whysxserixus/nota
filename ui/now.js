@@ -197,13 +197,15 @@ function appendLyricsSource(box) {
   if (lyrics.source) box.append(h("div", { class: "ly-source", text: t("Джерело тексту: {source}", { source: lyrics.source }) }));
 }
 
+// Рядок загоряється трохи раніше за перше слово.
+const LINE_LEAD = 0.12;
 function findLine(time) {
   let lo = 0;
   let hi = lineModels.length - 1;
   let found = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    if (lineModels[mid].start <= time + 0.12) {
+    if (lineModels[mid].start <= time + LINE_LEAD) {
       found = mid;
       lo = mid + 1;
     } else {
@@ -213,8 +215,8 @@ function findLine(time) {
   return found;
 }
 
+// Повертає, за скільки секунд на екрані знову щось зміниться: 0 – слово саме заливається.
 function paintLyrics(time) {
-  if (!lineModels.length) return;
   const index = findLine(time);
   if (index !== activeLine) {
     activeLine = index;
@@ -236,19 +238,22 @@ function paintLyrics(time) {
       box.scrollTo({ top: Math.max(0, top - visible * share), behavior: "smooth" });
     }
   }
-  if (index < 0) return;
-  // Заливка слів – кожен кадр, але DOM пишемо лише там, де значення змінилось (фактично активне слово).
+  let wait = index + 1 < lineModels.length ? lineModels[index + 1].start - LINE_LEAD - time : Infinity;
+  if (index < 0) return wait;
+  // Заливка слів – кожен крок циклу, але DOM пишемо лише там, де значення змінилось (фактично активне слово).
   // Нова позиція з двигуна буває трохи позаду інтерполяції – такий крок назад не показуємо, щоб заливка не смикалась.
   if (time < wordsTime && wordsTime - time < 0.4) time = wordsTime;
   wordsTime = time;
   for (const item of lineModels[index].words) {
     const span = item.to - item.from;
     const progress = span > 0 ? Math.min(1, Math.max(0, (time - item.from) / span)) : 1;
+    if (progress < 1) wait = Math.min(wait, Math.max(0, item.from - time));
     const value = `${(progress * 100).toFixed(1)}%`;
     if (item.p === value) continue;
     item.p = value;
     item.node.style.setProperty("--p", value);
   }
+  return wait;
 }
 let wordsTime = 0;
 
@@ -271,7 +276,7 @@ function openNow(queue) {
   renderQueue();
   loadStats();
   activeLine = -2;
-  startLoop();
+  if (!player.paused) frame();
   syncMotion();
 }
 function closeNow() {
@@ -282,35 +287,52 @@ function closeNow() {
   syncQueueButton();
 }
 
+// Вікно, яке цілком закрили інші, Chromium вважає видимим (див. `window_covered`), тож поки щось грає, питаємо самі:
+// у закритому вікні хвиля, обкладинка й заливка слів стоять. На телефоні питати нема про що.
+const sight = { watched: false, covered: false, timer: 0 };
+const unseen = () => document.hidden || sight.covered;
+function watchCover() {
+  const watched = !player.paused && !document.hidden && !document.documentElement.classList.contains("remote");
+  if (watched === sight.watched) return;
+  sight.watched = watched;
+  if (watched) return checkCovered();
+  clearTimeout(sight.timer);
+  setCovered(false);
+}
+async function checkCovered() {
+  const covered = await invoke("window_covered").catch(() => false);
+  if (!sight.watched) return;
+  clearTimeout(sight.timer);
+  sight.timer = setTimeout(checkCovered, covered ? 500 : 2000);
+  setCovered(covered);
+}
+function setCovered(covered) {
+  if (covered === sight.covered) return;
+  sight.covered = covered;
+  syncSeen();
+}
+function syncSeen() {
+  document.documentElement.classList.toggle("page-hidden", unseen());
+  syncMotion();
+  frame();
+}
+// Вікно, на яке навели мишу чи перейшли, вже видно – не чекаємо наступного опитування.
+for (const type of ["focus", "pointerover"]) window.addEventListener(type, () => sight.covered && checkCovered());
+
 // Жива обкладинка: рухається сам малюнок (`cover-*` в app.css), кадри робить композитор без JS.
 // Рух іде, лише поки його видно; без малюнка чи з вимкненою у Windows анімацією лишається звичайна обкладинка.
-const motion = { on: false, covered: false, timer: 0 };
+let coverMotion = false;
 function syncMotion() {
   const cover = $("now-cover");
   const stage = $("now-stage");
   // Поки вантажиться обкладинка наступного треку, рух не скидаємо.
   const drawn = cover.complete ? cover.naturalWidth > 0 : stage.classList.contains("alive");
-  const alive = motion.on && !reducedMotion.matches && !cover.hidden && drawn;
-  const seen = alive && isOpen($("now")) && !player.paused && !document.hidden;
-  if (!seen) {
-    clearInterval(motion.timer);
-    motion.timer = 0;
-    motion.covered = false;
-  } else if (!motion.timer) {
-    motion.timer = setInterval(checkCovered, 2000);
-    checkCovered();
-  }
+  const alive = coverMotion && !reducedMotion.matches && !cover.hidden && drawn;
   stage.classList.toggle("alive", alive);
-  stage.classList.toggle("moving", seen && !motion.covered);
-}
-async function checkCovered() {
-  const covered = await invoke("window_covered").catch(() => false);
-  if (!motion.timer || covered === motion.covered) return;
-  motion.covered = covered;
-  syncMotion();
+  stage.classList.toggle("moving", alive && isOpen($("now")) && !player.paused && !unseen());
 }
 function setCoverMotion(on) {
-  motion.on = on;
+  coverMotion = on;
   syncMotion();
 }
 for (const type of ["load", "error"]) $("now-cover").addEventListener(type, syncMotion);
@@ -403,41 +425,43 @@ function syncQueueButton() {
 // DOM чіпаємо лише тоді, коли значення справді змінилось: смуга – через --ratio (лише transform у CSS),
 // час – раз на секунду.
 const shown = { ratio: "", now: "", total: "" };
-function frame() {
-  const ratio = scrubRatio != null ? scrubRatio : player.duration ? Math.min(1, position() / player.duration) : 0;
-  const time = ratio * player.duration;
+function playedRatio() {
+  if (scrubRatio != null) return scrubRatio;
+  return player.duration ? Math.min(1, position() / player.duration) : 0;
+}
+function paintProgress() {
+  const ratio = playedRatio();
   const ratioText = ratio.toFixed(4);
   if (ratioText !== shown.ratio) $("pb-progress").style.setProperty("--ratio", (shown.ratio = ratioText));
-  const nowText = formatTime(time);
+  const nowText = formatTime(ratio * player.duration);
   if (nowText !== shown.now) $("pb-now").textContent = shown.now = nowText;
   const totalText = formatTime(player.duration);
   if (totalText !== shown.total) $("pb-total").textContent = shown.total = totalText;
-  if (!$("now").hidden) paintLyrics(time + lyricOffset());
-  startLoop();
+}
+function frame() {
+  paintProgress();
+  clearTimeout(loopTimer);
+  loopFrame ||= requestAnimationFrame(stepLyrics);
 }
 
-// rAF-цикл тексту пісні крутиться лише тоді, коли текст відкрито, трек грає і вікно видно.
+// Цикл тексту крутиться, лише коли текст видно, трек грає і є що заливати: між словами й у програшах він спить.
+// Пауза між кроками тримає близько 60 кроків за секунду: на моніторі 180 Гц кожен кадр коштував цілого ядра.
+// 12 мс менші за кадр 60 Гц, тож там крок припадає на кожен кадр.
+const STEP_PAUSE = 12;
+let loopTimer = 0;
 let loopFrame = 0;
-const loopWanted = () => !$("now").hidden && !player.paused && !document.hidden;
-function startLoop() {
-  if (!loopFrame && loopWanted()) loopFrame = requestAnimationFrame(loop);
-}
-function loop() {
+function stepLyrics() {
   loopFrame = 0;
-  if (!loopWanted()) return;
-  frame();
+  if ($("now").hidden || !lineModels.length || unseen()) return;
+  const wait = paintLyrics(playedRatio() * player.duration + lyricOffset());
+  if (player.paused || player.status !== "playing") return;
+  loopTimer = setTimeout(() => (loopFrame = requestAnimationFrame(stepLyrics)), Math.max(STEP_PAUSE, Math.min(1, wait) * 1000));
 }
 setInterval(() => {
-  if (!document.hidden && !player.paused) frame();
+  if (!document.hidden && !player.paused) paintProgress();
 }, 250);
 
 document.addEventListener("visibilitychange", () => {
-  document.documentElement.classList.toggle("page-hidden", document.hidden);
-  syncMotion();
-  if (document.hidden) {
-    cancelAnimationFrame(loopFrame);
-    loopFrame = 0;
-    return;
-  }
-  frame();
+  watchCover();
+  syncSeen();
 });

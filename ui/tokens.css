@@ -81,7 +81,8 @@
   accent-color: var(--primary);
 }
 
-/* Хвиля рухається через transform, а не mask-position: так кадри малює композитор, без перемальовування. */
+/* Хвиля рухається через transform, а не mask-position: так кадри малює композитор, без перемальовування.
+   `steps(66)` – 60 кадрів за секунду за будь-якої частоти монітора. */
 @keyframes wave {
   from {
     transform: translateX(0);

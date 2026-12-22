@@ -365,11 +365,12 @@ body:has(#icon-play[hidden]) .fill-bar::before {
   -webkit-mask: var(--wave) 0 50% / 24px 12px repeat-x;
   mask: var(--wave) 0 50% / 24px 12px repeat-x;
   translate: calc((1 - var(--ratio)) * 100cqw) 0;
-  animation: wave 1.1s linear infinite;
+  animation: wave 1.1s steps(66) infinite;
   will-change: transform;
 }
+/* `!important`: селектор хвилі має id і без нього переважує. */
 html.page-hidden .fill-bar::before {
-  animation-play-state: paused;
+  animation-play-state: paused !important;
 }
 
 .line {
