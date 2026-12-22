@@ -21,6 +21,8 @@ fn main() {
             "mini_sync_size",
             "mini_hide",
             "show_main",
+            "page_rest",
+            "page_ready",
             "remote_info",
             "remote_devices",
             "remote_forget",

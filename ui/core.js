@@ -1,7 +1,12 @@
 "use strict";
 
 const { invoke } = window.__TAURI__.core;
-const { listen } = window.__TAURI__.event;
+const subscriptions = [];
+const listen = (event, handler) => {
+  const done = window.__TAURI__.event.listen(event, handler);
+  subscriptions.push(done);
+  return done;
+};
 
 const $ = (id) => document.getElementById(id);
 const volumeSliders = () => [$("pb-volume"), $("now-volume")];
@@ -154,7 +159,18 @@ function toast(message) {
   toastTimer = setTimeout(() => hideAnimated(box), 3200);
 }
 
-const yt = (method, ...args) => invoke("yt", { method, args });
+// Відповіді, з яких складено відкриту сторінку. Після вивантаження (`rest.js`) вона складається з них, а не з мережі.
+const pageData = new Map();
+let savedData = null;
+const pageKey = (command, args) => JSON.stringify([command, args]);
+async function ask(command, args) {
+  const key = pageKey(command, args);
+  const data = savedData?.has(key) ? savedData.get(key) : await invoke(command, args);
+  pageData.set(key, data);
+  return data;
+}
+const PAGE_METHODS = new Set(["home", "releases", "artistReleases", "radio", "search", "moods", "library", "page", "stats"]);
+const yt = (method, ...args) => (PAGE_METHODS.has(method) ? ask : invoke)("yt", { method, args });
 
 let player = { track: null, paused: true, position: 0, duration: 0, status: "idle", volume: 100, repeat: "off" };
 let receivedAt = performance.now();
@@ -191,7 +207,7 @@ const addToQueue = (tracks, next) =>
 
 async function withoutRecent(tracks) {
   try {
-    const recent = new Set(await invoke("recent_ids", { hours: 3 }));
+    const recent = new Set(await ask("recent_ids", { hours: 3 }));
     const fresh = tracks.filter((t) => !recent.has(t.videoId));
     return fresh.length >= 5 ? fresh : tracks;
   } catch (_) {

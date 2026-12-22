@@ -11,6 +11,7 @@ mod listen;
 mod logs;
 mod lyrics;
 mod offsets;
+mod page;
 mod playback;
 mod placement;
 mod player;
@@ -254,6 +255,8 @@ fn main() {
             mini_sync_size,
             mini_hide,
             show_main,
+            page::page_rest,
+            page::page_ready,
             remote_info,
             remote_devices,
             remote_forget,

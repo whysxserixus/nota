@@ -26,6 +26,8 @@
     "allow-get-snapshot",
     "allow-open-login",
     "allow-toggle-mini-player",
+    "allow-page-rest",
+    "allow-page-ready",
     "allow-remote-info",
     "allow-remote-devices",
     "allow-remote-forget",

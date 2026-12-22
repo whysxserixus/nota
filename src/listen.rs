@@ -245,7 +245,7 @@ fn set(app: &AppHandle, session: u64, change: impl FnOnce(&mut Status)) {
 }
 
 fn notice(app: &AppHandle, text: &str) {
-    let _ = app.emit("listen-notice", text);
+    page::notice(app, "listen-notice", text);
 }
 
 pub(crate) fn is_guest(app: &AppHandle) -> bool {

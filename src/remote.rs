@@ -138,7 +138,20 @@ struct Pending {
     ticket: String,
     ip: IpAddr,
     name: String,
+    code: String,
     decision: watch::Sender<Option<bool>>,
+}
+
+/// Показує на ПК запит, що чекає рішення; сторінка головного вікна повторює це, щойно завантажиться.
+pub fn show_pairing(app: &AppHandle) {
+    // Подію шлемо вже без замка: `emit` чекає на головний потік, а той може чекати на `PAIRING`.
+    let request = PAIRING.locked()
+        .as_ref()
+        .filter(|p| p.decision.borrow().is_none())
+        .map(|p| json!({ "id": p.id, "name": p.name, "code": p.code }));
+    if let Some(request) = request {
+        let _ = app.emit("pair-request", request);
+    }
 }
 
 static PAIRING: Mutex<Option<Pending>> = Mutex::new(None);
@@ -161,6 +174,7 @@ fn pair_allowed(ip: IpAddr) -> bool {
 /// Запит на пейринг не краде фокус: сховане вікно з'являється згорнутим, кнопка на панелі задач блимає.
 fn attention(app: &AppHandle) {
     let Some(main) = app.get_webview_window("main") else { return };
+    crate::page::wake(app);
     if !main.is_visible().unwrap_or(false) {
         #[cfg(windows)]
         if let Ok(hwnd) = main.hwnd() {
@@ -523,7 +537,7 @@ async fn pair(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo<SocketAddr>
         if slot.is_some() {
             return error(StatusCode::CONFLICT, tr("ПК уже чекає на підтвердження іншого телефона"));
         }
-        *slot = Some(Pending { id, ticket: ticket.clone(), ip, name: name.clone(), decision: watch::channel(None).0 });
+        *slot = Some(Pending { id, ticket: ticket.clone(), ip, name, code: code.clone(), decision: watch::channel(None).0 });
     }
     let app = ctx.app.clone();
     tauri::async_runtime::spawn(async move {
@@ -533,7 +547,7 @@ async fn pair(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo<SocketAddr>
         }
     });
     attention(&ctx.app);
-    let _ = ctx.app.emit("pair-request", json!({ "id": id, "name": name, "code": code }));
+    show_pairing(&ctx.app);
     Json(json!({ "data": { "ticket": ticket, "code": code } })).into_response()
 }
 

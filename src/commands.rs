@@ -186,7 +186,7 @@ pub(crate) fn party_add(app: &AppHandle, track: Value) -> Result<(), String> {
     if queue_add(app.clone(), app.state(), vec![track], false).added == 0 {
         return Err(tr("Черга заповнена").into());
     }
-    let _ = app.emit_to("main", "party-added", title);
+    page::notice(app, "party-added", title);
     Ok(())
 }
 

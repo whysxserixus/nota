@@ -60,6 +60,7 @@ nota/
 │   ├── engine.rs            # Engine bridge: RPC to the YouTube Music page, its callbacks, reload watchdog, sleep
 │   ├── commands.rs          # UI commands and remote_invoke (the same commands from the phone)
 │   ├── windows.rs           # Windows, monitors, tray, global hotkeys
+│   ├── page.rs              # Unloads the main window's page while it stays hidden
 │   ├── playback.rs          # Queue: order, shuffle, repeat, radio
 │   ├── inject.js            # Engine script inside music.youtube.com: player control, end of track, Web Audio
 │   ├── engine_api.js        # YouTube Music internal API → plain track/album/playlist/artist objects
@@ -86,6 +87,7 @@ nota/
 │   ├── now.js               #   track stats, lyrics, Now playing, frame loop
 │   ├── controls.js          #   search, player buttons, remote and pairing dialogs
 │   ├── settings.js          #   settings, party, privacy, Last.fm
+│   ├── rest.js              #   restores the place after the page was unloaded
 │   ├── app.js               #   progress/volume, shortcuts, Rust events, startup
 │   ├── app.css, tokens.css  # Material 3 Expressive styles and tokens
 │   ├── theme.js             # Dynamic color from the cover art
@@ -108,7 +110,7 @@ nota/
 - **End of track.** The site's gapless prefetch makes the reported duration grow, so Nota takes the real duration from the seekable range, capped by the video length. A track that does not start within 12 s (ads not counted) is treated as unavailable.
 - **Audio instead of music videos.** Before playing, Nota checks the video type. A music video is replaced with its song counterpart or, failing that, with a matching song from search (same title and artist, not much longer than the video).
 - **Audio only.** The desktop engine disables the video track; volume, crossfade, levelling and EQ run on Web Audio inside the engine page.
-- **Light in the background.** Hiding a window to the tray also hides its page, so the interface draws nothing there. The hidden engine page skips covers, fonts and telemetry (never audio, play history, sign-in checks or ads). After 15 minutes on pause with every window hidden, the engine page is unloaded; playing anything, a data request, the phone remote or opening Nota loads it again and continues from the same spot, and media keys keep working meanwhile.
+- **Light in the background.** Hiding a window to the tray also hides its page, so the interface draws nothing there. After 5 minutes in the tray the main window's page is unloaded, and showing the window brings it back in the same place. The hidden engine page skips covers, fonts and telemetry (never audio, play history, sign-in checks or ads). After 15 minutes on pause with every window hidden, the engine page is unloaded; playing anything, a data request, the phone remote or opening Nota loads it again and continues from the same spot, and media keys keep working meanwhile.
 - **Android.** The same `engine_api.js` and `inject.js` run in GeckoView (the Firefox engine), because Google does not allow signing in from the Android WebView.
 
 </details>

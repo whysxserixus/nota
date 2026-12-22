@@ -158,11 +158,11 @@ pub(crate) fn engine_state(app: AppHandle, shared: State<'_, Shared>, state: Eng
         Step::Next | Step::Skip | Step::Failed if listen::guest_hold(&app, !matches!(step, Step::Next)) => {}
         Step::Next => advance(&app, true),
         Step::Skip => {
-            let _ = app.emit("playback-error", "skip");
+            page::notice(&app, "playback-error", "skip");
             advance(&app, true);
         }
         Step::Failed => {
-            let _ = app.emit("playback-error", "failed");
+            page::notice(&app, "playback-error", "failed");
             stop_playback(&app);
         }
         Step::None => emit_player(&app),

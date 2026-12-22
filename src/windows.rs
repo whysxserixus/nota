@@ -32,6 +32,8 @@ const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreen
 --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
 --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --enable-blink-features=AudioVideoTracks";
 pub(crate) const MINIMIZED_ARG: &str = "--minimized";
+/// Тло вікна, поки сторінка вантажиться: `--surface` стандартної теми з `ui/tokens.css`, а не біле.
+const MAIN_BACKGROUND: tauri::window::Color = tauri::window::Color(13, 11, 17, 255);
 const MAIN_SIZE: placement::Sizes = placement::Sizes { default: (1240.0, 800.0), min: (400.0, 560.0), frame: (0.0, 0.0) };
 
 #[tauri::command]
@@ -123,6 +125,9 @@ pub(crate) fn show_window(window: &WebviewWindow) {
 pub(crate) fn hide_window(window: &WebviewWindow) {
     set_page_shown(window, false);
     let _ = window.hide();
+    if window.label() == "main" {
+        page::rest_later(window.app_handle());
+    }
 }
 
 /// `Webview::hide` – це `controller.SetIsVisible(false)`: сторінка отримує `document.hidden`,
@@ -134,6 +139,7 @@ fn set_page_shown(window: &WebviewWindow, shown: bool) {
     #[cfg(windows)]
     memory_level(window, !shown);
     if shown && window.label() == "main" {
+        page::wake(window.app_handle());
         wake_engine(window.app_handle());
     }
 }
@@ -302,6 +308,7 @@ pub(crate) fn build_main_window(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .decorations(false)
         .theme(Some(tauri::Theme::Dark))
+        .background_color(MAIN_BACKGROUND)
         .additional_browser_args(BROWSER_ARGS)
         .build()?;
     let shared = app.state::<Shared>();

@@ -18,11 +18,26 @@ function cachedRadio(videoId) {
           throw error;
         }),
     );
+  } else {
+    radioCache.get(videoId).then((tracks) => pageData.set(pageKey("yt", { method: "radio", args: [videoId] }), { tracks }), () => {});
   }
   return radioCache.get(videoId);
 }
 
-function navigate(route, { push = true, replace = false } = {}) {
+// Випадковий порядок, який можна повторити: з тим самим `pageSeed` відновлена сторінка складеться так само.
+let pageSeed = 0;
+function arranged(items) {
+  const weight = (item, i) => {
+    let hash = pageSeed;
+    for (const char of item.videoId || item.browseId || item.title || String(i)) hash = Math.imul(hash ^ char.codePointAt(0), 16777619);
+    hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b);
+    hash = Math.imul(hash ^ (hash >>> 13), 0xc2b2ae35);
+    return (hash ^ (hash >>> 16)) >>> 0;
+  };
+  return items.map((item, i) => [weight(item, i), item]).sort((a, b) => a[0] - b[0]).map((pair) => pair[1]);
+}
+
+function navigate(route, { push = true, replace = false, saved } = {}) {
   if (replace && historyIndex >= 0) {
     historyStack[historyIndex] = route;
   } else if (push) {
@@ -37,11 +52,15 @@ function navigate(route, { push = true, replace = false } = {}) {
   }
   markQuick(route);
   closeNow();
-  render(route);
+  return render(route, saved);
 }
 
-async function render(route) {
+/** `saved` – місце з `rest.js`. Повертає true, якщо сторінку показано (а не перебито наступною). */
+async function render(route, saved) {
   const token = ++renderToken;
+  pageData.clear();
+  savedData = saved ? new Map(saved.data) : null;
+  pageSeed = saved ? saved.seed : (Math.random() * 2 ** 32) | 0;
   view.scrollTop = 0;
   view.replaceChildren(loadingBox());
   try {
@@ -50,6 +69,7 @@ async function render(route) {
     view.replaceChildren(...nodes);
     replay(view, "entering");
     markCurrent();
+    return true;
   } catch (error) {
     if (token !== renderToken) return;
     view.replaceChildren(
@@ -68,16 +88,16 @@ const PERSONAL_SEEDS = 3;
 async function personalRadios() {
   let recent;
   try {
-    recent = await invoke("recent_tracks", { limit: 50 });
+    recent = await ask("recent_tracks", { limit: 50 });
   } catch (_) {
     return [];
   }
-  const seeds = shuffled(recent).slice(0, PERSONAL_SEEDS);
+  const seeds = arranged(recent).slice(0, PERSONAL_SEEDS);
   const radios = await Promise.all(
     seeds.map(async (seed) => {
       try {
         const tracks = await cachedRadio(seed.videoId);
-        const items = shuffled(tracks.filter((t) => t.videoId !== seed.videoId && !t.unavailable));
+        const items = arranged(tracks.filter((t) => t.videoId !== seed.videoId && !t.unavailable));
         return items.length >= 4 ? { seed, tracks: items } : null;
       } catch (_) {
         return null;
@@ -92,7 +112,7 @@ const PICKS_PAGES = 3;
 async function quickPicks(siteTracks, radios) {
   const seen = new Set();
   const pool = [...siteTracks, ...radios.flatMap((r) => r.tracks.slice(0, 15))].filter((t) => !t.unavailable && !seen.has(t.videoId) && seen.add(t.videoId));
-  const tracks = shuffled(await withoutRecent(pool)).slice(0, PICKS_PAGE * PICKS_PAGES);
+  const tracks = arranged(await withoutRecent(pool)).slice(0, PICKS_PAGE * PICKS_PAGES);
   if (tracks.length < 6) return null;
   const pages = [];
   for (let i = 0; i < tracks.length; i += PICKS_PAGE) {
@@ -124,7 +144,7 @@ async function fanReleases() {
   } catch (_) {}
   if (!items) {
     try {
-      const stats = await invoke("listening_stats", { days: 30, offsetMinutes: new Date().getTimezoneOffset() });
+      const stats = await ask("listening_stats", { days: 30, offsetMinutes: new Date().getTimezoneOffset() });
       const ids = stats.topArtists.map((a) => a.id).filter(Boolean).slice(0, 8);
       if (!ids.length) return null;
       items = await yt("artistReleases", ids);
@@ -140,7 +160,7 @@ async function fanReleases() {
 async function mixShelf() {
   let seeds;
   try {
-    seeds = await invoke("mix_seeds");
+    seeds = await ask("mix_seeds");
   } catch (_) {
     return null;
   }
@@ -238,8 +258,8 @@ const VIEWS = {
       if (at >= 0) siteSections = siteSections.filter((_, i) => i !== at);
       picks = await quickPicks(siteTracks, radios);
     }
-    siteSections = siteSections.map((s) => (s.items.every((i) => i.type !== "track") ? { ...s, items: shuffled(s.items) } : s));
-    siteSections = [...siteSections.slice(0, 2), ...shuffled(siteSections.slice(2))];
+    siteSections = siteSections.map((s) => (s.items.every((i) => i.type !== "track") ? { ...s, items: arranged(s.items) } : s));
+    siteSections = [...siteSections.slice(0, 2), ...arranged(siteSections.slice(2))];
     const sections = siteSections.map((s) => renderSection(s, { radio: true }));
     const extra = radios.slice(0, 2).map(({ seed, tracks }) => {
       const items = tracks.slice(0, 12);
@@ -329,7 +349,7 @@ const VIEWS = {
 
   async stats(route) {
     const days = route.days ?? 30;
-    const data = await invoke("listening_stats", { days, offsetMinutes: new Date().getTimezoneOffset() });
+    const data = await ask("listening_stats", { days, offsetMinutes: new Date().getTimezoneOffset() });
     const head = [
       h("h1", { text: t("Статистика") }),
       h(
@@ -372,7 +392,7 @@ const VIEWS = {
   async wrapped(route) {
     const period = route.period || "month";
     const { from, to, label } = wrappedBounds(period);
-    const data = await invoke("wrapped", { from, to, offsetMinutes: new Date().getTimezoneOffset() });
+    const data = await ask("wrapped", { from, to, offsetMinutes: new Date().getTimezoneOffset() });
     const head = [
       chips(WRAPPED_PERIODS(), period, (value) => navigate({ name: "wrapped", period: value }, { replace: true })),
     ];
