@@ -628,7 +628,9 @@ html.remote .shell {
   gap: 4px;
   padding: 16px max(24px, var(--page-side) - 8px) 8px max(16px, var(--page-side) - 16px);
 }
+/* Кнопки не стискаються: у тісному рядку поступається текст, повзунок або рядок переноситься. */
 .icon-btn {
+  flex: none;
   position: relative;
   width: 40px;
   height: 40px;
@@ -658,6 +660,7 @@ html.remote .shell {
 .search {
   position: relative;
   flex: 1;
+  min-width: 0;
   max-width: 640px;
   margin: 0 auto 0 8px;
   display: flex;
@@ -1442,6 +1445,9 @@ html.remote .shell {
   height: 22px;
 }
 .text-btn {
+  flex: none;
+  max-width: 100%;
+  white-space: nowrap;
   height: 40px;
   padding: 0 16px;
   border-radius: var(--r-full);
@@ -1525,6 +1531,7 @@ html.remote .shell {
 .queue-head {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   padding: 20px 12px 12px 24px;
@@ -1534,6 +1541,20 @@ html.remote .shell {
   font-size: 22px;
   font-weight: 750;
   font-stretch: 110%;
+}
+.queue-undo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 12px 8px;
+  padding: 0 12px;
+}
+.queue-undo[hidden] {
+  display: none;
+}
+.queue-undo svg {
+  width: 20px;
+  height: 20px;
 }
 .queue-list {
   flex: 1;
@@ -1634,7 +1655,7 @@ html.remote .shell {
   height: calc(var(--bar-h) - var(--gap) * 2);
   margin: var(--gap);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(340px, 1.5fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 1.5fr) minmax(min-content, 1fr);
   align-items: center;
   gap: 24px;
   padding: 0 20px 0 12px;
@@ -1671,6 +1692,7 @@ html.remote .shell {
 }
 .now-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 16px;
 }
@@ -1765,6 +1787,7 @@ html.remote .shell {
   color: var(--on-surface);
 }
 .play-btn {
+  flex: none;
   width: 72px;
   height: 48px;
   margin: 0 4px;
@@ -1911,7 +1934,12 @@ html.remote .shell {
   justify-content: flex-end;
   gap: 4px;
 }
+.pb-right .volume {
+  flex: 0 1 112px;
+  min-width: 48px;
+}
 .vol-icon {
+  flex: none;
   margin-left: 8px;
   color: var(--on-surface-variant);
 }
@@ -2018,7 +2046,7 @@ html.remote .shell {
   scrollbar-width: none;
 }
 .now-cover {
-  width: min(100%, max(140px, calc(100dvh - var(--bar-h) - 440px)));
+  width: min(100%, max(var(--cover-min, 140px), calc(100dvh - var(--bar-h) - var(--cover-rest, 480px))));
   aspect-ratio: 1;
   border-radius: var(--r-xxl);
   overflow: hidden;
@@ -2190,6 +2218,38 @@ body:has(#pb-play [data-shown="pause"]) .now-cover {
     margin-top: 12px;
   }
 }
+/* Низьке вікно: першими поступаються статистика, назва й обкладинка, кнопки лишаються цілими. */
+@media (max-height: 900px) and (max-width: 1023px) {
+  .now-stats {
+    display: none;
+  }
+}
+@media (max-width: 1023px) {
+  .now-left {
+    --cover-rest: 544px;
+  }
+}
+@media (max-height: 700px) and (min-width: 600px) {
+  .now-left {
+    --cover-min: 96px;
+    padding-bottom: 12px;
+  }
+  .now-title {
+    margin-top: 12px;
+    font-size: 22px;
+    -webkit-line-clamp: 1;
+  }
+  .now-artist {
+    margin-top: 4px;
+  }
+  .now-actions,
+  .now-volume {
+    margin-top: 10px;
+  }
+  .now-stats {
+    display: none;
+  }
+}
 .now-queue {
   min-height: 0;
   display: flex;
@@ -2201,6 +2261,7 @@ body:has(#pb-play [data-shown="pause"]) .now-cover {
 .now-queue-head {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -2208,6 +2269,10 @@ body:has(#pb-play [data-shown="pause"]) .now-cover {
   font-size: 20px;
   font-weight: 750;
   font-stretch: 110%;
+}
+/* Перенесена під заголовок, кнопка стоїть рівно під ним. */
+.now-queue-head .text-btn {
+  margin-left: -16px;
 }
 .now-queue-head .text-btn,
 .queue-head .text-btn {
@@ -2221,6 +2286,7 @@ body:has(#pb-play [data-shown="pause"]) .now-cover {
 }
 
 .lyric-offset {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -2237,6 +2303,8 @@ body:has(#pb-play [data-shown="pause"]) .now-cover {
   font-weight: 700;
 }
 .lyric-offset-value {
+  flex: none;
+  white-space: nowrap;
   min-width: 52px;
   height: 36px;
   padding: 0 8px;
@@ -2385,7 +2453,7 @@ html.page-hidden .bar-fill::before {
   }
   .now.no-lyrics .now-cover {
     grid-row: auto;
-    width: min(100%, 42vh);
+    width: min(100%, 42vh, max(96px, 100dvh - var(--bar-h) - var(--nav-h) - 380px));
     margin-bottom: 20px;
   }
 }
@@ -3225,16 +3293,6 @@ html.remote #pb-mini {
   text-align: center;
   animation: toast-in var(--t) var(--spring);
 }
-.toast-action {
-  margin: -6px -8px -6px 12px;
-  padding: 6px 12px;
-  border-radius: var(--r-full);
-  color: var(--primary-container);
-  font-weight: 700;
-}
-.toast-action:hover {
-  background: color-mix(in oklch, var(--primary-container) 12%, transparent);
-}
 @keyframes toast-in {
   from {
     opacity: 0;
@@ -3348,6 +3406,12 @@ html.remote #pb-mini {
 }
 
 @media (max-width: 1279px) {
+  .pb-right .volume {
+    width: 72px;
+  }
+  .pb-right .vol-value {
+    display: none;
+  }
   .queue-panel {
     position: absolute;
     z-index: 25;
@@ -3561,6 +3625,10 @@ html.remote #pb-mini {
   }
   #go-forward {
     display: none;
+  }
+  /* Ті самі кнопки у вузькому вікні ПК: рядок пошуку віддає їм місце. */
+  .topbar {
+    gap: 0;
   }
   .search {
     height: 48px;

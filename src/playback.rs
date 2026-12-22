@@ -152,7 +152,7 @@ pub struct Playback {
     /// Росте, коли чергу замінено цілком: радіо для старої черги й застарілий тост це бачать.
     pub generation: u64,
     previous: Option<Previous>,
-    /// `generation`, для якого показано тост «Повернути».
+    /// `generation`, для якого показано кнопку «Повернути».
     offered: Option<u64>,
     /// Поточний трек увімкнула черга, а не людина: лише такий можна минути через дизлайк.
     auto: bool,
@@ -263,6 +263,11 @@ impl Playback {
         }
         (previous.position, previous.paused) = (position, paused);
         self.offered = Some(self.generation);
+        self.offered
+    }
+
+    /// Номер для `undo`, поки попередня черга ще є.
+    pub fn offered(&self) -> Option<u64> {
         self.offered
     }
 
@@ -697,7 +702,9 @@ mod tests {
         let id = pb.offer_undo(42.0, false).expect("є що повертати");
         // Нова черга встигла піти далі – повертаємо все одно стару.
         assert!(pb.go_next(true));
+        assert_eq!(pb.offered(), Some(id));
         assert_eq!(pb.undo(id), Some(Undone::Load { position: 42.0, paused: false }));
+        assert_eq!(pb.offered(), None);
         assert_eq!((ids(&pb), current(&pb)), (vec!["a", "b", "c"], "b"));
         assert!(pb.go_previous());
         assert_eq!(current(&pb), "a");

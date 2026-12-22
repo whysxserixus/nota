@@ -752,8 +752,11 @@ pub(crate) async fn local_play(app: AppHandle, query: String, id: Option<String>
     let start = id.and_then(|id| hits.iter().position(|t| t.video_id == id)).unwrap_or(0);
     let skip = start.min(hits.len().saturating_sub(playback::QUEUE_LIMIT));
     hits.drain(..skip);
+    let shared = app.state::<Shared>();
+    let before = undo_place(&app);
     listen::leave_guest(&app);
-    if app.state::<Shared>().playback.locked().replace(hits, start - skip) {
+    if shared.playback.locked().replace(hits, start - skip) {
+        offer_undo(&shared, before);
         load_current(&app);
     }
     Ok(())

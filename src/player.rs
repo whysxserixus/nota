@@ -132,6 +132,7 @@ pub(crate) fn emit_queue(app: &AppHandle) {
         (shared.queue_sent.swap(pb.revision, Ordering::Relaxed) != pb.revision).then(|| QueueView {
             tracks: pb.queue.clone(),
             index: pb.index,
+            undo: pb.offered(),
         })
     };
     if let Some(view) = view {
@@ -262,12 +263,11 @@ pub(crate) fn undo_place(app: &AppHandle) -> Option<(f64, bool)> {
     (!listen::is_guest(app)).then(|| place(&shared, &now_playing(&shared)))
 }
 
-/// Чергу щойно замінили: якщо є що повертати, інтерфейс показує тост «Повернути».
-pub(crate) fn offer_undo(app: &AppHandle, place: Option<(f64, bool)>, cleared: bool) {
-    let Some((position, paused)) = place else { return };
-    let id = app.state::<Shared>().playback.locked().offer_undo(position, paused);
-    if let Some(id) = id {
-        page::notice(app, "queue-replaced", serde_json::json!({ "id": id, "cleared": cleared }));
+/// Чергу щойно замінили: запам'ятовує, де грала попередня. Кнопку «Повернути» інтерфейс малює з `QueueView.undo`,
+/// тож кликати до `emit_queue`.
+pub(crate) fn offer_undo(shared: &Shared, place: Option<(f64, bool)>) {
+    if let Some((position, paused)) = place {
+        shared.playback.locked().offer_undo(position, paused);
     }
 }
 

@@ -129,6 +129,8 @@ struct NowPlaying {
 struct QueueView {
     tracks: Vec<Track>,
     index: Option<usize>,
+    /// Номер для `queue_undo`; `None` – попередньої черги нема.
+    undo: Option<u64>,
 }
 
 #[derive(Serialize)]

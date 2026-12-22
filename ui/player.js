@@ -259,14 +259,12 @@ async function saveQueue() {
 $("queue-save").addEventListener("click", saveQueue);
 $("now-queue-save").addEventListener("click", saveQueue);
 
-listen("queue-replaced", ({ payload }) =>
-  toast(payload.cleared ? t("Чергу очищено") : t("Чергу замінено"), {
-    label: t("Повернути"),
-    run: () => invoke("queue_undo", { id: payload.id }).catch((error) => toast(String(error))),
-  }),
-);
+for (const button of document.querySelectorAll(".queue-undo")) {
+  button.addEventListener("click", () => invoke("queue_undo", { id: queue.undo }).catch((error) => toast(String(error))));
+}
 
 function renderQueue() {
+  for (const button of document.querySelectorAll(".queue-undo")) button.hidden = (queue.undo ?? null) === null;
   const targets = [];
   if (!$("queue-panel").hidden) targets.push($("queue-list"));
   if (!$("now").hidden) targets.push($("now-queue-list"));

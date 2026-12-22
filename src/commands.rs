@@ -117,20 +117,21 @@ pub(crate) fn play_tracks(app: AppHandle, shared: State<'_, Shared>, tracks: Vec
     // Радіо буває лише від треку YouTube Music.
     if !radio || tracks.get(start).is_some_and(Track::is_spotify) {
         if shared.playback.locked().replace(tracks, start) {
+            offer_undo(&shared, before);
             load_current(&app);
-            offer_undo(&app, before, false);
         }
         return;
     }
     let Some(seed) = tracks.into_iter().nth(start) else { return };
     let seed_id = seed.video_id.clone();
-    if shared.playback.locked().seed_radio(seed) {
+    let load = shared.playback.locked().seed_radio(seed);
+    offer_undo(&shared, before);
+    if load {
         load_current(&app);
     } else {
         emit_queue(&app);
         emit_player(&app);
     }
-    offer_undo(&app, before, false);
     let generation = shared.playback.locked().generation;
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -339,12 +340,12 @@ pub(crate) async fn recent_ids(app: AppHandle, hours: u32) -> Result<Vec<String>
 pub(crate) fn queue_clear(app: AppHandle, shared: State<'_, Shared>) {
     let before = undo_place(&app);
     shared.playback.locked().keep_only_current();
+    offer_undo(&shared, before);
     emit_queue(&app);
     emit_player(&app);
-    offer_undo(&app, before, true);
 }
 
-/// «Повернути» з тоста: попередня черга, трек і позиція. `id` – з події `queue-replaced`.
+/// «Повернути попередню чергу»: черга, трек і позиція. `id` – поле `undo` черги.
 #[tauri::command]
 pub(crate) fn queue_undo(app: AppHandle, shared: State<'_, Shared>, id: u64) -> Result<(), String> {
     let undone = shared.playback.locked().undo(id).ok_or(tr("Цю чергу вже не повернути"))?;
@@ -369,6 +370,7 @@ pub(crate) fn get_snapshot(shared: State<'_, Shared>) -> Snapshot {
         QueueView {
             tracks: pb.queue.clone(),
             index: pb.index,
+            undo: pb.offered(),
         }
     };
     Snapshot {
@@ -536,8 +538,8 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
             listen::leave_guest(app);
             if app.state::<Shared>().playback.locked().replace(tracks, start) {
                 app.state::<Shared>().resume.locked().take();
+                offer_undo(&app.state::<Shared>(), before);
                 load_track(app, Some((position, false)));
-                offer_undo(app, before, false);
             }
             Ok(Value::Null)
         }
