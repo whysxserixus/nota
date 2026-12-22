@@ -73,6 +73,10 @@ async function pickMonitor(id, mini, view) {
 $("mini-hides-main").addEventListener("change", (event) => {
   invoke("mini_hides_main_set", { on: event.target.checked }).catch((error) => toast(String(error)));
 });
+$("cover-motion").addEventListener("change", (event) => {
+  setCoverMotion(event.target.checked);
+  invoke("cover_motion_set", { on: event.target.checked }).catch((error) => toast(String(error)));
+});
 const LANGUAGES = () => [
   ["", t("Як у системі")],
   ["uk", "Українська"],
@@ -183,6 +187,11 @@ async function loadSettings() {
   try {
     renderResume(await invoke("resume_get"));
   } catch (_) {}
+  try {
+    $("cover-motion").checked = await invoke("cover_motion_get");
+  } catch (_) {
+    $("cover-motion").closest(".switch-row").hidden = true;
+  }
   await loadSync();
   try {
     renderMonitors(await invoke("monitors_get"));

@@ -146,6 +146,7 @@ function applyPlayer(next) {
     markCurrent();
     loadStats();
   }
+  syncMotion();
   frame();
 }
 

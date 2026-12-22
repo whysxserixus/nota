@@ -137,7 +137,7 @@
       <button id="now-fullscreen" class="icon-btn now-fullscreen" title="Текст на весь екран (F11)" aria-label="На весь екран" data-i18n-aria-label><span data-icon="fullscreen"></span></button>
       <div class="now-body">
         <div class="now-left">
-          <div class="now-cover"><img id="now-cover" alt="" hidden /></div>
+          <div class="now-cover"><div id="now-stage" class="now-stage"><img id="now-cover" alt="" hidden /><i class="now-light"></i></div></div>
           <div id="now-title" class="now-title"></div>
           <div id="now-artist" class="now-artist"></div>
           <div id="now-controls" class="now-controls"></div>
@@ -306,6 +306,10 @@
         <label class="switch-row">
           <span><span data-i18n>Ховати головне вікно, коли відкрито міні-плеєр</span><small data-i18n>Після закриття міні-плеєра Nota повернеться</small></span>
           <input id="mini-hides-main" class="switch" type="checkbox" role="switch" />
+        </label>
+        <label class="switch-row">
+          <span><span data-i18n>Жива обкладинка</span><small data-i18n>На екрані «Зараз грає» обкладинка повільно рухається й ловить світло. Це анімація самої обкладинки, а не кліп артиста. Не діє, якщо у Windows вимкнено анімацію</small></span>
+          <input id="cover-motion" class="switch" type="checkbox" role="switch" />
         </label>
         <div class="switch-row">
           <span><span data-i18n>Оновлення Nota</span><small id="update-status"></small></span>

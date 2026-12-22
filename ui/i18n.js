@@ -346,6 +346,11 @@
     "Як Nota": ["Same as Nota", "Как Nota"],
     "Ховати головне вікно, коли відкрито міні-плеєр": ["Hide the main window while the mini player is open", "Скрывать главное окно, когда открыт мини-плеер"],
     "Після закриття міні-плеєра Nota повернеться": ["Nota comes back when you close the mini player", "После закрытия мини-плеера Nota вернётся"],
+    "Жива обкладинка": ["Animated cover", "Живая обложка"],
+    "На екрані «Зараз грає» обкладинка повільно рухається й ловить світло. Це анімація самої обкладинки, а не кліп артиста. Не діє, якщо у Windows вимкнено анімацію": [
+      "On the Now playing screen the cover slowly moves and catches the light. This animates the cover itself, it is not a clip from the artist. Has no effect when animations are turned off in Windows",
+      "На экране «Сейчас играет» обложка медленно движется и ловит свет. Это анимация самой обложки, а не клип артиста. Не действует, если в Windows отключена анимация",
+    ],
     "Мова": ["Language", "Язык"],
     "Інтерфейс, трей і повідомлення": ["Interface, tray and messages", "Интерфейс, трей и сообщения"],
 

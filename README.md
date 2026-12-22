@@ -37,6 +37,7 @@ Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The inte
 - **Queue** – play next, add to queue, drag to reorder, shuffle, repeat, save as playlist; radio continues with similar tracks when the queue runs out and skips what you heard in the last few hours.
 - **Home** – YouTube Music shelves and moods, Quick picks, new releases from your most played artists and mixes built from your own history ("Mix of the day", "Discover", "Haven't heard in a while").
 - **Search** – songs, artists, albums and playlists; moods and genres while the query is empty; recent searches, not recorded in private mode.
+- **Animated cover** (off by default) – on the Now playing screen the cover slowly moves and catches the light. It animates the still cover, it is not an artist clip: YouTube Music does not provide those.
 - **Library** – playlists, liked songs, albums, artists, subscriptions, history; like / dislike, add to playlist, save albums and playlists.
 - **Local files** (PC) – add folders with MP3, M4A/AAC, FLAC, OGG/Opus and WAV; they are played by the same queue, mixed with YouTube Music tracks, with the same equalizer, effects, volume and lyrics (text from the tags or an `.lrc` next to the file first, then LRCLIB).
 - **Mini player** on top of other windows, **global hotkeys**, media keys, ⏮ ⏯ ⏭ buttons and track progress on the Windows taskbar icon.
@@ -224,6 +225,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
   "mini_always_on_top": true,
   "mini_monitor": "same",
   "mini_hides_main": false,
+  "cover_motion": false,
   "user_agent": "",
   "hotkeys": {
     "play_pause": "Ctrl+Alt+P",
@@ -260,6 +262,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 | `mini_always_on_top` | Keep the mini player above other windows. |
 | `mini_monitor` | Monitor for the mini player: `same` – the one with the main window (or where it was last, if hidden), `""` – where the mini player was last, or a monitor name like `\\.\DISPLAY2`. |
 | `mini_hides_main` | Hide the main window while the mini player is open; it comes back when the mini player closes. |
+| `cover_motion` | Animate the cover on the Now playing screen (30 fps, only while it is visible and playing; has no effect when Windows animations are off). |
 | `user_agent` | Custom User-Agent for the YouTube Music window – a fallback if Google refuses the sign-in, e.g. a regular Firefox User-Agent. |
 | `hotkeys` | Global hotkeys; an empty string disables one. |
 | `remote_port` | Phone remote port; `0` disables the remote. |
