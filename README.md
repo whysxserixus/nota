@@ -41,6 +41,7 @@ Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The inte
 - **Mini player** on top of other windows, **global hotkeys**, media keys, ⏮ ⏯ ⏭ buttons and track progress on the Windows taskbar icon.
 - **Built-in updates**: Nota checks GitHub Releases at startup and every 6 hours, and installs a new version with one click (it downloads the release, replaces `Nota.exe` and restarts; a `Nota-mobile.apk` next to it is updated too).
 - **Sound** – natural (cubic) volume curve, crossfade, volume levelling and an equalizer.
+- **Sleep timer** – pause after a set time or at the end of the track, with a fade; also from the phone remote.
 - **Discord Rich Presence** with an optional current lyric line; **Last.fm** "now playing" and scrobbling; **private mode** turns both off.
 - **Local stats and Wrapped** – minutes, plays, top artists and tracks, monthly / yearly summaries with a shareable story image.
 - **Phone remote** in the browser and **party mode** – guests on the same Wi-Fi add tracks to the queue by scanning a QR code.
@@ -62,6 +63,7 @@ nota/
 │   ├── windows.rs           # Windows, monitors, tray, global hotkeys
 │   ├── page.rs              # Unloads the main window's page while it stays hidden
 │   ├── playback.rs          # Queue: order, shuffle, repeat, radio
+│   ├── timer.rs             # Sleep timer
 │   ├── inject.js            # Engine script inside music.youtube.com: player control, end of track, Web Audio
 │   ├── engine_api.js        # YouTube Music internal API → plain track/album/playlist/artist objects
 │   ├── lyrics.rs            # Lyrics sources (BetterLyrics, YouTube Music, LRCLIB) and parsing
@@ -87,6 +89,7 @@ nota/
 │   ├── now.js               #   track stats, lyrics, Now playing, frame loop
 │   ├── controls.js          #   search, player buttons, remote and pairing dialogs
 │   ├── settings.js          #   settings, party, privacy, Last.fm
+│   ├── sleep.js             #   sleep timer dialog
 │   ├── rest.js              #   restores the place after the page was unloaded
 │   ├── app.js               #   progress/volume, shortcuts, Rust events, startup
 │   ├── app.css, tokens.css  # Material 3 Expressive styles and tokens

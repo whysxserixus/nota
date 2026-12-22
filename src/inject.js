@@ -192,7 +192,24 @@
       if (done) done();
     }, 16);
   };
+  // Таймер сну: довге стишення, потім пауза. Стан лишається «грає», бо звук ще чути; пауза, відтворення
+  // чи нове стишення просто займають той самий `ramp`. 0 – передумали: гучність повертається.
+  let dozing = false;
+  const doze = (p, ms) => {
+    if (!ms) {
+      if (dozing && !fadingOut) ramp(fade, 1, 300);
+      dozing = false;
+      return;
+    }
+    dozing = true;
+    ramp(fade, 0, ms, () => {
+      dozing = false;
+      p.pauseVideo();
+      setFade(1);
+    });
+  };
   const pauseSoftly = (p) => {
+    dozing = false;
     fadingOut = true;
     tick(true);
     ramp(fade, 0, 250, () => {
@@ -204,6 +221,7 @@
     });
   };
   const playSoftly = (p) => {
+    dozing = false;
     fadingOut = false;
     setFade(0);
     p.playVideo();
@@ -212,8 +230,11 @@
   };
 
   let crossfade = 0;
+  // Таймер сну «в кінці треку»: стільки секунд наприкінці звук стихає.
+  let sleepTail = 0;
   const edgeFade = () => {
-    if (!crossfade || fadeTimer || fadingOut) return;
+    const tail = Math.max(crossfade, sleepTail);
+    if (!tail || fadeTimer || fadingOut) return;
     const p = player();
     if (!p) return;
     try {
@@ -225,16 +246,19 @@
       const position = number(p.getCurrentTime());
       const duration = trackDuration(p);
       const head = Math.min(crossfade, 2);
-      let level = Math.min(1, position / head);
-      if (duration) level = Math.min(level, (duration - position) / crossfade);
+      let level = head ? Math.min(1, position / head) : 1;
+      if (duration) level = Math.min(level, (duration - position) / tail);
       level = Math.max(0, level);
       if (Math.abs(level - fade) > 0.01) setFade(level);
     } catch (_) {}
   };
   setInterval(edgeFade, 100);
+  const steady = () => {
+    if (!crossfade && !sleepTail && fade !== 1 && !fadeTimer) setFade(1);
+  };
   const setCrossfade = (value) => {
     crossfade = Math.max(0, Math.min(12, Number(value) || 0));
-    if (!crossfade && fade !== 1 && !fadeTimer) setFade(1);
+    steady();
   };
 
   const siteQuiet = () => {
@@ -633,6 +657,13 @@
           break;
         case "crossfade":
           setCrossfade(value);
+          break;
+        case "doze":
+          doze(p, Number(value) || 0);
+          break;
+        case "sleep-tail":
+          sleepTail = Number(value) || 0;
+          steady();
           break;
         case "compressor":
         case "normalize":

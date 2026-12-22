@@ -28,6 +28,7 @@
     { icon: "chart", title: t("Статистика"), keys: "stats статистика", run: () => navigate({ name: "stats" }) },
     { icon: "fullscreen", title: t("Зараз грає"), keys: "now зараз грає", when: () => player.track, run: () => (isOpen($("now")) ? closeNow() : openNow()) },
     { icon: "phone", title: t("Міні-плеєр"), keys: "mini міні", run: () => invoke("toggle_mini_player").catch(() => {}) },
+    { icon: "sleep", title: t("Таймер сну"), keys: "sleep timer сон таймер", run: () => openSleep() },
     { icon: "settings", title: t("Налаштування"), keys: "settings налаштування", run: settings },
   ];
 

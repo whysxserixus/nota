@@ -14,6 +14,8 @@ fn main() {
             "crossfade_set",
             "queue_clear",
             "queue_undo",
+            "sleep_get",
+            "sleep_set",
             "control",
             "get_snapshot",
             "open_login",

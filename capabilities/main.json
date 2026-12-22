@@ -23,6 +23,8 @@
     "allow-crossfade-set",
     "allow-queue-clear",
     "allow-queue-undo",
+    "allow-sleep-get",
+    "allow-sleep-set",
     "allow-control",
     "allow-get-snapshot",
     "allow-open-login",

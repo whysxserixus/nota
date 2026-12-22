@@ -260,6 +260,7 @@ fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Trac
         engine_cmd(app, "normalize", &Value::from(shared.config.locked().normalize));
         sound::push(app, &shared.config.locked());
         engine_cmd(app, "crossfade", &Value::from(shared.config.locked().crossfade));
+        timer::push(app);
         engine_cmd(app, "lang", &Value::from(i18n::current()));
         let mut load = serde_json::json!({ "id": track.video_id, "title": track.title, "duration": track.duration });
         if let Some((start, paused)) = from {
@@ -514,6 +515,20 @@ pub(crate) fn resume_session(app: &AppHandle, play: bool) -> bool {
         None => {}
     }
     true
+}
+
+/// Вантажить поточний трек з потрібного місця, за потреби на паузі: тоді він чекає в `Resume`, як після запуску.
+pub(crate) fn load_at(app: &AppHandle, start: f64, paused: bool) {
+    let shared = app.state::<Shared>();
+    let current = {
+        let mut pb = shared.playback.locked();
+        pb.started = false;
+        pb.loading = false;
+        pb.current().map(|t| t.video_id.clone())
+    };
+    *shared.resume.locked() = current.map(|video_id| Resume { video_id, start, paused, sent: false });
+    resume_session(app, false);
+    emit_player(app);
 }
 
 pub(crate) fn save_session(app: &AppHandle, force: bool) {

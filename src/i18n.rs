@@ -172,6 +172,7 @@ const DICT: &[(&str, [&str; 2])] = &[
     ("У кімнаті вже забагато слухачів", ["The room already has too many listeners", "В комнате уже слишком много слушателей"]),
     ("Хост завершив «Слухати разом»", ["The host ended Listen along", "Хост завершил «Слушать вместе»"]),
     ("Хост не повертається – виходжу з «Слухати разом»", ["The host isn't coming back – leaving Listen along", "Хост не возвращается – выхожу из «Слушать вместе»"]),
+    ("Таймер сну – від 1 до {max} хвилин", ["The sleep timer takes 1 to {max} minutes", "Таймер сна – от 1 до {max} минут"]),
     ("Цю чергу вже не повернути", ["This queue can no longer be restored", "Эту очередь уже не вернуть"]),
     ("Кімнату вже створюю…", ["Already creating a room…", "Комнату уже создаю…"]),
 ];

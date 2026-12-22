@@ -348,10 +348,7 @@ pub(crate) fn queue_undo(app: AppHandle, shared: State<'_, Shared>, id: u64) -> 
     emit_queue(&app);
     match undone {
         playback::Undone::SameTrack => emit_player(&app),
-        playback::Undone::Load { position, paused } => {
-            shared.resume.locked().take();
-            load_track(&app, Some((position, paused)));
-        }
+        playback::Undone::Load { position, paused } => load_at(&app, position, paused),
     }
     Ok(())
 }
@@ -475,6 +472,8 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
             Ok(Value::Null)
         }
         "queue_undo" => queue_undo(app.clone(), app.state(), arg(&args, "id")?).map(|_| Value::Null),
+        "sleep_get" => serde_json::to_value(timer::sleep_get()).map_err(|err| err.to_string()),
+        "sleep_set" => serde_json::to_value(timer::sleep_set(app.clone(), arg(&args, "minutes")?, arg(&args, "track")?)?).map_err(|err| err.to_string()),
         "control" => {
             do_control(app, &arg::<String>(&args, "action")?, arg(&args, "value")?);
             Ok(Value::Null)

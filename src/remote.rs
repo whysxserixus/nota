@@ -31,7 +31,7 @@ use crate::Locked;
 use tauri::{AppHandle, Emitter, Listener, Manager};
 use tokio::sync::{broadcast, watch};
 
-const EVENTS: [&str; 7] = ["player-state", "queue", "lyrics", "account", "language", "playback-error", "queue-replaced"];
+const EVENTS: [&str; 8] = ["player-state", "queue", "lyrics", "account", "language", "playback-error", "queue-replaced", "sleep-timer"];
 const DISCOVER: &[u8] = b"NOTA?";
 const PAIR_WAIT: Duration = Duration::from_secs(60);
 const PAIR_GAP: Duration = Duration::from_secs(10);

@@ -20,6 +20,7 @@ mod session;
 mod sound;
 mod stats;
 mod sync;
+mod timer;
 mod update;
 mod windows;
 #[cfg(windows)]
@@ -36,7 +37,7 @@ use std::{
     collections::HashMap,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Mutex, MutexGuard,
+        LazyLock, Mutex, MutexGuard,
     },
     time::{Duration, Instant},
 };
@@ -248,6 +249,8 @@ fn main() {
             crossfade_set,
             queue_clear,
             queue_undo,
+            timer::sleep_get,
+            timer::sleep_set,
             control,
             get_snapshot,
             open_login,
