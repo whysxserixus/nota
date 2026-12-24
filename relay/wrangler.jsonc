@@ -3,7 +3,7 @@
   "name": "nota-listen",
   "main": "src/index.js",
   "compatibility_date": "2025-09-01",
-  // listen.html імпортується як рядок (сторінка-посадка `GET /listen`).
+  // listen.html is imported as a string (landing page for `GET /listen`).
   "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],
   "workers_dev": true,
   "durable_objects": {
@@ -12,11 +12,11 @@
       { "name": "SYNC", "class_name": "Sync" }
     ]
   },
-  // Безкоштовний план дозволяє лише SQLite-backed Durable Objects.
+  // The free plan allows only SQLite-backed Durable Objects.
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Room"] },
     { "tag": "v2", "new_sqlite_classes": ["Sync"] }
   ],
-  // Без журналів запитів: relay нічого не пише про слухачів.
+  // No request logs: the relay writes nothing about listeners.
   "observability": { "enabled": false }
 }

@@ -23,8 +23,9 @@ function artistLinks(track) {
   return nodes;
 }
 
-// Номер – лише в упорядкованих списках (`numbered`); без нього й місця під нього нема.
-// radio: клік по пісні грає її й мікс від неї (пошук, полиці головної), інакше – весь перелік по черзі.
+// A number only in ordered lists (`numbered`); without it there is no space for it either. radio:
+// clicking a song plays it and a mix based on it (search, shelves of the home page), otherwise the
+// whole list in order.
 function trackRow(track, list, index, { numbered = false, radio = false, play = () => (radio ? playRadio(track) : playTracks(list, index)) } = {}) {
   const artistNodes = artistLinks(track);
   const local = isLocal(track);
@@ -146,7 +147,7 @@ function trackRow(track, list, index, { numbered = false, radio = false, play = 
   return withMenu(row, { item: track, play: radio ? undefined : play });
 }
 
-/** `from` – намалювати лише рядки від цього номера (список доростає). */
+/** `from` – draw only the rows from this number (the list grows). */
 function trackList(tracks, options, from = 0) {
   return h("div", { class: "tracks" }, rowParts(tracks.length - from, (i) => trackRow(tracks[from + i], tracks, from + i, options)));
 }

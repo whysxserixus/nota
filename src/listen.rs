@@ -1,6 +1,7 @@
-//! «Слухати разом»: хост публікує, що грає, у кімнату на relay (Cloudflare Worker, тека `relay/`),
-//! гості з Nota повторюють це власним плеєром: у тому самому сервісі – той самий трек, в іншому – певний збіг за назвою,
-//! артистом і тривалістю (`room_track`, `import::same_song`). Звук ніколи не передаємо. Протокол – `relay/README.md`.
+//! "Listen along": the host publishes what is playing to a room on the relay (a Cloudflare Worker, folder
+//! `relay/`), and guests with Nota repeat it with their own player: the same track in the same service, or in
+//! another one a certain match by title, artist and duration (`room_track`, `import::same_song`). Sound is
+//! never transmitted. The protocol is in `relay/README.md`.
 
 use crate::choices::Choices;
 use crate::*;
@@ -9,35 +10,41 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::header::AUTHORIZATION, Message};
 
-/// Вбудований relay; `listen_relay` у config.json – лише перевизначення.
+/// Built-in relay; `listen_relay` in config.json is only an override.
 pub(crate) const DEFAULT_RELAY: &str = "https://nota-listen.notaplayer.workers.dev";
-/// Сторінка-посадка, яку віддає сам relay (`GET /listen`): відкриває Nota або веде на завантаження. Код – у fragment, на сервер він не йде.
+/// Landing page served by the relay itself (`GET /listen`): opens Nota or leads to the download. The code is
+/// in the fragment, it does not go to the server.
 pub(crate) const LANDING: &str = "https://nota-listen.notaplayer.workers.dev/listen#";
-/// Хост шле стан при кожній зміні, а це – страховка від дрейфу. Частіше не варто: кожне повідомлення
-/// будить Durable Object, і безкоштовного ліміту тривалості вистачало б лише на одну кімнату.
+/// The host sends the state on every change, and this is insurance against drift. It should not be
+/// more frequent: every message wakes the Durable Object, and the free duration limit would then
+/// suffice for just one room.
 const HEARTBEAT: Duration = Duration::from_secs(30);
 const KEEPALIVE: Duration = Duration::from_secs(25);
 const TICK: Duration = Duration::from_secs(1);
 const SEEK_AFTER_MS: i64 = 2000;
 const REPUBLISH_AFTER_MS: i64 = 1500;
-/// Від хоста нічого довше за два heartbeat – вважаємо, що він пропав.
+/// Nothing from the host for longer than two heartbeats – consider it gone.
 const HOST_SILENT: Duration = Duration::from_secs(75);
 const HOST_GONE: Duration = Duration::from_secs(180);
 const COOLDOWN: Duration = Duration::from_secs(3);
-/// Автокімната закривається після стількох хвилин без музики, щоб не тримати relay.
+/// An automatic room closes after this many minutes without music, so as not to hold the
+/// relay.
 const AUTO_IDLE: Duration = Duration::from_secs(10 * 60);
-/// Relay не створив автокімнату: паузи перед наступними спробами, далі – остання з них.
+/// The relay did not create an automatic room: pauses before the next attempts, after that
+/// the last of them.
 const AUTO_RETRY: [Duration; 5] = [Duration::from_secs(10), Duration::from_secs(30), Duration::from_secs(60), Duration::from_secs(120), Duration::from_secs(300)];
-/// Ручне «Завершити» призупиняє автокімнату до нового сеансу: тиша не коротша за це, а потім знову грає.
+/// A manual "End" suspends the automatic room until a new session: silence no shorter than this, then
+/// playing again.
 const AUTO_SESSION_GAP: Duration = Duration::from_secs(2 * 60);
 const BACKOFF_MAX: u64 = 30;
 const MATCHES_LIMIT: usize = 500;
 const RETRY: Duration = Duration::from_secs(20);
-/// Скільки пам'ятаємо, що пісні тут нема або що id не грає.
+/// How long we remember that a song is not here or that an id does not play.
 const NOTHING_FOR: Duration = Duration::from_secs(600);
-/// Скільки відповідників пробуємо, коли попередні не заграли.
+/// How many matches are tried when the previous ones did not play.
 const TRIES: usize = 3;
-/// Версії в різних сервісах різної довжини: перемотка хоста назад повертає нас, лише якщо до нашого кінця ще є що грати.
+/// Versions in different services differ in length: when the host seeks back, we return only if there is
+/// still something to play before our end.
 const REWOUND_MS: i64 = 5000;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -49,44 +56,46 @@ pub(crate) struct RoomState {
     pub cover: String,
     pub position_ms: i64,
     pub playing: bool,
-    /// Час relay (мс від епохи), коли позиція була `position_ms`.
+    /// Relay time (ms since the epoch) when the position was `position_ms`.
     pub sent_at: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Status {
-    /// `off`, `host` або `guest`.
+    /// `off`, `host` or `guest`.
     mode: &'static str,
     url: String,
     listeners: u32,
     connected: bool,
     host_name: String,
-    /// Ім'я, яке хост вписав навмисно (`room_track::Room.name`).
+    /// Name the host entered on purpose (`room_track::Room.name`).
     host_given: String,
     host_online: bool,
-    /// Гість: назва треку хоста, який не вдалося ввімкнути.
+    /// Guest: title of the host's track that could not be started.
     unavailable: String,
-    /// Хост слухає те, чого ця версія Nota ще не знає.
+    /// The host is listening to something this version of Nota does not know yet.
     outdated: bool,
-    /// Гість в іншому сервісі: трек хоста, який саме шукаємо, якого не знайшли або який у нас уже скінчився.
+    /// Guest in another service: the host's track that is being searched for, was not found or has
+    /// already ended here.
     searching: String,
     unmatched: String,
     ended: String,
-    /// Гість: треку хоста, замість якого грає лише схожа версія.
+    /// Guest: the host's track in place of which only a similar version is playing.
     similar: String,
-    /// Гість: грає відповідник, а не той самий id, – його можна відкинути.
+    /// Guest: a match is playing, not the same id – it can be rejected.
     replaced: bool,
-    /// Чому не вдалося навіть пошукати.
+    /// Why even the search failed.
     trouble: String,
-    /// Автокімнату призупинено ручним «Завершити».
+    /// The automatic room is suspended by a manual "End".
     auto_paused: bool,
-    /// Чому в статусі Discord нема «Listen along»; порожньо – кнопка є. Значення – `Button`.
+    /// Why there is no "Listen along" in the Discord status; empty – the button is there.
+    /// The value is a `Button`.
     no_button: &'static str,
 }
 
 impl Status {
-    /// Новий трек хоста: усе, що казали про попередній, застаріло.
+    /// A new track from the host: everything said about the previous one is outdated.
     fn fresh_track(&mut self) {
         for note in [&mut self.unavailable, &mut self.searching, &mut self.unmatched, &mut self.ended, &mut self.similar, &mut self.trouble] {
             note.clear();
@@ -101,7 +110,8 @@ impl Default for Status {
     }
 }
 
-/// Зсув годинника relay відносно нашого. Найточніший – з найкоротшого кола ping/pong.
+/// Offset of the relay clock from ours. The most precise one comes from the shortest
+/// ping/pong round trip.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Clock {
     offset: i64,
@@ -127,7 +137,7 @@ impl Clock {
     }
 }
 
-/// Де зараз хост: позиція в момент `sent_at` плюс скільки минуло, якщо грає.
+/// Where the host is now: the position at `sent_at` plus the time passed, if playing.
 pub(crate) fn host_position_ms(state: &RoomState, server_now: i64) -> i64 {
     let elapsed = if state.playing { (server_now - state.sent_at).max(0) } else { 0 };
     state.position_ms.saturating_add(elapsed).max(0)
@@ -137,7 +147,7 @@ pub(crate) fn needs_seek(local_ms: i64, target_ms: i64) -> bool {
     (local_ms - target_ms).abs() > SEEK_AFTER_MS
 }
 
-/// Чи варто публікувати знову: інший трек, пауза/відтворення або перемотування.
+/// Whether it is worth publishing again: another track, pause/playback or a seek.
 pub(crate) fn changed(last: &RoomState, elapsed_ms: i64, next: &RoomState) -> bool {
     if last.video_id != next.video_id || last.playing != next.playing {
         return true;
@@ -150,7 +160,7 @@ pub(crate) fn valid_code(code: &str) -> bool {
     (22..=64).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Код кімнати з `nota://listen/<код>`, посилання на сторінку-посадку (`…/listen/#<код>`) або голий код.
+/// Room code from `nota://listen/<code>`, a landing page link (`…/listen/#<code>`) or the bare code.
 pub(crate) fn parse_link(text: &str) -> Option<String> {
     let text = text.trim();
     let code = if let Some(rest) = text.strip_prefix("nota://listen/") {
@@ -188,7 +198,8 @@ fn ws_url(relay: &str, code: &str) -> String {
     format!("{base}/rooms/{code}/ws")
 }
 
-/// Ім'я, яке гості бачать у «Слухаю разом з …»: `listen_name` з конфігу або ім'я користувача Windows.
+/// The name guests see in "Listening along with …": `listen_name` from the config or the Windows user
+/// name.
 fn host_name(configured: &str) -> String {
     let name = match configured.trim() {
         "" => std::env::var("USERNAME").unwrap_or_default(),
@@ -223,41 +234,44 @@ struct Guest {
     room: String,
     state: Option<RoomState>,
     clock: Clock,
-    /// Свій сервіс і videoId хоста, з яким уже все вирішено: увімкнули або його нема.
+    /// Our service and the host's videoId for which everything is decided: started or
+    /// absent.
     loaded: Option<(Source, String)>,
-    /// Трек скінчився чи недоступний – чекаємо наступного від хоста.
+    /// The track ended or is unavailable – wait for the next one from the host.
     done: bool,
-    /// Наша версія дограла: її тривалість у мс. Хост може ще перемотати назад.
+    /// Our version has finished: its duration in ms. The host may still seek back.
     ended: Option<i64>,
-    /// Пошук або плеєр не вдався (мережа, квота): до цього часу не повторюємо.
+    /// The search or the player failed (network, quota): do not retry before this time.
     retry_at: Option<Instant>,
-    /// Остання наша команда двигуну: даємо їй час подіяти.
+    /// Our last command to the engine: give it time to take effect.
     acted: Option<Instant>,
     heard: Option<Instant>,
     lost_since: Option<Instant>,
 }
 
-/// Автохост (`listen_auto_host`).
+/// Automatic host (`listen_auto_host`).
 #[derive(Default)]
 struct Auto {
-    /// Користувач сам завершив кімнату – не відкриваємо до нового сеансу слухання (`pause_holds`), перезапуску чи перемикання настройки.
+    /// The user ended the room – do not open one until a new listening session (`pause_holds`), a restart or
+    /// a toggle of the setting.
     suppressed: bool,
-    /// Відколи музика не грає, поки призупинено.
+    /// Since when the music has not been playing, while suspended.
     quiet_since: Option<Instant>,
     retry_at: Option<Instant>,
-    /// Скільки разів поспіль relay не створив автокімнату.
+    /// How many times in a row the relay failed to create an automatic room.
     refused: usize,
-    /// Поточну кімнату відкрито автоматично – її й закриваємо після тиші.
+    /// The current room was opened automatically – it is the one to close after silence.
     room: bool,
     idle_since: Option<Instant>,
 }
 
 struct Matched {
-    /// Найкраще спереду; порожньо – нічого не підійшло.
+    /// Best first; empty – nothing suited.
     found: Vec<import::Found>,
-    /// Шукали наперед, ще без альбому: порожня відповідь тоді не остаточна.
+    /// Searched in advance, still without the album: an empty answer is not final then.
     early: bool,
-    /// Попередні відкинули чи вони не заграли, тож шукали вже без них.
+    /// The previous ones were rejected or did not play, so the search already excluded
+    /// them.
     again: bool,
     at: Instant,
 }
@@ -276,13 +290,14 @@ pub(crate) struct Listen {
     guest: Mutex<Guest>,
     auto: Mutex<Auto>,
     starting: AtomicBool,
-    /// Що ми востаннє сказали про кнопку в Discord: `None` – ще нічого.
+    /// What we last said about the Discord button: `None` – nothing yet.
     button: Mutex<Option<&'static str>>,
-    /// Відповідники треків хоста в нашому сервісі (`room_track::match_key`).
+    /// Matches for the host's tracks in our service (`room_track::match_key`).
     matches: Mutex<HashMap<String, Matched>>,
-    /// Id, які тут не заграли, і коли: в іншій країні чи згодом усе може бути інакше, тож ненадовго.
+    /// Ids that did not play here, and when: in another country or later things may differ, so
+    /// not for long.
     blocked: Mutex<HashMap<String, Instant>>,
-    /// Що саме шукаємо.
+    /// What exactly is being searched for.
     pending: Mutex<std::collections::HashSet<String>>,
 }
 
@@ -290,7 +305,8 @@ fn alive(app: &AppHandle, session: u64) -> bool {
     app.state::<Listen>().session.load(Ordering::Relaxed) == session
 }
 
-/// Статус для UI: `auto_paused` береться з `Auto`, бо він переживає зміну режиму.
+/// Status for the UI: `auto_paused` is taken from `Auto`, because it survives a mode
+/// change.
 fn current(listen: &Listen) -> Status {
     let mut status = listen.status.locked().clone();
     status.auto_paused = listen.auto.locked().suppressed;
@@ -302,7 +318,7 @@ fn emit(app: &AppHandle) {
     let _ = app.emit("listen", &current(&app.state::<Listen>()));
 }
 
-/// Змінює статус, лише якщо сесія ще та сама.
+/// Changes the status only if the session is still the same.
 fn set(app: &AppHandle, session: u64, change: impl FnOnce(&mut Status)) {
     if !alive(app, session) {
         return;
@@ -319,14 +335,15 @@ pub(crate) fn is_guest(app: &AppHandle) -> bool {
     app.state::<Listen>().status.locked().mode == "guest"
 }
 
-/// Посилання на кімнату для кнопки в Discord: хостова своя, а гостева – та сама, коли хост і сам показує її всім.
+/// Room link for the Discord button: the host has its own, a guest has the same one when the host itself
+/// shows it to everyone.
 pub(crate) fn share_url(app: &AppHandle) -> Option<String> {
     let listen = app.state::<Listen>();
     let status = listen.status.locked();
     (status.mode == "host" || status.connected && status.host_online).then(|| status.url.clone()).filter(|url| !url.is_empty())
 }
 
-/// Чи показує хост кімнату всім: `card` – його картка Discord увімкнена.
+/// Whether the host shows the room to everyone: `card` – its Discord card is on.
 fn public(app: &AppHandle) -> bool {
     let shared = app.state::<Shared>();
     let spotify = service::is_spotify(&shared);
@@ -334,19 +351,20 @@ fn public(app: &AppHandle) -> bool {
     !cfg.private_mode && if spotify { cfg.discord_spotify } else { cfg.discord_enabled }
 }
 
-/// Що гості мають знати про кімнату.
+/// What guests should know about the room.
 fn room(app: &AppHandle) -> room_track::Room {
     let name = host_given_name(&app.state::<Shared>().config.locked().listen_name);
     let listeners = app.state::<Listen>().status.locked().listeners;
     room_track::Room { public: public(app), count: listeners + 1, name }
 }
 
-/// Ім'я, вписане навмисно; ім'я користувача Windows сюди не потрапляє: воно буває справжнім, а Discord бачать усі.
+/// A name entered on purpose; the Windows user name does not get here: it may be a real one, and everyone
+/// sees Discord.
 fn host_given_name(configured: &str) -> String {
     configured.trim().chars().take(32).collect()
 }
 
-/// Рядок для картки Discord, поки в кімнаті є компанія; порожньо – слухаємо самі.
+/// Line for the Discord card while there is company in the room; empty – listening alone.
 pub(crate) fn company(app: &AppHandle) -> String {
     let listen = app.state::<Listen>();
     let status = listen.status.locked();
@@ -362,7 +380,7 @@ pub(crate) fn company(app: &AppHandle) -> String {
     }
 }
 
-/// Чому кнопки «Listen along» зараз нема; порожньо – вона є.
+/// Why there is no "Listen along" button now; empty – it is there.
 fn no_button(app: &AppHandle, np: &NowPlaying) -> &'static str {
     let listen = app.state::<Listen>();
     let shared = app.state::<Shared>();
@@ -398,10 +416,12 @@ fn no_button(app: &AppHandle, np: &NowPlaying) -> &'static str {
     }
 }
 
-/// Стежить за кнопкою в статусі Discord: зміну видно в діалозі, а причину – в журналі.
+/// Watches the button in the Discord status: the dialog shows the change, the log shows the
+/// reason.
 pub(crate) fn watch_button(app: &AppHandle, np: &NowPlaying) {
     let listen = app.state::<Listen>();
-    // Між треками музики мить нема, але картка лишається (`discord::HOLD`), і кнопка на ній теж.
+    // There is a moment without music between tracks, but the card stays (`discord::HOLD`),
+    // and so does its button.
     if np.status == "loading" && listen.button.locked().is_some() {
         return;
     }
@@ -418,7 +438,7 @@ pub(crate) fn watch_button(app: &AppHandle, np: &NowPlaying) {
     emit(app);
 }
 
-/// Завершує будь-який режим: хост закриває кімнату, гість виходить.
+/// Ends any mode: the host closes the room, a guest leaves.
 fn stop(app: &AppHandle, pause_guest: bool) {
     let listen = app.state::<Listen>();
     listen.session.fetch_add(1, Ordering::Relaxed);
@@ -447,8 +467,8 @@ fn stop(app: &AppHandle, pause_guest: bool) {
     emit_player(app);
 }
 
-/// Увімкнули інший сервіс. Хост веде далі: гості побачать його нову чергу. Гість лишається в кімнаті й шукає трек
-/// хоста вже тут.
+/// Another service was enabled. The host goes on: guests will see its new queue. A guest stays in the room
+/// and searches for the host's track here.
 pub(crate) fn switched(app: &AppHandle) {
     if !is_guest(app) {
         return;
@@ -466,7 +486,7 @@ pub(crate) fn switched(app: &AppHandle) {
     sync(app);
 }
 
-/// Гість у режимі Spotify, де звуку не буде: виходимо й пропонуємо ту саму кімнату через YouTube Music.
+/// A guest in Spotify mode with no sound to come: leave and offer the same room through YouTube Music.
 pub(crate) fn silent_guest(app: &AppHandle) -> bool {
     let reason = if service::is_spotify(&app.state::<Shared>()) { spotify::mute(app) } else { None };
     let (Some(reason), true) = (reason, is_guest(app)) else { return false };
@@ -481,7 +501,8 @@ fn offer(app: &AppHandle, room: &str, reason: &str) {
     page::notice(app, "listen-offer", serde_json::json!({ "code": room, "reason": reason }));
 }
 
-/// Гість сам увімкнув щось своє – виходимо з режиму, а не перебиваємо його музикою хоста.
+/// The guest started something of their own – leave the mode instead of interrupting it
+/// with the host's music.
 pub(crate) fn leave_guest(app: &AppHandle) {
     if is_guest(app) {
         stop(app, false);
@@ -546,7 +567,8 @@ async fn create_room(app: &AppHandle, auto: bool) -> Result<Status, String> {
         return Err(tr("Сервер «Слухати разом» відповів щось незрозуміле").into());
     }
     let listen = app.state::<Listen>();
-    // Поки кімната створювалась, користувач міг приєднатися до чужої: гість важливіший за автохост.
+    // While the room was being created, the user may have joined someone else's: being a guest
+    // matters more than the automatic host.
     if auto && listen.status.locked().mode != "off" {
         return Err(String::new());
     }
@@ -585,7 +607,7 @@ pub(crate) fn listen_stop(app: AppHandle) {
     stop(&app, true);
 }
 
-/// «Відкрити зараз»: знімає призупинення автокімнати й одразу її створює.
+/// "Open now": lifts the suspension of the automatic room and creates one at once.
 #[tauri::command]
 pub(crate) async fn listen_auto_resume(app: AppHandle) -> Result<Status, String> {
     {
@@ -604,7 +626,7 @@ pub(crate) fn listen_name_get(app: AppHandle) -> String {
     app.state::<Shared>().config.locked().listen_name.clone()
 }
 
-/// Ім'я для друзів; порожнє – друзі бачать ім'я користувача Windows, а Discord – нічого.
+/// Name for friends; empty – friends see the Windows user name, and Discord sees nothing.
 #[tauri::command]
 pub(crate) fn listen_name_set(app: AppHandle, name: String) -> String {
     let name = host_given_name(&name.replace(char::is_control, " "));
@@ -623,7 +645,7 @@ pub(crate) fn listen_auto_get(app: AppHandle) -> bool {
     app.state::<Shared>().config.locked().listen_auto_host
 }
 
-/// Перемикання настройки знімає «завершено вручну». Вимкнення лишає відкриту кімнату, але вже як звичайну.
+/// Toggling the setting lifts "ended manually". Turning it off keeps an open room, but as an ordinary one.
 #[tauri::command]
 pub(crate) fn listen_auto_set(app: AppHandle, on: bool) {
     let shared = app.state::<Shared>();
@@ -649,8 +671,9 @@ pub(crate) fn listen_auto_set(app: AppHandle, on: bool) {
     }
 }
 
-/// Чи лишається автокімната призупиненою: тиша (не грає) запам'ятовується в `quiet_since`;
-/// знову грає після тиші ≥ `AUTO_SESSION_GAP` – новий сеанс, призупинення знімається.
+/// Whether the automatic room stays suspended: silence (not playing) is remembered in
+/// `quiet_since`; playing again after silence ≥ `AUTO_SESSION_GAP` is a new session, and
+/// the suspension is lifted.
 fn pause_holds(quiet_since: &mut Option<Instant>, playing: bool, now: Instant) -> bool {
     if !playing {
         quiet_since.get_or_insert(now);
@@ -659,7 +682,8 @@ fn pause_holds(quiet_since: &mut Option<Instant>, playing: bool, now: Instant) -
     !quiet_since.take().is_some_and(|since| now.saturating_duration_since(since) >= AUTO_SESSION_GAP)
 }
 
-/// Автохост: музика заграла, кімнати нема, ми не гість і не в приватному режимі – відкриваємо.
+/// Automatic host: music started, there is no room, we are not a guest and not in private mode
+/// – open one.
 fn maybe_auto_start(app: &AppHandle, np: &NowPlaying) {
     let listen = app.state::<Listen>();
     {
@@ -681,7 +705,8 @@ fn maybe_auto_start(app: &AppHandle, np: &NowPlaying) {
     let shared = app.state::<Shared>();
     {
         let cfg = shared.config.locked();
-        // Автокімната потрібна кнопці в Discord, а в режимі Spotify картка Nota там типово вимкнена.
+        // The automatic room is needed by the Discord button, and in Spotify mode Nota's
+        // card there is off by default.
         if !cfg.listen_auto_host || cfg.private_mode || (np.service == Source::Spotify && !cfg.discord_spotify) {
             return;
         }
@@ -697,7 +722,8 @@ fn maybe_auto_start(app: &AppHandle, np: &NowPlaying) {
     }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        // Порожня помилка – кімната вже не потрібна (саме приєднались до чужої), це не відмова relay.
+        // An empty error – the room is no longer needed (just joined someone else's), it is
+        // not a refusal of the relay.
         if start_host(&handle, true).await.is_err_and(|error| !error.is_empty()) {
             let listen = handle.state::<Listen>();
             let mut auto = listen.auto.locked();
@@ -709,7 +735,7 @@ fn maybe_auto_start(app: &AppHandle, np: &NowPlaying) {
     });
 }
 
-/// Автокімната: 10 хв без музики або ввімкнено приватний режим – пора закривати.
+/// Automatic room: 10 min without music or private mode is on – time to close.
 fn auto_expired(app: &AppHandle) -> bool {
     let shared = app.state::<Shared>();
     let private = shared.config.locked().private_mode;
@@ -741,7 +767,7 @@ pub(crate) fn listen_join(app: AppHandle, link: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Приєднується, якщо буде що чути; інакше пояснює й пропонує YouTube Music.
+/// Joins if there will be something to hear; otherwise explains and offers YouTube Music.
 fn enter(app: &AppHandle, code: String) {
     let mute = if service::is_spotify(&app.state::<Shared>()) { spotify::mute(app) } else { None };
     match mute {
@@ -750,7 +776,7 @@ fn enter(app: &AppHandle, code: String) {
     }
 }
 
-/// `nota://listen/<код>` з deep link (на старті або від другої копії Nota).
+/// `nota://listen/<code>` from a deep link (on start or from a second copy of Nota).
 pub(crate) fn open_link(app: &AppHandle, url: &str) {
     if !url.starts_with("nota:") {
         return;
@@ -773,7 +799,7 @@ fn join(app: &AppHandle, code: String) {
         return;
     }
     stop(app, false);
-    // Зайшов знову – пробуємо й те, чого минулого разу не знайшли.
+    // Joined again – try even what was not found last time.
     listen.matches.locked().retain(|_, known| !known.found.is_empty());
     let session = listen.session.fetch_add(1, Ordering::Relaxed) + 1;
     *listen.guest.locked() = Guest { room: code.clone(), ..Default::default() };
@@ -815,8 +841,8 @@ fn state_message(state: &RoomState) -> Message {
 }
 
 fn snapshot(np: &NowPlaying, next: Option<&Track>, seen: Option<Instant>, host: &Host, room: &room_track::Room) -> Option<RoomState> {
-    // Локального файлу гості не мають, а після перемикання сервісу черга буває порожня: для них хост на паузі там, де
-    // був останній спільний трек.
+    // Guests do not have a local file, and after switching the service the queue may be empty: for them the
+    // host is paused at the last shared track.
     let Some(track) = np.track.as_ref().filter(|track| !track.is_local()) else {
         return host.sent.as_ref().map(|(last, _)| RoomState { playing: false, ..last.clone() });
     };
@@ -827,7 +853,8 @@ fn snapshot(np: &NowPlaying, next: Option<&Track>, seen: Option<Instant>, host: 
     if np.status == "playing" {
         position += seen.map(|t| t.elapsed().as_secs_f64().min(5.0)).unwrap_or(0.0);
     }
-    // Spotify часом грає інше видання, ніж у каталозі, а в YouTube Music довжини в черзі може й не бути: важить те, що звучить.
+    // Spotify sometimes plays another release than the one in the catalogue, and in YouTube Music the queue
+    // may lack durations: what matters is what is heard.
     let sounding = Track { duration: if (np.duration - track.duration).abs() > 3.0 { np.duration } else { track.duration }, ..track.clone() };
     let (video_id, artist, cover) = room_track::pack(&sounding, next, room);
     Some(RoomState {
@@ -841,7 +868,7 @@ fn snapshot(np: &NowPlaying, next: Option<&Track>, seen: Option<Instant>, host: 
     })
 }
 
-/// Коли плеєр увімкненого сервісу востаннє звітував про позицію.
+/// When the player of the enabled service last reported the position.
 fn seen(shared: &Shared, spotify: bool) -> Option<Instant> {
     *if spotify { &shared.spotify_seen } else { &shared.engine_seen }.locked()
 }
@@ -850,7 +877,8 @@ fn upcoming(shared: &Shared) -> Option<Track> {
     shared.playback.locked().upcoming().cloned()
 }
 
-/// Хост: кличеться з `emit_player` на кожну зміну стану й публікує лише те, що гості мають знати.
+/// Host: called from `emit_player` on every state change and publishes only what guests should
+/// know.
 pub(crate) fn on_player(app: &AppHandle, np: &NowPlaying) {
     maybe_auto_start(app, np);
     let listen = app.state::<Listen>();
@@ -865,7 +893,7 @@ pub(crate) fn on_player(app: &AppHandle, np: &NowPlaying) {
     let _ = tx.send(Out::State(next));
 }
 
-/// Поточний стан для heartbeat і після перепідключення.
+/// Current state for the heartbeat and after a reconnect.
 fn publish_now(app: &AppHandle) -> Option<RoomState> {
     let shared = app.state::<Shared>();
     let np = now_playing(&shared);
@@ -877,7 +905,7 @@ fn publish_now(app: &AppHandle) -> Option<RoomState> {
     Some(next)
 }
 
-/// Чекає `delay`, але одразу виходить, якщо хост завершив (`false`).
+/// Waits for `delay`, but leaves at once if the host ended (`false`).
 async fn backoff(rx: &mut mpsc::UnboundedReceiver<Out>, delay: u64) -> bool {
     let pause = tokio::time::sleep(Duration::from_secs(delay));
     tokio::pin!(pause);
@@ -919,7 +947,7 @@ async fn host_task(app: AppHandle, session: u64, url: String, secret: String, mu
     }
 }
 
-/// `true` – хост завершив, `false` – з'єднання впало, треба перепідключитись.
+/// `true` – the host ended, `false` – the connection dropped, reconnect.
 async fn host_session(app: &AppHandle, session: u64, socket: Socket, rx: &mut mpsc::UnboundedReceiver<Out>) -> bool {
     let (mut sink, mut stream) = socket.split();
     app.state::<Listen>().host.locked().clock = Clock::default();
@@ -974,7 +1002,7 @@ async fn host_session(app: &AppHandle, session: u64, socket: Socket, rx: &mut mp
     }
 }
 
-/// Повідомлення relay хостові. Повертає стан, який треба надіслати ще раз (після калібрування годинника).
+/// A relay message to the host. Returns the state that must be sent again (after clock calibration).
 fn host_message(app: &AppHandle, session: u64, text: &str) -> Option<RoomState> {
     let msg: Value = serde_json::from_str(text).ok()?;
     let listeners = msg["listeners"].as_u64().map(|n| n.min(1000) as u32);
@@ -985,7 +1013,8 @@ fn host_message(app: &AppHandle, session: u64, text: &str) -> Option<RoomState> 
         }),
         "listeners" => {
             set(app, session, |s| s.listeners = listeners.unwrap_or(0));
-            // Гості теж показують, скільки нас: звідси новий стан іде й до них.
+            // Guests also show how many of us there are: from here the new state goes to
+            // them too.
             emit_player(app);
         }
         "pong" => {
@@ -1045,7 +1074,7 @@ async fn guest_task(app: AppHandle, session: u64, url: String) {
     }
 }
 
-/// `Some(причина)` – кімнати більше нема, `None` – перепідключитись (або гість уже вийшов).
+/// `Some(reason)` – the room is gone, `None` – reconnect (or the guest has already left).
 async fn guest_session(app: &AppHandle, session: u64, socket: Socket) -> Option<&'static str> {
     let (mut sink, mut stream) = socket.split();
     app.state::<Listen>().guest.locked().clock = Clock::default();
@@ -1096,7 +1125,8 @@ fn room_state(value: &Value) -> Option<RoomState> {
     room_track::known(&state).then_some(state)
 }
 
-/// Що хост сказав про кімнату: чи можна кликати в неї з нашої картки, як його звати й скільки нас.
+/// What the host said about the room: whether our card may invite to it, the host's name and how
+/// many of us there are.
 fn meet(app: &AppHandle, session: u64, state: Option<&RoomState>) {
     let listen = app.state::<Listen>();
     let room = state.map(room_track::room).unwrap_or_default();
@@ -1117,7 +1147,8 @@ fn meet(app: &AppHandle, session: u64, state: Option<&RoomState>) {
     });
 }
 
-/// Трек хоста з сервісу, якого ця Nota не знає: мовчимо й кажемо, що треба оновитись.
+/// The host's track is from a service this Nota does not know: stay silent and say that an
+/// update is needed.
 fn too_new(app: &AppHandle, session: u64, value: &Value) {
     let new = serde_json::from_value::<RoomState>(value.clone()).is_ok_and(|state| room_track::newer(&state));
     let listen = app.state::<Listen>();
@@ -1186,7 +1217,8 @@ fn guest_message(app: &AppHandle, session: u64, text: &str) -> Option<&'static s
     None
 }
 
-/// Шукає наступний трек хоста заздалегідь, щоб між треками не було тиші.
+/// Searches for the host's next track in advance, so that there is no silence between
+/// tracks.
 fn prefetch(app: &AppHandle) {
     let listen = app.state::<Listen>();
     let service = app.state::<Shared>().playback.locked().service;
@@ -1196,11 +1228,12 @@ fn prefetch(app: &AppHandle) {
     }
 }
 
-/// Шукає відповідник у своєму сервісі, якщо його ще не шукали; відповідь пам'ятаємо, навіть коли її нема.
+/// Searches for a match in our service if it was not searched for yet; the answer is remembered even when
+/// there is none.
 fn search(app: &AppHandle, service: Source, song: import::Song, isrc: String, early: bool) {
     let listen = app.state::<Listen>();
     let key = room_track::match_key(service, &song);
-    // Усе знайдене відкинули чи воно не заграло: шукаємо ширше, вже без нього.
+    // Everything found was rejected or did not play: search wider, now without it.
     let (settled, skip) = match listen.matches.locked().get(&key) {
         Some(known) if !known.again && !known.found.is_empty() && known.found.iter().all(|found| !fits(app, &key, &found.track.video_id)) => {
             (false, known.found.iter().map(|found| found.track.video_id.clone()).collect::<Vec<_>>())
@@ -1217,7 +1250,8 @@ fn search(app: &AppHandle, service: Source, song: import::Song, isrc: String, ea
         let found = import::counterparts(&app, &song, &isrc, &skip).await;
         let listen = app.state::<Listen>();
         listen.pending.locked().remove(&key);
-        // Поки шукали, сервіс перемкнули: знайдене в іншому каталозі сюди не годиться.
+        // The service was switched during the search: what was found in another catalogue
+        // does not suit here.
         if app.state::<Shared>().playback.locked().service != service {
             return;
         }
@@ -1241,7 +1275,8 @@ fn search(app: &AppHandle, service: Source, song: import::Song, isrc: String, ea
     });
 }
 
-/// Хост мовчить довше за два heartbeat – вважаємо, що він пропав; не повернувся за `HOST_GONE` – виходимо.
+/// The host is silent for longer than two heartbeats – consider it gone; not back within `HOST_GONE` –
+/// leave.
 fn watch_host(app: &AppHandle, session: u64) -> Option<&'static str> {
     let listen = app.state::<Listen>();
     let silent = {
@@ -1261,9 +1296,9 @@ fn watch_host(app: &AppHandle, session: u64) -> Option<&'static str> {
     None
 }
 
-/// Що робити з треком хоста в нашому сервісі.
+/// What to do with the host's track in our service.
 enum Pick {
-    /// `None` – той самий id, інакше – чи певний це відповідник.
+    /// `None` – the same id, otherwise whether the match is certain.
     Play(Track, Option<bool>),
     Search,
     Missing,
@@ -1288,7 +1323,7 @@ fn pick(app: &AppHandle, heard: &room_track::Heard, service: Source) -> Pick {
     }
 }
 
-/// Цей id тут нещодавно не заграв.
+/// This id recently failed to play here.
 fn refused(listen: &Listen, id: &str) -> bool {
     listen.blocked.locked().get(id).is_some_and(|at| at.elapsed() < NOTHING_FOR)
 }
@@ -1297,7 +1332,7 @@ fn fits(app: &AppHandle, key: &str, id: &str) -> bool {
     !refused(&app.state::<Listen>(), id) && !app.state::<Choices>().wrong(key, id)
 }
 
-/// «Не та пісня»: цей відповідник для цієї пісні більше не беремо, вмикаємо наступний.
+/// "Wrong song": this match is not used for this song any more, start the next one.
 #[tauri::command]
 pub(crate) fn listen_wrong(app: AppHandle) {
     let listen = app.state::<Listen>();
@@ -1317,7 +1352,7 @@ pub(crate) fn listen_wrong(app: AppHandle) {
     sync(&app);
 }
 
-/// Гість: доганяє стан хоста – інший трек, пауза/відтворення, позиція.
+/// Guest: catches up with the host's state – another track, pause/playback, position.
 fn sync(app: &AppHandle) {
     let listen = app.state::<Listen>();
     let shared = app.state::<Shared>();
@@ -1328,7 +1363,8 @@ fn sync(app: &AppHandle) {
         return;
     }
     let target = host_position_ms(&state, guest.clock.server_now(now_ms()));
-    // Наша версія дограла, а хост повернувся туди, де вона ще звучить (перемотав або повторює трек).
+    // Our version has finished, but the host returned to where it still sounds (sought back or
+    // repeats the track).
     if guest.done && state.playing && guest.ended.is_some_and(|length| target + REWOUND_MS < length) {
         guest.loaded = None;
     }
@@ -1357,7 +1393,7 @@ fn sync(app: &AppHandle) {
         };
         let length = (track.duration * 1000.0) as i64;
         if length > 0 && target > length - 1000 {
-            // Наша версія коротша, і хост уже за її кінцем.
+            // Our version is shorter, and the host is already past its end.
             let mut guest = listen.guest.locked();
             guest.done = true;
             guest.ended = Some(length);
@@ -1400,7 +1436,7 @@ fn sync(app: &AppHandle) {
         (pb.started, pb.current().map(|t| t.video_id.clone()))
     };
     if !started || engine.ad || current.as_deref() != Some(engine.video_id.as_str()) {
-        // Ще вантажиться (або двигун не готовий): оновлюємо, звідки почати.
+        // Still loading (or the engine is not ready): update where to start.
         let waiting = match shared.resume.locked().as_mut().filter(|r| !r.sent) {
             Some(resume) => {
                 resume.start = target as f64 / 1000.0;
@@ -1409,7 +1445,8 @@ fn sync(app: &AppHandle) {
             }
             None => false,
         };
-        // Двигун YouTube Music підхопить це сам, а плеєр Spotify треба попросити.
+        // The YouTube Music engine will pick this up itself, but the Spotify player has to
+        // be asked.
         if spotify && waiting && state.playing {
             guest.acted = Some(Instant::now());
             drop(guest);
@@ -1437,7 +1474,8 @@ fn sync(app: &AppHandle) {
     if matches!(engine.status.as_str(), "playing" | "paused") {
         let elapsed = if engine.status == "playing" { seen(&shared, spotify).map(|t| t.elapsed().as_secs_f64().min(5.0)).unwrap_or(0.0) } else { 0.0 };
         let local = ((engine.position + elapsed) * 1000.0) as i64;
-        // Наша версія може бути коротша: біля її кінця хай дограє, а якщо хост уже далеко за ним – замовкаємо.
+        // Our version may be shorter: near its end let it finish, and if the host is already far past
+        // it, go silent.
         let length = (engine.duration * 1000.0) as i64;
         let past = length > 0 && target > length - 1000;
         if past && length - local > SEEK_AFTER_MS + 1000 {
@@ -1459,7 +1497,8 @@ fn sync(app: &AppHandle) {
     }
 }
 
-/// Треку хоста зараз не зіграти: замовкаємо, щоб не звучало попереднє, і кажемо чому.
+/// The host's track cannot be played now: go silent so that the previous one does not
+/// sound, and say why.
 fn wait_for(app: &AppHandle, tell: impl FnOnce(&mut Status)) {
     let listen = app.state::<Listen>();
     let before = listen.status.locked().clone();
@@ -1475,7 +1514,8 @@ fn wait_for(app: &AppHandle, tell: impl FnOnce(&mut Status)) {
     }
 }
 
-/// Плеєр гостя не під'єднався чи скінчилась квота: трек тут ні до чого, тож скоро пробуємо його знову.
+/// The guest's player did not connect or the quota ran out: the track is not to blame, so try it again
+/// soon.
 pub(crate) fn guest_trouble(app: &AppHandle, reason: &str) -> bool {
     if !is_guest(app) {
         return false;
@@ -1491,7 +1531,8 @@ pub(crate) fn guest_trouble(app: &AppHandle, reason: &str) -> bool {
     true
 }
 
-/// Гість: трек скінчився або не грає – не перемикаємо й не вмикаємо радіо, чекаємо хоста.
+/// Guest: the track ended or does not play – do not skip and do not start a radio, wait for
+/// the host.
 pub(crate) fn guest_hold(app: &AppHandle, unavailable: bool) -> bool {
     if !is_guest(app) {
         return false;
@@ -1502,7 +1543,8 @@ pub(crate) fn guest_hold(app: &AppHandle, unavailable: bool) -> bool {
     let heard = {
         let mut guest = listen.guest.locked();
         let heard = guest.state.as_ref().map(room_track::unpack).unwrap_or_default();
-        // Цього id тут не дають (інша країна, інше видання) – беремо наступний відповідник.
+        // This id is not available here (another country, another release) – take the next
+        // match.
         if unavailable {
             let id = shared.playback.locked().current().map(|track| track.video_id.clone()).unwrap_or_default();
             log::info!("«Слухати разом»: {id} тут не грає – шукаю інше видання");
@@ -1517,7 +1559,7 @@ pub(crate) fn guest_hold(app: &AppHandle, unavailable: bool) -> bool {
         }
         guest.done = true;
         guest.ended = (!unavailable && np.duration > 0.0).then_some((np.duration * 1000.0) as i64);
-        // Хост ще слухає довшу версію – скажемо, чому тихо.
+        // The host is still listening to a longer version – say why it is quiet.
         let left = guest.state.as_ref().map(|state| (heard.song.duration * 1000.0) as i64 - host_position_ms(state, guest.clock.server_now(now_ms())));
         (heard, left.is_some_and(|left| left > 3000))
     };
@@ -1559,7 +1601,7 @@ mod tests {
     fn position_runs_only_while_playing() {
         assert_eq!(host_position_ms(&state(10_000, true, 1_000), 4_500), 13_500);
         assert_eq!(host_position_ms(&state(10_000, false, 1_000), 4_500), 10_000);
-        // Годинник «у минулому» не відкочує позицію назад.
+        // A clock "in the past" does not roll the position back.
         assert_eq!(host_position_ms(&state(10_000, true, 5_000), 4_000), 10_000);
     }
 
@@ -1567,13 +1609,14 @@ mod tests {
     fn clock_keeps_the_shortest_round_trip() {
         let mut clock = Clock::default();
         assert!(!clock.ready());
-        // Наш годинник відстає від relay на 5 с; коло 400 мс, сервер відповів посередині.
+        // Our clock is 5 s behind the relay; the round trip is 400 ms, the server answered
+        // in the middle.
         clock.sample(1_000, 6_200, 1_400);
         assert_eq!(clock.server_now(2_000), 7_000);
-        // Довше коло – менш точне, не замінює.
+        // A longer round trip is less precise and does not replace it.
         clock.sample(2_000, 9_000, 4_000);
         assert_eq!(clock.server_now(2_000), 7_000);
-        // Коротше – точніше.
+        // A shorter one is more precise.
         clock.sample(3_000, 8_050, 3_100);
         assert_eq!(clock.server_now(0), 5_000);
         assert!(clock.ready());
@@ -1581,7 +1624,8 @@ mod tests {
 
     #[test]
     fn guest_position_with_clock_skew() {
-        // Хост надіслав 60 с о 100_000 за relay; гість відстає на 2 с, зараз у нього 102_500 → relay 104_500.
+        // The host sent 60 s at 100_000 relay time; the guest is 2 s behind and has 102_500 now →
+        // relay 104_500.
         let mut clock = Clock::default();
         clock.sample(0, 2_000, 0);
         let target = host_position_ms(&state(60_000, true, 100_000), clock.server_now(102_500));
@@ -1642,13 +1686,13 @@ mod tests {
     fn auto_pause_lasts_until_a_new_listening_session() {
         let start = Instant::now();
         let mut quiet = None;
-        // Наступний трек без довгої паузи – досі призупинено.
+        // The next track without a long pause – still suspended.
         assert!(pause_holds(&mut quiet, true, start));
         assert!(pause_holds(&mut quiet, false, start));
         assert!(pause_holds(&mut quiet, false, start + Duration::from_secs(60)));
         assert!(pause_holds(&mut quiet, true, start + Duration::from_secs(119)));
         assert_eq!(quiet, None);
-        // Пауза ≥ 2 хв і знову грає – призупинення знімається.
+        // A pause ≥ 2 min and playing again – the suspension is lifted.
         assert!(pause_holds(&mut quiet, false, start + Duration::from_secs(200)));
         assert!(pause_holds(&mut quiet, false, start + Duration::from_secs(250)));
         assert!(!pause_holds(&mut quiet, true, start + Duration::from_secs(320)));

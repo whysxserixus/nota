@@ -25,7 +25,7 @@ data class TrackUi(
     val duration: Double,
     val raw: JSONObject,
 ) {
-    /** Файл на ПК, яким керує цей пульт: у YouTube Music його немає. */
+    /** A file on the PC controlled by this remote: it is not in YouTube Music. */
     val local get() = raw.optString("source") == "local"
 
     companion object {
@@ -53,12 +53,12 @@ object UiState {
     var track by mutableStateOf<TrackUi?>(null)
     var playing by mutableStateOf(false)
     var status by mutableStateOf("idle")
-    /** Трек уже попросили ввімкнути, але двигун ще не грає. */
+    /** The track was already asked to play, but the engine is not playing yet. */
     val connecting get() = status == "loading"
     var ad by mutableStateOf(false)
     var loggedIn by mutableStateOf(false)
     var ready by mutableStateOf(false)
-    /** ПК, яким керує пульт, увімкнув Spotify: каталогу YouTube Music на ньому зараз нема. */
+    /** The PC controlled by the remote switched to Spotify: it has no YouTube Music catalogue now. */
     var spotify by mutableStateOf(false)
     var volume by mutableStateOf(100)
     var shuffle by mutableStateOf(false)
@@ -138,10 +138,10 @@ interface Backend {
     fun queueRemove(index: Int)
     fun queueMove(from: Int, to: Int)
     fun queueClear()
-    /** Коли `ok` – false, `data` – текст причини, якщо вона відома. */
+    /** When `ok` is false, `data` is the text of the reason, if known. */
     fun ytRaw(method: String, args: JSONArray, done: (ok: Boolean, data: Any?) -> Unit)
     fun yt(method: String, args: JSONArray, done: (JSONObject?) -> Unit) = ytRaw(method, args) { ok, data -> done(if (ok) data as? JSONObject else null) }
-    /** Чи може бекенд зараз відповідати; екрани чекають на Ready, а не шлють запити наосліп. */
+    /** Whether the backend can answer now; screens wait for Ready instead of sending requests blindly. */
     val link: EngineStatus get() = EngineStatus.Ready
     fun recent(limit: Int, done: (JSONArray) -> Unit)
     fun stats(days: Int, offsetMinutes: Int, done: (JSONObject) -> Unit)
@@ -158,7 +158,8 @@ object Backends {
     var active: Backend? = null
         private set
     private var key = ""
-    /** Екран, що вміє перепідключити бекенд, коли той сам перейшов у інший режим (ПК відключив телефон). */
+    /** A screen that can reconnect the backend when it switched to another mode by itself (the PC
+        disconnected the phone). */
     var switched: (() -> Unit)? = null
 
     fun obtain(key: String, create: () -> Backend): Backend {
@@ -189,13 +190,15 @@ class LocalBackend(private val context: Context) : Backend {
         Stats.init(context)
         Downloads.init()
         Resume.restore()
-        // Створення двигуна займає головний потік: спершу малюємо збережене, тоді вмикаємо його.
+        // Creating the engine occupies the main thread: draw the saved content first, then
+        // start it.
         Choreographer.getInstance().postFrameCallback { main.post { Engine.start(context) } }
         recovery = uiScope.launch { recover() }
         Player.listeners.add(listener)
         push()
-        // Фонову мережу (пошук ПК для статистики, підхоплення «де зупинився») відкладаємо на кілька
-        // секунд, щоб вона не конкурувала із завантаженням сторінки двигуна на холодному старті.
+        // Background network work (finding the PC for statistics, picking up "where you left
+        // off") is delayed by a few seconds, so that it does not compete with loading the engine
+        // page on a cold start.
         warmup = Runnable {
             warmup = null
             StatsSync.withPairedPc(context)
@@ -209,7 +212,8 @@ class LocalBackend(private val context: Context) : Backend {
         }.also { main.post(it) }
     }
 
-    /** Двигун не піднявся – пробуємо знову самі: з паузами, а щойно з'явилась мережа – майже одразу. */
+    /** The engine did not come up – try again ourselves: with pauses, and almost at once when the
+        network appears. */
     private suspend fun recover() {
         var wait = 3_000L
         var online = Net.online
@@ -220,7 +224,7 @@ class LocalBackend(private val context: Context) : Backend {
             }
             online = now
             if (status == EngineStatus.Ready) wait = 3_000
-            // Із завантаженими піснями сторінка відкривається й без мережі.
+            // With downloaded songs the page opens even offline.
             if (status !is EngineStatus.Failed || !now && !Downloads.any) return@collectLatest
             delay(wait)
             wait = (wait * 2).coerceIn(3_000, 60_000)
@@ -253,7 +257,8 @@ class LocalBackend(private val context: Context) : Backend {
         val state = Player.playerState()
         UiState.applyPlayerState(state)
         Resume.onPlayer(state)
-        // Стан приходить щосекунди, а черга з сотень завантажених пісень міняється рідко.
+        // State arrives every second, while a queue of hundreds of downloaded songs rarely
+        // changes.
         if (Player.queue !== shownQueue) {
             shownQueue = Player.queue
             UiState.applyQueue(Player.queueView())
@@ -261,7 +266,8 @@ class LocalBackend(private val context: Context) : Backend {
         Sync.onPlayer()
         val track = Player.current
         val id = track?.let { Player.id(it) }.orEmpty()
-        // Поки двигуна нема, просити в нього текст марно; збережений показуємо одразу.
+        // Without an engine there is no point in asking it for lyrics; show the saved ones
+        // at once.
         if (id != lyricsFor && !Net.online && !LyricsCache.has(context, id)) {
             if (UiState.lyrics.status != "none") UiState.applyLyrics(JSONObject().put("status", "none"))
         } else if (id != lyricsFor && (id.isEmpty() || Engine.status == EngineStatus.Ready || LyricsCache.has(context, id))) {
@@ -292,8 +298,9 @@ class LocalBackend(private val context: Context) : Backend {
         var lrclib: JSONObject? = null
         var words: JSONObject? = null
         var wordsDone = false
-        // Пословний не узгоджений з треком (або його нема) – беремо рядкові й через prefer віддаємо
-        // перевагу YTM-synced над чужим майстерингом BetterLyrics.
+        // The word-by-word text does not match the track (or is absent) – take the
+        // line-by-line one and, through prefer, favour YTM-synced over a different
+        // mastering from BetterLyrics.
         fun finish() {
             val synced = lrclib ?: return
             if (!ytmDone || !wordsDone) return
@@ -305,7 +312,8 @@ class LocalBackend(private val context: Context) : Backend {
         val artist = track.optString("artist")
         Thread {
             val found = Lyrics.better(title, artist, duration)
-            // Пословний узгоджений – показуємо одразу, не чекаючи рядкових (латентність як раніше).
+            // The word-by-word text matches – show it at once without waiting for the
+            // line-by-line one (same latency as before).
             if (found != null && Lyrics.fits(found, duration)) {
                 main.post { done(found) }
                 return@Thread
@@ -391,16 +399,18 @@ class RemoteBackend(
         }
     }
 
-    /** ПК тимчасово недосяжний (не 401): повертаємось у локальний режим, пару зберігаємо.
-     *  MainActivity.connect() перевірить ПК і, щойно той з'явиться, авто-перепідключиться. */
+    /** The PC is temporarily unreachable (not 401): return to local mode, keep the pairing.
+     * MainActivity.connect() will check the PC and reconnect automatically as soon as it
+     * appears. */
     private fun unreachable() {
         main.post { Backends.switched?.invoke() }
     }
 
     override fun start() {
         RemoteService.start(context)
-        // Під'єднуємось одразу за відомою адресою (її щойно підтвердив швидкий probe на старті) –
-        // без блокуючого сканування мережі. Зміну IP та недосяжність бере на себе listen().
+        // Connect at once to the known address (just confirmed by the quick probe on start)
+        // – without a blocking network scan. IP changes and unreachability are handled by
+        // listen().
         val connected = Remote(pc, ::sink, ::unpaired, ::unreachable).also { it.start() }
         remote = connected
         val waiting = synchronized(pending) { pending.toList().also { pending.clear() } }

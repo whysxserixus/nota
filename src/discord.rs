@@ -22,19 +22,19 @@ pub struct Presence {
     pub album: String,
     pub cover: String,
     pub video_id: String,
-    /// `video_id` – трек Spotify, а не відео YouTube.
+    /// `video_id` – a Spotify track, not a YouTube video.
     pub spotify: bool,
     pub started_at: i64,
     pub duration: i64,
-    /// Рядки тексту з часом; порожньо – показуємо назву й артиста.
+    /// Timed lyrics lines; empty – show the title and artist.
     pub lyrics: Arc<Vec<Cue>>,
-    /// Коли ця пісня почалась би з нуля – з ручним зсувом тексту.
+    /// When this song would have started from zero – including the manual lyrics offset.
     pub zero: Instant,
-    /// Посилання на кімнату «Слухати разом»; порожнє – кнопки нема.
+    /// Link to the "Listen along" room; empty – no button.
     pub listen: String,
-    /// З ким слухаємо: «Слухають разом: 2»; порожньо – самі.
+    /// Who we listen with: "Listening together: 2"; empty – alone.
     pub company: String,
-    /// Мова наших підписів: перемкнули – картку шлемо наново.
+    /// Language of our captions: once switched, the card is sent anew.
     pub lang: &'static str,
 }
 
@@ -42,7 +42,8 @@ pub struct Presence {
 enum Msg {
     Show(Presence),
     Clear,
-    /// Прибрати, якщо за `HOLD` не з'явиться нова: між треками музики мить нема.
+    /// Remove unless a new one appears within `HOLD`: there is a moment without music
+    /// between tracks.
     Fade,
 }
 
@@ -50,14 +51,14 @@ pub struct Handle {
     tx: Sender<Msg>,
     last: Mutex<Option<Presence>>,
     fading: Mutex<bool>,
-    /// Рядки поточного тексту: `(чий він, рядки)`.
+    /// Lines of the current lyrics: `(whose they are, lines)`.
     cues: Mutex<(String, Arc<Vec<Cue>>)>,
 }
 
-/// Застосунок Discord «Nota» – статус працює без власного Application ID.
+/// The "Nota" Discord application – the status works without the user's own Application ID.
 pub const DEFAULT_CLIENT_ID: &str = "1571974623984230622";
 
-/// `discord_client_id` з конфігу – лише перевизначення; порожній → вбудований.
+/// `discord_client_id` from the config is only an override; empty → built-in.
 fn client_id(configured: &str) -> String {
     match configured.trim() {
         "" => DEFAULT_CLIENT_ID.to_string(),
@@ -65,7 +66,8 @@ fn client_id(configured: &str) -> String {
     }
 }
 
-/// Наші підписи – мовою Nota (`tr`). Discord приймає до 32 байтів, а кирилична літера – це два.
+/// Our captions are in Nota's language (`tr`). Discord accepts up to 32 bytes, and a Cyrillic
+/// letter takes two.
 const LISTEN_LABEL: &str = "Слухати разом";
 const SPOTIFY_LABEL: &str = "Слухати у Spotify";
 const YOUTUBE_LABEL: &str = "Слухати в YouTube Music";
@@ -73,7 +75,7 @@ const YOUTUBE_LABEL: &str = "Слухати в YouTube Music";
 impl Handle {
     pub fn start(client_id_override: &str, buttons: &[DiscordButton]) -> Self {
         let client_id = client_id(client_id_override);
-        // Порожній `discord_buttons` → наша кнопка на трек; свої кнопки користувача лишаються, як він їх написав.
+        // Empty `discord_buttons` → our button for the track; the user's own buttons stay as written.
         let buttons = (!buttons.is_empty()).then(|| valid_buttons(buttons));
         let (tx, rx) = mpsc::channel::<Msg>();
         thread::Builder::new()
@@ -82,10 +84,10 @@ impl Handle {
                 let mut client: Option<DiscordIpcClient> = None;
                 let mut last_attempt: Option<Instant> = None;
                 let mut stage = Stage::default();
-                // Кнопки, які Discord востаннє підтвердив: пишемо в журнал лише зміну набору.
+                // The buttons Discord last confirmed: only a change of the set is logged.
                 let mut shown_buttons: Option<String> = None;
                 loop {
-                    // Без з'єднання час не важить: пробуємо раз на `RETRY`.
+                    // Without a connection time does not matter: try once per `RETRY`.
                     let wait = match stage.due(Instant::now()) {
                         Some(at) if client.is_some() || dry() => at.saturating_duration_since(Instant::now()).max(Duration::from_millis(20)),
                         _ => RETRY,
@@ -98,8 +100,9 @@ impl Handle {
                     while let Ok(msg) = rx.try_recv() {
                         stage.want(Instant::now(), msg);
                     }
-                    // Прибрати картку треба одразу, навіть коли ліміт оновлень вичерпано: Discord стирає її, щойно
-                    // закрито з'єднання. Без з'єднання нічого й не показано.
+                    // The card must be removed at once even when the update limit is used up:
+                    // Discord clears it as soon as the connection is closed. Without a
+                    // connection nothing is shown anyway.
                     let connected = client.is_some() || dry();
                     if stage.clearing(Instant::now()) && (!connected || stage.due(Instant::now()).is_some_and(|at| Instant::now() < at)) {
                         if dry() {
@@ -116,7 +119,8 @@ impl Handle {
                         continue;
                     }
                     let Some(card) = stage.next(Instant::now()) else { continue };
-                    // Сценарії перевіряють картку в журналі: справжній Discord на цьому ПК чіпати не можна.
+                    // Scenarios check the card in the log: the real Discord on this PC must
+                    // not be touched.
                     #[cfg(debug_assertions)]
                     if dry() {
                         match &card {
@@ -175,7 +179,7 @@ impl Handle {
         }
     }
 
-    /// Рядки тексту для картки; рахуємо їх раз на пісню, а не щосекунди.
+    /// Lyrics lines for the card; computed once per song, not every second.
     pub fn cues(&self, lyrics: &crate::lyrics::Lyrics) -> Arc<Vec<Cue>> {
         let of = format!("{}|{}|{}", lyrics.key, lyrics.source, lyrics.lines.len());
         let mut known = self.cues.lock().unwrap_or_else(|e| e.into_inner());
@@ -185,12 +189,12 @@ impl Handle {
         known.1.clone()
     }
 
-    /// `loading` – картки нема лише тому, що трек ще вантажиться.
+    /// `loading` – there is no card only because the track is still loading.
     pub fn update(&self, next: Option<Presence>, loading: bool) {
         let tx = &self.tx;
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         let same = match (&*last, &next) {
-            // Поки картка догоряла, поставили паузу: прибираємо одразу.
+            // A pause was set while the card was lingering: remove it at once.
             (None, None) => loading || !std::mem::take(&mut *self.fading.lock().unwrap_or_else(|e| e.into_inner())),
             (Some(a), Some(b)) => {
                 a.title == b.title
@@ -220,32 +224,34 @@ impl Handle {
     }
 }
 
-/// Позиція двигуна приходить раз на секунду й трохи гуляє; помітніший стрибок – перемотка чи зсув тексту.
+/// The engine position arrives once a second and wanders a little; a more noticeable jump is a seek or a
+/// lyrics offset.
 const DRIFT: Duration = Duration::from_millis(500);
 
 fn moved(a: Instant, b: Instant) -> Duration {
     a.max(b) - a.min(b)
 }
 
-/// Скільки стара картка чекає наступного треку, поки він вантажиться.
+/// How long the old card waits for the next track while it loads.
 const HOLD: Duration = Duration::from_secs(3);
 
-/// Збірка для сценаріїв пише картку в журнал замість Discord.
+/// The scenario build writes the card to the log instead of Discord.
 fn dry() -> bool {
     cfg!(debug_assertions) && std::env::var_os("NOTA_DISCORD").is_some()
 }
 
-/// Що зараз на картці, що має бути й коли слати. Без годинника й без Discord, тож перевіряється на вигаданому часі.
+/// What is on the card now, what should be there and when to send it. No clock and no Discord, so it can be
+/// tested on made-up time.
 #[derive(Default)]
 struct Stage {
-    /// `None` – нового нема; `Some(None)` – картку прибрати.
+    /// `None` – nothing new; `Some(None)` – remove the card.
     want: Option<Option<Presence>>,
-    /// Картка й рядок, які Discord показує.
+    /// The card and line that Discord shows.
     shown: Option<(Presence, String)>,
-    /// Дальші рядки за планом.
+    /// The following lines by plan.
     shows: VecDeque<(Instant, String)>,
     sends: VecDeque<Instant>,
-    /// До цього часу картку не прибираємо.
+    /// The card is not removed before this time.
     hold: Option<Instant>,
 }
 
@@ -267,11 +273,12 @@ impl Stage {
         self.shows.clear();
     }
 
-    /// Коли слати наступне; `None` – нема чого.
+    /// When to send the next one; `None` – nothing to send.
     fn due(&self, now: Instant) -> Option<Instant> {
         let Some(want) = &self.want else { return self.shows.front().map(|(at, _)| (*at).max(next_send(&self.sends, false).unwrap_or(*at))) };
         let at = match (&self.shown, want) {
-            // Змінились лише слова, час чи компанія: чекаємо, доки це вміститься в план, а запас лишаємо треку.
+            // Only the words, the time or the company changed: wait until it fits the plan, leaving
+            // the reserve to the track.
             (Some((prev, _)), Some(next)) if same_card(prev, next) => return Some(self.line_from(next).max(now)),
             _ => next_send(&self.sends, true).unwrap_or(now),
         };
@@ -288,7 +295,7 @@ impl Stage {
         if at > 0.0 { p.zero + Duration::from_secs_f64(at) } else { p.zero }
     }
 
-    /// Що слати зараз; зовнішнє `None` – нічого нового на картці не буде.
+    /// What to send now; the outer `None` – nothing new will be on the card.
     #[allow(clippy::option_option)]
     fn next(&mut self, now: Instant) -> Option<Option<(Presence, String)>> {
         let Some(want) = self.want.take() else {
@@ -302,7 +309,7 @@ impl Stage {
         let (line, shows) = cues::plan(&card.lyrics, song, &self.history(card.zero));
         self.shows = shows.into_iter().map(|cue| (card.zero + Duration::from_secs_f64(cue.at.max(0.0)), cue.text)).collect();
         match &mut self.shown {
-            // Рядок той самий – оновлення не потрібне, лише план новий.
+            // The line is the same – no update needed, only the plan is new.
             Some((prev, shown)) if same_card(prev, &card) && prev.company == card.company && *shown == line => {
                 *prev = card;
                 None
@@ -358,16 +365,17 @@ fn valid_buttons(buttons: &[DiscordButton]) -> Vec<DiscordButton> {
 }
 
 const RETRY: Duration = Duration::from_secs(15);
-/// Discord пропускає не більше 5 оновлень статусу за 20 с. Рядки тексту йдуть за планом (`cues`) і займають щонайбільше
-/// чотири. Зміна треку чи поява кнопок («Listen along» новоствореної кімнати) йде кластером – до 3 за 8 с з інтервалом
-/// від 1 с, щоб кнопка з'явилася одразу.
+/// Discord lets through no more than 5 status updates per 20 s. Lyrics lines follow the plan (`cues`) and
+/// take at most four. A track change or the appearance of buttons ("Listen along" of a freshly created room)
+/// goes as a cluster – up to 3 per 8 s at intervals of at least 1 s, so that the button appears at once.
 const QUICK_GAP: Duration = Duration::from_secs(1);
 const BURST: usize = 3;
 const BURST_WINDOW: Duration = Duration::from_secs(8);
 const WINDOW: Duration = Duration::from_secs(20);
 const WINDOW_SENDS: usize = 5;
 
-/// Чи та сама картка, коли не зважати на рядок тексту й компанію. Перемотку видно зі смуги часу, тож вона – інша картка.
+/// Whether it is the same card, ignoring the lyrics line and the company. A seek is visible on the time bar,
+/// so it makes a different card.
 fn same_card(prev: &Presence, next: &Presence) -> bool {
     prev.video_id == next.video_id
         && prev.listen == next.listen
@@ -379,8 +387,9 @@ fn same_card(prev: &Presence, next: &Presence) -> bool {
         && (prev.started_at - next.started_at).abs() <= 3
 }
 
-/// Коли можна слати наступне оновлення; `sent` – час останніх відправлень (не більше `WINDOW_SENDS`). `burst` – інший трек
-/// чи поява кнопок: таких до `BURST` за `BURST_WINDOW`. Жорсткий ліміт Discord – `WINDOW_SENDS` за `WINDOW` – діє завжди.
+/// When the next update may be sent; `sent` – times of the last sends (at most `WINDOW_SENDS`). `burst` –
+/// another track or new buttons: up to `BURST` of those per `BURST_WINDOW`. Discord's hard limit –
+/// `WINDOW_SENDS` per `WINDOW` – always applies.
 fn next_send(sent: &VecDeque<Instant>, burst: bool) -> Option<Instant> {
     let nth_last = |n: usize| (sent.len() >= n).then(|| sent[sent.len() - n]);
     let mut at = *sent.back()? + QUICK_GAP;
@@ -402,15 +411,16 @@ fn image_url(p: &Presence) -> Option<String> {
     (!p.video_id.is_empty() && !p.spotify).then(|| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", p.video_id))
 }
 
-/// Стан і підпис обкладинки. Другий рядок тексту стає на місце компанії й альбому, поки він на картці; без обкладинки
-/// підпису нема, тож текст лишається одним рядком.
+/// The state and the cover caption. The second lyrics line takes the place of the company and album while it
+/// is on the card; without a cover there is no caption, so the text stays on one line.
 fn state_and_caption(p: &Presence, line: &str) -> (String, String) {
     let (first, second) = if image_url(p).is_some() { cues::rows(line) } else { (line, "") };
     let state = if line.is_empty() { p.artist.clone() } else { format!("♪ {first}") };
     (state, if second.is_empty() { about(p) } else { second.into() })
 }
 
-/// Підпис під обкладинкою: компанія спереду, щоб довга назва альбому її не обрізала.
+/// Caption under the cover: the company goes first, so that a long album title does not cut
+/// it off.
 fn about(p: &Presence) -> String {
     [p.company.as_str(), &p.album].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
 }
@@ -443,8 +453,8 @@ fn build(p: &Presence, line: &str, buttons: Option<&[DiscordButton]>) -> Activit
     activity
 }
 
-/// «Слухати разом» – першою, далі кнопки з конфігу (`None` – на YouTube Music); Discord показує максимум дві.
-/// Party secrets (кнопка «Join» самого Discord) несумісні з buttons, тому їх не шлемо.
+/// "Listen along" goes first, then the buttons from the config (`None` – to YouTube Music); Discord shows two
+/// at most. Party secrets (Discord's own "Join" button) are incompatible with buttons, so they are not sent.
 fn links(p: &Presence, buttons: Option<&[DiscordButton]>) -> Vec<(String, String)> {
     let ours = [DiscordButton { label: tr(YOUTUBE_LABEL).into(), url: "https://music.youtube.com/watch?v={videoId}".into() }];
     let buttons = buttons.unwrap_or(&ours);
@@ -582,7 +592,7 @@ mod tests {
         assert_eq!(next_send(&sends(t, &[0, 4, 8, 12, 16]), true), at(20));
     }
 
-    /// Проганяє сцену на вигаданому годиннику. `events` – `(секунда, картка; None – пауза)`; повертає всі відправлення.
+    /// Runs a scene on a made-up clock. `events` – `(second, card; None – pause)`; returns everything sent.
     fn play(start: Instant, events: Vec<(f64, Msg)>, until: f64) -> Vec<(f64, Option<(Presence, String)>)> {
         let clock = |s: f64| start + Duration::from_secs_f64(s);
         let mut stage = Stage::default();
@@ -625,7 +635,7 @@ mod tests {
 
     #[test]
     fn a_whole_evening_stays_within_the_limit() {
-        // Старт далеко від нуля годинника: `zero` перемотаної пісні лежить у минулому.
+        // Starts far from the clock's zero: the `zero` of a seeked song lies in the past.
         let start = Instant::now() + Duration::from_secs(4000);
         let first = singing(start, "rap", 0.0, 0.0);
         let button = Presence { listen: "https://a/listen#x".into(), ..first.clone() };
@@ -636,13 +646,13 @@ mod tests {
         let out = play(start, events, 220.0);
         never_over_the_limit(&out);
         let first_after = |at: f64, is: &dyn Fn(&Option<(Presence, String)>) -> bool| out.iter().find(|(t, card)| *t >= at - 0.01 && is(card)).map(|(t, _)| t - at).unwrap();
-        // Кнопка, перемотка, новий трек і пауза не чекають рядків.
+        // The button, a seek, a new track and a pause do not wait for the lines.
         assert!(first_after(1.0, &|c| c.as_ref().is_some_and(|(p, _)| !p.listen.is_empty())) < 0.2);
         assert!(first_after(30.0, &|c| c.as_ref().is_some_and(|(p, _)| !p.company.is_empty())) < 8.0);
         assert!(first_after(61.0, &|c| c.as_ref().is_some_and(|(p, _)| p.started_at < -100)) < 0.2);
         assert!(first_after(100.5, &|c| c.as_ref().is_some_and(|(p, _)| p.title == "next")) < 0.2);
         assert!(first_after(140.0, &|c| c.is_none()) < 0.2);
-        // Між треками картка не блимала.
+        // The card did not flicker between tracks.
         assert!(!out.iter().any(|(t, card)| (100.0..101.0).contains(t) && card.is_none()));
     }
 

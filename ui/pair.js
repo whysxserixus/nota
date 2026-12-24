@@ -1,6 +1,7 @@
 "use strict";
 
-// Сторінка «немає доступу» в браузері: запит на пейринг з кодом, який треба звірити на ПК.
+// The "no access" page in the browser: a pairing request with a code to be compared on the
+// PC.
 (() => {
   const $ = (id) => document.getElementById(id);
   const call = async (path, body) => {

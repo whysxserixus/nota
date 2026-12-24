@@ -1,7 +1,8 @@
 "use strict";
 
-// Поки Nota довго схована в треї, Rust вивантажує цю сторінку (`src/page.rs`). Перед тим вона складає в sessionStorage,
-// що було відкрито, а коли вікно показують, відкриває те саме місце з тих самих відповідей, без запитів у мережу.
+// While Nota stays hidden in the tray for long, Rust unloads this page (`src/page.rs`). Before that it puts
+// what was open into sessionStorage, and when the window is shown, opens the same place from the same
+// answers, without network requests.
 const REST_KEY = "nota.rest";
 
 function saveView() {
@@ -10,7 +11,8 @@ function saveView() {
     navigation: { ...savedNavigation, [service]: { stack: historyStack, index: historyIndex } },
     seed: pageSeed,
     scroll: view.scrollTop,
-    // Скільки довантажено в кожному списку з «Показати ще» (`size` і `grow` самого списку).
+    // How much was loaded in each list with "Show more" (`size` and `grow` of the list
+    // itself).
     lists: [...view.querySelectorAll("[data-grows]")].map((list) => list.size()),
     localQuery,
     search: searchInput.value,
@@ -25,7 +27,8 @@ function saveView() {
   try {
     sessionStorage.setItem(REST_KEY, JSON.stringify({ ...state, data: [...pageData] }));
   } catch (_) {
-    // Відповіді завеликі для сховища: місце те саме, а дані сторінка завантажить знову.
+    // The answers are too large for the storage: the place is the same, but the page loads
+    // the data again.
     sessionStorage.setItem(REST_KEY, JSON.stringify({ ...state, data: [] }));
   }
 }
@@ -60,18 +63,20 @@ async function restoreView(saved) {
 }
 
 listen("page-rest", async () => {
-  // У відкритому діалозі міг лишитися набраний текст: сторінка чекає, поки його закриють.
+  // An open dialog may hold typed text: the page waits until it is closed.
   if ([...document.querySelectorAll(".scrim")].some(isOpen) || pageHolds.some((held) => held())) return;
   saveView();
   await Promise.allSettled(subscriptions.map(async (done) => (await done)()));
   invoke("page_rest");
 });
 
-// Останній крок запуску: сторінка відкривається й каже Rust, що слухає події (на пульті казати нема кому).
+// The last step of the launch: the page opens and tells Rust that it listens to events (on the remote
+// there is nobody to tell).
 async function openPage() {
   const saved = takeView();
   if (saved) {
-    // Одразу: відповідь `update_get` уже в дорозі, і відкладене оновлення не має показатися знову.
+    // At once: the `update_get` answer is already on its way, and a postponed update must not
+    // show up again.
     ({ updateSeen, updateDismissed, localQuery } = saved);
     Object.assign(savedNavigation, saved.navigation);
   }

@@ -1,37 +1,42 @@
-//! Вікна `main`/`engine`/`mini`, монітори, трей і глобальні гарячі клавіші.
+//! Windows `main`/`engine`/`mini`, monitors, tray and global hotkeys.
 
 use crate::*;
 
 const MINI_W: f64 = 480.0;
 const MINI_H: f64 = 152.0;
 const MINI_H_EXPANDED: f64 = 560.0;
-/// Відступ міні-плеєра від країв робочої області (логічні пікселі).
+/// Margin of the mini player from the edges of the work area (logical pixels).
 const MINI_MARGIN: f64 = 24.0;
-/// Чи розгорнуто текст у міні-плеєрі (від нього залежить висота вікна).
+/// Whether the lyrics are expanded in the mini player (the window height depends on it).
 static MINI_EXPANDED: AtomicBool = AtomicBool::new(false);
-/// Головне вікно сховане саме через відкриття міні-плеєра – повернути, коли міні-плеєр закриють.
+/// The main window was hidden because the mini player opened – bring it back when the mini
+/// player is closed.
 static MAIN_HIDDEN_BY_MINI: AtomicBool = AtomicBool::new(false);
-/// Головне вікно згорнуте: його сторінку ховаємо так само, як при закритті в трей.
+/// The main window is minimised: its page is hidden the same way as when closing to the
+/// tray.
 static MAIN_MINIMIZED: AtomicBool = AtomicBool::new(false);
-/// Міні-плеєр створюється при першому відкритті; прапорець не дає створити два.
+/// The mini player is created when first opened; the flag prevents creating two.
 static MINI_BUILDING: AtomicBool = AtomicBool::new(false);
-/// Програмне позиціонування міні-плеєра: не записуємо проміжну геометрію в `window.json`.
+/// The mini player is being positioned by the program: do not record the intermediate
+/// geometry in `window.json`.
 static MINI_PLACING: AtomicBool = AtomicBool::new(false);
-/// Коефіцієнт системного масштабування тексту (WebView2 `devicePixelRatio / scale_factor`, у проміле).
+/// System text scaling factor (WebView2 `devicePixelRatio / scale_factor`, in thousandths).
 static MINI_TEXT_SCALE: AtomicU64 = AtomicU64::new(1000);
-/// Фактично потрібні логічні розміри згорнутого міні-плеєра після рендера шрифтів.
+/// Logical sizes the collapsed mini player really needs after the fonts are rendered.
 static MINI_FIT_W: AtomicU64 = AtomicU64::new(0);
 static MINI_FIT_H: AtomicU64 = AtomicU64::new(0);
-/// Вікно двигуна на екрані (вхід в акаунт): фільтр сторінки пропускає картинки й шрифти.
+/// The engine window is on screen (account sign-in): the page filter lets images and fonts
+/// through.
 static ENGINE_TRIM: AtomicBool = AtomicBool::new(true);
-/// Прапорці спільні для всіх вікон: WebView2 з одним профілем – один браузерний процес.
-/// `--disable-backgrounding-occluded-windows` потрібен двигуну: його вікно сховане, і без прапорця
-/// Chromium вважав би сторінку невидимою й пригальмовував її таймери (сторож тоді бачить «мертвий» двигун).
-/// Тому сторінки `main` і `mini` ховаємо явно (`hide_window`), інакше вони малюють анімації й у треї.
+/// The flags are shared by all windows: WebView2 with one profile is one browser process.
+/// `--disable-backgrounding-occluded-windows` is needed by the engine: its window is hidden, and without
+/// the flag Chromium would consider the page invisible and throttle its timers (the watchdog then sees a
+/// "dead" engine). That is why the `main` and `mini` pages are hidden explicitly (`hide_window`), otherwise
+/// they draw animations even in the tray.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
 --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
 --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --enable-blink-features=AudioVideoTracks";
-/// У debug-збірці `NOTA_BROWSER_ARGS` дописує свої прапорці (напр. `--remote-debugging-port=…` для перевірок).
+/// In a debug build `NOTA_BROWSER_ARGS` appends its own flags (e.g. `--remote-debugging-port=…` for checks).
 pub(crate) fn browser_args() -> String {
     #[cfg(debug_assertions)]
     if let Ok(extra) = std::env::var("NOTA_BROWSER_ARGS") {
@@ -40,7 +45,8 @@ pub(crate) fn browser_args() -> String {
     BROWSER_ARGS.into()
 }
 pub(crate) const MINIMIZED_ARG: &str = "--minimized";
-/// Тло вікна, поки сторінка вантажиться: `--surface` стандартної теми з `ui/tokens.css`, а не біле.
+/// Window background while the page loads: `--surface` of the default theme from `ui/tokens.css`
+/// instead of white.
 const MAIN_BACKGROUND: tauri::window::Color = tauri::window::Color(13, 11, 17, 255);
 const MAIN_SIZE: placement::Sizes = placement::Sizes { default: (1240.0, 800.0), min: (400.0, 560.0), frame: (0.0, 0.0) };
 
@@ -59,7 +65,7 @@ pub(crate) fn mini_set_expanded(window: WebviewWindow, expanded: bool) {
     };
     let (w, h) = placement::physical(mini_size(), window.scale_factor().unwrap_or(1.0));
     let now = placement::Rect { x: pos.x, y: pos.y, w: size.width, h: size.height };
-    // Низ лишається на місці: текст розгортається вгору.
+    // The bottom stays in place: the lyrics expand upwards.
     let rect = placement::Rect { x: pos.x, y: pos.y + size.height as i32 - h as i32, w, h };
     let screens = screens(&window);
     let rect = placement::screen_at(now, &screens).map_or(rect, |screen| placement::keep_inside(rect, screen));
@@ -112,7 +118,8 @@ pub(crate) fn show_main(app: AppHandle) {
     show_main_window(&app);
 }
 
-/// Дія для аргументів другого запуску: рівно один і лише зі списку. Решта – звичайний запуск, він показує вікно.
+/// Action for the arguments of a second launch: exactly one and only from the list. Anything else is an
+/// ordinary launch, which shows the window.
 fn launch_action<S: AsRef<str>>(args: &[S]) -> Option<&'static str> {
     let [_, arg] = args else { return None };
     match arg.as_ref() {
@@ -123,7 +130,7 @@ fn launch_action<S: AsRef<str>>(args: &[S]) -> Option<&'static str> {
     }
 }
 
-/// Nota запустили, коли вона вже працює: ярлик, скрипт чи посилання `nota://`.
+/// Nota was launched while already running: a shortcut, a script or a `nota://` link.
 pub(crate) fn second_launch(app: &AppHandle, args: &[String]) {
     match launch_action(args) {
         Some(action) => do_control(app, action, None),
@@ -140,19 +147,20 @@ pub(crate) fn show_main_window(app: &AppHandle) {
     }
 }
 
-/// Показує вікно `main`/`mini` разом зі сторінкою.
+/// Shows the `main`/`mini` window together with its page.
 pub(crate) fn show_window(window: &WebviewWindow) {
     let _ = window.show();
     set_page_shown(window, true);
 }
 
-/// Ховає вікно `main`/`mini` разом зі сторінкою. `window.hide()` ховає лише вікно Windows, а сторінка
-/// (контролер WebView2) лишається «видимою» й малює кадри. Двигуна це не стосується: його сторінка
-/// мусить грати й звітувати у схованому вікні.
+/// Hides the `main`/`mini` window together with its page. `window.hide()` hides only the Windows
+/// window, while the page (the WebView2 controller) stays "visible" and draws frames. This does not
+/// concern the engine: its page must play and report in a hidden window.
 pub(crate) fn hide_window(window: &WebviewWindow) {
     set_page_shown(window, false);
     let _ = window.hide();
-    // Вікно, яке показав запит на підключення (`remote::attention`), tao вважає схованим і не чіпає.
+    // A window shown by a connection request (`remote::attention`) is considered hidden by tao
+    // and left alone.
     #[cfg(windows)]
     if let (true, Ok(hwnd)) = (window.is_visible().unwrap_or(false), window.hwnd()) {
         use ::windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::{ShowWindow, SW_HIDE}};
@@ -163,9 +171,10 @@ pub(crate) fn hide_window(window: &WebviewWindow) {
     }
 }
 
-/// `Webview::hide` – це `controller.SetIsVisible(false)`: сторінка отримує `document.hidden`,
-/// кадри, rAF і CSS-анімації зупиняються. Схованій сторінці ще й кажемо віддати пам'ять.
-/// Показ головного вікна будить приспаний двигун: інтерфейс одразу проситиме в нього дані.
+/// `Webview::hide` is `controller.SetIsVisible(false)`: the page gets `document.hidden`, and
+/// frames, rAF and CSS animations stop. A hidden page is also told to give memory back.
+/// Showing the main window wakes the sleeping engine: the interface will ask it for data at
+/// once.
 fn set_page_shown(window: &WebviewWindow, shown: bool) {
     let page: &tauri::Webview = window.as_ref();
     let _ = if shown { page.show() } else { page.hide() };
@@ -191,7 +200,7 @@ fn memory_level(window: &WebviewWindow, low: bool) {
     });
 }
 
-/// Згортання головного вікна ховає його сторінку, розгортання – показує.
+/// Minimising the main window hides its page, restoring it shows the page.
 pub(crate) fn main_resized(window: &Window) {
     let minimized = window.is_minimized().unwrap_or(false);
     if MAIN_MINIMIZED.swap(minimized, Ordering::Relaxed) != minimized && window.is_visible().unwrap_or(false) {
@@ -210,8 +219,9 @@ fn toggle_mini(app: &AppHandle) {
             if MINI_BUILDING.swap(true, Ordering::Relaxed) {
                 return;
             }
-            // WebView2 не створюється з потоку подій (трей, гаряча клавіша, синхронна команда):
-            // він чекає на той самий цикл повідомлень, тож будуємо вікно з окремого потоку.
+            // WebView2 cannot be created from the event thread (tray, hotkey, synchronous
+            // command): it waits for the same message loop, so the window is built from a
+            // separate thread.
             let app = app.clone();
             std::thread::spawn(move || {
                 match build_mini_window(&app) {
@@ -228,7 +238,8 @@ fn open_mini(app: &AppHandle, mini: &WebviewWindow) {
     MINI_PLACING.store(true, Ordering::Relaxed);
     place_mini(mini);
     show_window(mini);
-    // Повторне вирівнювання в головному потоці після показу, щоб Windows/WebView2 встигли застосувати DPI.
+    // Align again on the main thread after showing, so that Windows/WebView2 have time to apply the
+    // DPI.
     let mini_again = mini.clone();
     if mini
         .run_on_main_thread(move || {
@@ -268,7 +279,7 @@ fn mini_size() -> (f64, f64) {
     (w * text_scale, h * text_scale)
 }
 
-/// Де головне вікно зараз (або де було востаннє, якщо згорнуте) – фізичні пікселі.
+/// Where the main window is now (or was last, if minimised) – physical pixels.
 fn main_rect(app: &AppHandle) -> Option<placement::Rect> {
     let main = app.get_webview_window("main")?;
     if !main.is_minimized().unwrap_or(false) {
@@ -279,8 +290,9 @@ fn main_rect(app: &AppHandle) -> Option<placement::Rect> {
     app.state::<Shared>().window_saved.locked().rect
 }
 
-/// Ставить міні-плеєр на потрібний монітор. Розмір – у фізичних пікселях саме цього монітора:
-/// інакше вікно, створене на моніторі з іншим масштабом, лишається замалим і обрізає вміст.
+/// Puts the mini player on the required monitor. The size is in physical pixels of that very
+/// monitor: otherwise a window created on a monitor with another scale stays too small and
+/// cuts off its content.
 fn place_mini(mini: &WebviewWindow) {
     let app = mini.app_handle();
     let shared = app.state::<Shared>();
@@ -292,8 +304,8 @@ fn place_mini(mini: &WebviewWindow) {
     }
 }
 
-/// Міні-плеєр перетягли на монітор з іншим масштабом: тримаємо його логічний розмір
-/// (сам Windows цього не робить, коли вимкнено «Показувати вміст вікна під час перетягування»).
+/// The mini player was dragged to a monitor with another scale: keep its logical size (Windows
+/// itself does not do so when "Show window contents while dragging" is off).
 pub(crate) fn mini_scale_changed(window: &Window, scale: f64) {
     let mini = window.clone();
     let _ = window.run_on_main_thread(move || {
@@ -388,15 +400,16 @@ fn place_main(window: &WebviewWindow, wanted: &str) {
     }
 }
 
-/// Рамка й заголовок нерозгорнутого вікна навколо сторінки, логічні пікселі.
+/// Frame and title bar of a non-maximised window around the page, logical pixels.
 fn frame(window: &WebviewWindow) -> (f64, f64) {
     let (Ok(outer), Ok(inner)) = (window.outer_size(), window.inner_size()) else { return (0.0, 0.0) };
     let scale = window.scale_factor().unwrap_or(1.0);
     (outer.width.saturating_sub(inner.width) as f64 / scale, outer.height.saturating_sub(inner.height) as f64 / scale)
 }
 
-/// Чи розгорнуто вікно – за самою Windows. `is_maximized()` у tao оновлюється лише в WM_SIZE, а `Moved`
-/// приходить раніше (з WM_WINDOWPOSCHANGED), тож при розгортанні геометрію на весь екран записали б як звичайну.
+/// Whether the window is maximised, according to Windows itself. tao updates `is_maximized()` only in
+/// WM_SIZE, while `Moved` comes earlier (from WM_WINDOWPOSCHANGED), so on maximising the full-screen geometry
+/// would be recorded as the normal one.
 fn maximized(window: &Window) -> bool {
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
@@ -433,7 +446,7 @@ pub(crate) fn remember_mini(window: &Window) {
     save_window_later(window.app_handle());
 }
 
-/// Пише window.json через секунду після останнього руху вікна.
+/// Writes window.json a second after the last movement of the window.
 fn save_window_later(app: &AppHandle) {
     let generation = app.state::<Shared>().window_moves.fetch_add(1, Ordering::Relaxed) + 1;
     let app = app.clone();
@@ -493,7 +506,8 @@ pub(crate) fn monitors_get(window: WebviewWindow, shared: State<'_, Shared>) -> 
     MonitorsView { selected: cfg.window_monitor.clone(), mini: cfg.mini_monitor.clone(), mini_hides_main: cfg.mini_hides_main, monitors }
 }
 
-/// `mini` – вибір монітора для міні-плеєра (`"same"`, `""` або ім'я), інакше для головного вікна.
+/// `mini` – choosing the monitor for the mini player (`"same"`, `""` or a name), otherwise for
+/// the main window.
 #[tauri::command]
 pub(crate) fn monitor_set(app: AppHandle, window: WebviewWindow, shared: State<'_, Shared>, id: String, mini: Option<bool>) {
     let mini = mini.unwrap_or(false);
@@ -544,8 +558,9 @@ pub(crate) fn cover_motion_set(app: AppHandle, shared: State<'_, Shared>, on: bo
     config::save(&app, &cfg);
 }
 
-/// Чи закрите вікно іншими повністю: рух обкладинки тоді ніхто не бачить. Chromium сам цього не скаже –
-/// його виявлення перекриття вимкнене прапорцем (`BROWSER_ARGS`). Напівпрозорі вікна (оверлеї) не рахуємо.
+/// Whether the window is completely covered by others: then nobody sees the cover moving. Chromium will
+/// not say so itself – its occlusion detection is turned off by a flag (`BROWSER_ARGS`). Translucent
+/// windows (overlays) do not count.
 #[tauri::command]
 pub(crate) fn window_covered(window: WebviewWindow) -> bool {
     #[cfg(windows)]
@@ -576,7 +591,8 @@ unsafe fn covered(hwnd: ::windows::Win32::Foundation::HWND) -> bool {
             return true;
         }
         let left = CreateRectRgnIndirect(&attribute::<RECT>(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS));
-        // Розгорнуте вікно на кілька пікселів виступає за монітор: їх ніхто не закриє.
+        // A maximised window extends a few pixels past the monitor: nothing will cover
+        // those.
         if IsZoomed(hwnd).as_bool() {
             let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
@@ -632,7 +648,8 @@ pub(crate) fn build_engine_window(app: &AppHandle, cfg: &config::Config) -> taur
     Ok(())
 }
 
-/// Показує вікно двигуна (вхід в акаунт) – зі сторінкою як є: картинки й шрифти потрібні людині.
+/// Shows the engine window (account sign-in) with the page as it is: a person needs the images
+/// and fonts.
 pub(crate) fn show_engine(engine: &WebviewWindow) {
     if service::is_spotify(&engine.state::<Shared>()) {
         return;
@@ -650,9 +667,10 @@ pub(crate) fn hide_engine(app: &AppHandle) {
     ENGINE_TRIM.store(true, Ordering::Relaxed);
 }
 
-/// Фільтр запитів схованої сторінки двигуна: картинки, шрифти й телеметрія отримують порожню
-/// відповідь 204 (що саме – `engine_blocks`). Фільтри вузькі, щоб звук і API не йшли через обробник.
-/// Відповідаємо лише на https: `http://*.localhost` (IPC Tauri) обробляє wry своїм обробником.
+/// Request filter of the hidden engine page: images, fonts and telemetry get an empty 204 response
+/// (which ones – see `engine_blocks`). The filters are narrow, so that audio and the API do not go
+/// through the handler. We answer only on https: `http://*.localhost` (Tauri IPC) is handled by
+/// wry's own handler.
 #[cfg(windows)]
 fn trim_engine(engine: &WebviewWindow) {
     use webview2_com::{
@@ -675,7 +693,7 @@ fn trim_engine(engine: &WebviewWindow) {
     let result = engine.with_webview(|webview| unsafe {
         let env = webview.environment();
         let Ok(core) = webview.controller().CoreWebView2() else { return };
-        // Як у wry: новий API бачить і запити service worker'а.
+        // As in wry: the new API also sees requests of the service worker.
         let core22 = core.cast::<ICoreWebView2_22>().ok();
         for (uri, context) in FILTERS {
             let uri = HSTRING::from(uri);
@@ -711,8 +729,8 @@ fn trim_engine(engine: &WebviewWindow) {
     }
 }
 
-/// Позицію й розмір у пікселях монітора ставить `place_mini` при кожному відкритті.
-/// Створюється лише при першому відкритті (`toggle_mini`) – і не з потоку подій.
+/// The position and size in monitor pixels are set by `place_mini` on every opening.
+/// Created only when first opened (`toggle_mini`) – and not from the event thread.
 fn build_mini_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let on_top = app.state::<Shared>().config.locked().mini_always_on_top;
     WebviewWindowBuilder::new(app, "mini", WebviewUrl::App("mini.html".into()))
@@ -762,7 +780,7 @@ fn open_log() {
     let _ = std::process::Command::new("explorer").arg(path).spawn();
 }
 
-/// Меню трея під поточну мову й сервіс.
+/// Tray menu for the current language and service.
 pub(crate) fn refresh_tray(app: &AppHandle) {
     let Some(tray) = app.tray_by_id("nota-tray") else { return };
     match tray_menu(app) {
@@ -819,7 +837,7 @@ mod tests {
         assert_eq!(launch_action(&["nota.exe", "--next"]), Some("next"));
         assert_eq!(launch_action(&["nota.exe", "--previous"]), Some("previous"));
         assert_eq!(launch_action(&["nota.exe", "--toggle"]), Some("toggle"));
-        // Решта лише показує вікно.
+        // Anything else only shows the window.
         for args in [
             &["nota.exe"][..],
             &["nota.exe", "--show"],

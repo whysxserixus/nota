@@ -1,7 +1,8 @@
 "use strict";
 
-// Імпорт плейлиста: джерело (CSV, а для YouTube Music ще й Spotify) → пошук в увімкненому сервісі → перевірка → новий приватний плейлист.
-// Стан живе тут, а не в сторінці: пошук триває, поки гортаєш інше. В акаунт пише лише кнопка «Створити плейлист».
+// Playlist import: source (CSV, and for YouTube Music also Spotify) → search in the enabled service → review
+// → a new private playlist. The state lives here, not in the page: the search goes on while you browse
+// elsewhere. Only the "Create playlist" button writes to the account.
 {
   const PAGE = 100;
   const fresh = () => ({ stage: "source", token: 0, name: "", link: "", fromSpotify: false, skipped: 0, cut: 0, rows: [], filter: "all", shown: PAGE, busy: "", done: 0, total: 0, error: "", written: null });
@@ -10,10 +11,11 @@
   let playlists = { items: null, error: "", loading: false };
 
   const container = () => document.querySelector("[data-import]");
-  // Знайдене, вибір і назва живуть лише тут; підсумок тримає сторінку, поки він на екрані.
+  // The matches, the choices and the title live only here; the summary holds the page while
+  // it is on screen.
   pageHolds.push(() => Boolean(job.busy) || (job.stage === "review" && job.rows.length > 0) || (job.stage === "done" && Boolean(container())));
   const count = (n) => `${n} ${plural(n, "трек", "треки", "треків")}`;
-  // Дві пісні могли вказати на той самий трек: у плейлист він піде раз.
+  // Two songs may have pointed to the same track: it goes into the playlist once.
   const chosen = () => [...new Set(job.rows.filter((row) => row.on && row.pick).map((row) => row.pick.videoId))];
   const inFilter = {
     all: () => true,
@@ -28,7 +30,7 @@
     render();
   };
 
-  // Джерело
+  // Source
 
   async function loadPlaylists() {
     playlists = { items: null, error: "", loading: true };
@@ -67,7 +69,7 @@
   const fromFile = (file) =>
     begin(file.name.replace(/\.(csv|tsv|txt)$/i, "").replace(/_/g, " ").trim(), async () => invoke("import_csv", new Uint8Array(await file.arrayBuffer())));
 
-  // Пошук
+  // Search
 
   async function match(rows) {
     const mine = job;
@@ -104,7 +106,7 @@
     });
   }
 
-  // Перевірка
+  // Review
 
   const trackLine = (track) => [track.artist, track.duration ? formatTime(track.duration) : ""].filter(Boolean).join(" · ");
 
@@ -205,7 +207,8 @@
     if (row.node && row.node.isConnected) row.node.replaceWith(rowNode(row));
   }
 
-  // Шапка з прогресом і кнопками: змінюється на кожен знайдений трек, тож малюємо не частіше кадру.
+  // Header with the progress and buttons: changes with every track found, so it is drawn no more
+  // than once per frame.
   let headFrame = 0;
   function paintHead() {
     if (!headFrame) {
@@ -262,7 +265,7 @@
     ].filter(Boolean);
   }
 
-  // Запис
+  // Writing
 
   async function write(ids, playlist = null) {
     if (needsSpotifyEdit()) return;
@@ -312,7 +315,7 @@
     ];
   }
 
-  // Сторінка
+  // Page
 
   function sourceNodes() {
     if (job.busy) return [progress()];
@@ -345,7 +348,7 @@
         h("button", { class: "primary", type: "button", onclick: () => file.click() }, icon("plus"), t("Вибрати файл")),
         file,
       ),
-      // Свій же плейлист Spotify у Spotify переносити нема куди.
+      // There is no point in transferring the user's own Spotify playlist to Spotify.
       onSpotify() ? null : h("div", { class: "im-card" }, spotifyLogo(), h("p", { class: "sp-note", text: t("Твої власні плейлисти й улюблені треки. Nota лише читає їх назви.") }), ...spotifyBody),
     ].filter(Boolean);
   }
@@ -395,12 +398,12 @@
     if (job.stage === "source" && !job.busy) render();
   });
 
-  // Знайдене в одному сервісі для іншого не годиться.
+  // What was found in one service does not suit another.
   listen("service", reset);
 
   VIEWS.import = async () => {
     const box = h("div", { class: "im", "data-import": "" });
-    // Вміст з'явиться, коли сторінка вже в документі: далі її перемальовують події.
+    // The content appears once the page is in the document: from then on events redraw it.
     queueMicrotask(() => requestAnimationFrame(() => (spotify.signedIn && !onSpotify() && !playlists.items && job.stage === "source" ? loadPlaylists() : render())));
     return [h("h1", { text: t("Імпорт плейлиста") }), box];
   };

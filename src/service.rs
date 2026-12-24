@@ -1,16 +1,17 @@
-//! Увімкнений сервіс – YouTube Music або Spotify, завжди рівно один. Перемикання зупиняє старий, зберігає його
-//! чергу й місце у власному файлі (`session::path`) і піднімає чергу нового на паузі. Разом вони не працюють ніколи.
+//! The enabled service – YouTube Music or Spotify, always exactly one. Switching stops the old one, saves its
+//! queue and place in its own file (`session::path`) and brings up the queue of the new one paused. They
+//! never work together.
 
 use crate::*;
 
-/// Перемикання йдуть по одному, хоч би як швидко клацали.
+/// Switches go one at a time, however fast the clicking.
 static TURN: Mutex<()> = Mutex::new(());
 
 pub(crate) fn is_spotify(shared: &Shared) -> bool {
     shared.playback.locked().service == Source::Spotify
 }
 
-/// Для того, що є лише в YouTube Music.
+/// For what exists only in YouTube Music.
 pub(crate) fn youtube_only(shared: &Shared) -> Result<(), String> {
     if is_spotify(shared) {
         return Err(tr("Зі Spotify це не працює – перемкнись на YouTube Music").into());
@@ -30,7 +31,7 @@ pub(crate) async fn service_set(app: AppHandle, service: String) -> Result<(), S
         "spotify" => Source::Spotify,
         _ => return Err(tr("невідомий сервіс").into()),
     };
-    // Диск і вікна – не на головному потоці.
+    // Disk and windows – not on the main thread.
     tauri::async_runtime::spawn_blocking(move || switch(&app, service)).await.map_err(|err| err.to_string())
 }
 
@@ -40,11 +41,12 @@ fn switch(app: &AppHandle, to: Source) {
     if shared.playback.locked().service == to {
         return;
     }
-    // Місце зберігаємо, поки плеєр ще грає: після зупинки позиції вже не дізнатись.
+    // The place is saved while the player is still playing: after stopping, the position
+    // cannot be learned any more.
     write_session(app, true, true);
-    // Усе, що старий сервіс ще вантажив, застаріло.
+    // Everything the old service was still loading is outdated.
     shared.load_generation.fetch_add(1, Ordering::Relaxed);
-    // Гості шукали в каталозі старого сервісу.
+    // Guests were searching in the catalogue of the old service.
     remote::party_stop();
     match to {
         Source::Spotify => {
@@ -66,7 +68,7 @@ fn switch(app: &AppHandle, to: Source) {
         pb.current().map(|t| t.video_id.clone())
     };
     if to == Source::Youtube {
-        // Плеєр, який саме під'єднувався, міг відкритись уже після першого закриття.
+        // A player that was just connecting may have opened after the first close.
         spotify::sdk::close(app);
     }
     *shared.resume.locked() = current.map(|video_id| Resume { video_id, start: position, paused: true, sent: false });

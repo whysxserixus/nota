@@ -62,7 +62,8 @@ use engine::*;
 use player::*;
 use windows::*;
 
-/// `lock()`, що переживає отруєння: паніка в одному потоці не кладе весь плеєр.
+/// `lock()` that survives poisoning: a panic in one thread does not bring the whole player
+/// down.
 trait Locked<T> {
     fn locked(&self) -> MutexGuard<'_, T>;
 }
@@ -83,7 +84,7 @@ struct EngineState {
     duration: f64,
     status: String,
     ad: bool,
-    /// Чому `status` – error, словами плеєра; для журналу.
+    /// Why `status` is error, in the player's words; for the log.
     reason: String,
 }
 
@@ -135,7 +136,7 @@ struct NowPlaying {
 struct QueueView {
     tracks: Vec<Track>,
     index: Option<usize>,
-    /// Номер для `queue_undo`; `None` – попередньої черги нема.
+    /// Number for `queue_undo`; `None` – there is no previous queue.
     undo: Option<u64>,
 }
 
@@ -176,21 +177,22 @@ struct Shared {
     window_saved: Mutex<placement::Saved>,
     window_moves: AtomicU64,
     audio: Mutex<HashMap<String, Option<Track>>>,
-    /// Відомі оцінки: чи має трек дизлайк (`player::next_in_queue`).
+    /// Known ratings: whether a track is disliked (`player::next_in_queue`).
     disliked: Mutex<HashMap<String, bool>>,
     load_generation: AtomicU64,
     lyric_offsets: Mutex<HashMap<String, f64>>,
     offsets_file: Option<std::path::PathBuf>,
-    /// Останній стан плеєра Spotify в тій самій формі, що й `engine`.
+    /// Last state of the Spotify player in the same form as `engine`.
     spotify: Mutex<EngineState>,
-    /// Вхід у Spotify дозволяє змінювати бібліотеку й плейлисти.
-    /// Коли плеєр Spotify востаннє сказав, де він.
+    /// The Spotify sign-in allows changing the library and playlists. When the Spotify
+    /// player last said where it is.
     spotify_seen: Mutex<Option<Instant>>,
     spotify_edit: AtomicBool,
     dislikes: spotify::Dislikes,
 }
 
-/// Запит тексту для поточного треку: не дублюємо, а після помилки чекаємо дедалі довше.
+/// Lyrics request for the current track: not duplicated, and after an error we wait longer
+/// and longer.
 #[derive(Default)]
 struct LyricsRequest {
     key: String,
@@ -199,7 +201,8 @@ struct LyricsRequest {
     retry_at: Option<Instant>,
 }
 
-/// Що вже записано в session.json / position.json, щоб не писати те саме знову.
+/// What is already written to session.json / position.json, so as not to write the same
+/// again.
 #[derive(Default)]
 struct SessionMark {
     at: Option<Instant>,
@@ -214,14 +217,14 @@ struct Resume {
     sent: bool,
 }
 
-/// Чи це встановлена Nota, а не запасна копія чи тестова збірка: лише вона записує себе в Windows. Інакше стара
-/// копія, запущена раз, перехопила б посилання й автозапуск.
+/// Whether this is the installed Nota and not a spare copy or a test build: only it registers itself in
+/// Windows. Otherwise an old copy, launched once, would take over links and autostart.
 pub(crate) fn installed() -> bool {
     let named = std::env::current_exe().is_ok_and(|exe| exe.file_name().is_some_and(|name| name.eq_ignore_ascii_case("Nota.exe")));
     named && !cfg!(debug_assertions)
 }
 
-/// Автозапуск пам'ятає повний шлях, а portable exe міг переїхати.
+/// Autostart remembers the full path, and a portable exe may have moved.
 fn refresh_autostart(app: &AppHandle) {
     let launcher = app.autolaunch();
     if installed() && launcher.is_enabled().unwrap_or(false) {
@@ -231,8 +234,9 @@ fn refresh_autostart(app: &AppHandle) {
     }
 }
 
-/// `nota://listen/<код>`: схему пишемо в HKCU на кожному старті (portable exe міг переїхати),
-/// посилання з командного рядка – одразу, від другої копії – через single-instance → deep-link.
+/// `nota://listen/<code>`: the scheme is written to HKCU on every start (a portable exe may
+/// have moved); a link from the command line is handled at once, one from a second copy goes
+/// through single-instance → deep-link.
 fn open_listen_links(app: &AppHandle) {
     use tauri_plugin_deep_link::DeepLinkExt;
     let links = app.deep_link();
@@ -467,7 +471,7 @@ fn main() {
             sync::start(&handle);
             sync::pull(&handle);
             watch_engine(&handle);
-            // «Продовжувати відтворення» для локального файлу: чекати на готовність двигуна йому не треба.
+            // "Resume playback" for a local file: it need not wait for the engine to be ready.
             if plays_local(&handle.state::<Shared>()) {
                 resume_session(&handle, false);
             }
@@ -475,7 +479,8 @@ fn main() {
             open_listen_links(&handle);
             refresh_autostart(&handle);
             if cfg.service == Source::Spotify {
-                // YouTube Music продовжує трек сам, щойно двигун готовий; Spotify чекати нема кого.
+                // YouTube Music continues the track itself as soon as the engine is ready;
+                // for Spotify there is nobody to wait for.
                 resume_session(&handle, false);
             }
             Ok(())

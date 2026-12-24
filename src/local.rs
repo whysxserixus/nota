@@ -1,7 +1,8 @@
-//! Локальні файли: індекс тек користувача (`local.json`), теги, протокол `notalocal` і приховане вікно
-//! `local`, яке грає ці файли. Вікно має той самий `inject.js`, що й двигун (гучність, еквалайзер, ефекти,
-//! спектр, кросфейд, звіти стану), лише замість сторінки YouTube Music – плеєр із `local_player.js`.
-//! Сторінка двигуна до файлів доступу не має: протокол дивиться, яке вікно питає.
+//! Local files: the index of the user's folders (`local.json`), tags, the `notalocal` protocol and the
+//! hidden `local` window that plays these files. The window has the same `inject.js` as the engine
+//! (volume, equaliser, effects, spectrum, crossfade, state reports), only instead of the YouTube Music
+//! page there is a player from `local_player.js`. The engine page has no access to the files: the protocol
+//! checks which window is asking.
 
 use crate::*;
 use lofty::{
@@ -34,14 +35,17 @@ const ORIGIN: &str = "http://notalocal.localhost";
 const ORIGIN: &str = "notalocal://localhost";
 const PAGE: &str = "<!doctype html><meta charset=utf-8><title>Nota</title><div id=movie_player><video></video></div>";
 const PAGE_CSP: &str = "default-src 'none'; media-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost";
-/// Відповідь протоколу лежить у пам'яті цілком, тож файл віддаємо шматками: плеєр допитує решту сам.
+/// The protocol response is held in memory as a whole, so a file is served in chunks: the player
+/// asks for the rest itself.
 const CHUNK: u64 = 1 << 20;
 const WORKERS: usize = 4;
 const LYRICS_LIMIT: u64 = 1 << 20;
-/// Сторінка звітує щонайменше раз на 3 с: довша тиша – її нема, вона вантажиться чи впала.
+/// The page reports at least once every 3 s: a longer silence means it is absent, loading
+/// or crashed.
 const STALE: Duration = Duration::from_secs(10);
 const OPEN_AGAIN: Duration = Duration::from_secs(5);
-/// Стільки грає інше джерело – і вікно файлів закриваємо, щоб не тримати його рендерер.
+/// After another source plays this long, the files window is closed so as not to keep its
+/// renderer.
 const UNUSED: Duration = Duration::from_secs(3 * 60);
 
 const TYPES: [(&str, &str); 8] = [
@@ -60,7 +64,7 @@ fn mime(path: &Path) -> Option<&'static str> {
     TYPES.iter().find(|(known, _)| *known == ext).map(|(_, mime)| *mime)
 }
 
-// ─── індекс ───
+// ─── index ───
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -77,7 +81,7 @@ struct Entry {
     cover: bool,
 }
 
-/// `loc-` і 16 шістнадцяткових цифр від шляху: той самий файл має той самий id після пересканування.
+/// `loc-` and 16 hexadecimal digits from the path: the same file has the same id after a rescan.
 fn id_of(path: &str) -> String {
     let hash = Sha256::digest(path.as_bytes());
     let hex: String = hash[..8].iter().map(|b| format!("{b:02x}")).collect();
@@ -88,7 +92,7 @@ pub(crate) fn cover_url(id: &str) -> String {
     format!("{ORIGIN}/cover/{id}")
 }
 
-/// Для пульта: обкладинки локальних файлів він бере з сервера пульта (`/cover/<id>`).
+/// For the remote: it takes covers of local files from the remote server (`/cover/<id>`).
 pub(crate) fn for_remote(json: &str) -> String {
     json.replace(ORIGIN, "")
 }
@@ -136,7 +140,8 @@ fn under(path: &str, folder: &str) -> bool {
 }
 
 impl Index {
-    /// Лише файли з тек списку й без повторів, у порядку «виконавець – альбом – номер – назва».
+    /// Only files from the listed folders, without repeats, in the order "artist – album –
+    /// number – title".
     fn new(folders: Vec<String>, mut files: Vec<Entry>) -> Self {
         let mut seen = HashSet::new();
         files.retain(|f| folders.iter().any(|folder| under(&f.path, folder)) && seen.insert(f.path.clone()));
@@ -158,7 +163,7 @@ impl Index {
 #[derive(Default)]
 struct Scan {
     running: bool,
-    /// Поки сканували, попросили ще раз (додали теку).
+    /// Another scan was requested while scanning (a folder was added).
     again: bool,
     done: usize,
     found: usize,
@@ -171,7 +176,7 @@ pub(crate) struct Local {
     file: Option<PathBuf>,
     index: Mutex<Arc<Index>>,
     scan: Mutex<Scan>,
-    /// Останній звіт сторінки вікна `local`.
+    /// Last report of the page in the `local` window.
     seen: Mutex<Option<Instant>>,
     opened: Mutex<Option<Instant>>,
     unused: Mutex<Option<Instant>>,
@@ -191,7 +196,8 @@ impl Local {
         Self { file, index: Mutex::new(Arc::new(Index::new(saved.folders, saved.files))), ..Default::default() }
     }
 
-    /// Змінює індекс під замком (сканування й список тек не затирають одне одного) і пише його на диск.
+    /// Changes the index under a lock (scanning and the folder list do not overwrite each other)
+    /// and writes it to disk.
     fn change(&self, change: impl FnOnce(&Index) -> Index) {
         let mut slot = self.index.locked();
         let next = Arc::new(change(&slot));
@@ -205,8 +211,9 @@ impl Local {
     }
 }
 
-/// Єдиний вхід до індексу для команд, протоколу й текстів. Режим, у якому локальних файлів немає,
-/// закриває їх тут одним рядком (`None`): зі Spotify інший вміст поєднувати не можна.
+/// The only entrance to the index for commands, the protocol and lyrics. A mode without local
+/// files closes them here with one line (`None`): other content must not be combined with
+/// Spotify.
 fn library(app: &AppHandle) -> Option<Arc<Index>> {
     if service::is_spotify(&app.state::<Shared>()) {
         return None;
@@ -218,7 +225,7 @@ fn open_library(app: &AppHandle) -> Result<Arc<Index>, String> {
     library(app).ok_or_else(|| tr("Локальні файли зараз недоступні").to_string())
 }
 
-// ─── сканування ───
+// ─── scanning ───
 
 struct Found {
     path: String,
@@ -226,7 +233,8 @@ struct Found {
     modified: u64,
 }
 
-/// Аудіофайли теки з підтеками. Посилання й точки монтування не проходимо: вони можуть зациклитись.
+/// Audio files of a folder with its subfolders. Links and mount points are not followed: they can
+/// loop.
 fn walk(root: &Path) -> Vec<Found> {
     let mut out = Vec::new();
     let mut dirs = vec![root.to_path_buf()];
@@ -262,7 +270,8 @@ fn parse(path: &Path, mut options: ParseOptions) -> Result<TaggedFile, String> {
 
 fn read_entry(found: &Found) -> Result<Entry, String> {
     let path = Path::new(&found.path);
-    // Зіпсовані теги не привід губити файл, який грає: тоді беремо лише властивості звуку.
+    // Broken tags are no reason to lose a file that plays: then only the audio properties
+    // are taken.
     let file = parse(path, ParseOptions::new()).or_else(|_| parse(path, ParseOptions::new().read_tags(false)))?;
     let duration = file.properties().duration().as_secs_f64();
     if duration <= 0.0 {
@@ -285,8 +294,9 @@ fn read_entry(found: &Found) -> Result<Entry, String> {
     })
 }
 
-/// Обходить теки й читає теги нових і змінених файлів; незмінні бере зі старого індексу. Тека, якої
-/// зараз немає (від'єднаний диск), своїх файлів не губить. `progress(готово, усього, не прочитано)`.
+/// Walks the folders and reads the tags of new and changed files; unchanged ones are taken from the
+/// old index. A folder that is absent now (disk disconnected) does not lose its files.
+/// `progress(done, total, unread)`.
 fn collect(folders: &[String], old: &Index, progress: &(dyn Fn(usize, usize, usize) + Sync)) -> Vec<Entry> {
     let known: HashMap<&str, &Entry> = old.files.iter().map(|f| (f.path.as_str(), f)).collect();
     let mut ready = Vec::new();
@@ -340,7 +350,7 @@ fn scan_view(app: &AppHandle) -> Value {
     serde_json::json!({ "scanning": scan.running, "done": scan.done, "found": scan.found, "failed": scan.failed, "total": total })
 }
 
-/// Сканує в окремому потоці; запит під час сканування – ще одне коло після нього.
+/// Scans in a separate thread; a request during a scan means one more round after it.
 fn scan(app: &AppHandle) {
     {
         let local = app.state::<Local>();
@@ -382,9 +392,10 @@ fn scan(app: &AppHandle) {
     });
 }
 
-// ─── протокол ───
+// ─── protocol ───
 
-/// Межі відповіді (включно); `None` – діапазон поза файлом. Без заголовка чи з незрозумілим – від початку.
+/// Bounds of the response (inclusive); `None` – the range is outside the file. Without a header or with an
+/// unclear one – from the beginning.
 fn range(header: Option<&str>, len: u64) -> Option<(u64, u64)> {
     let last = len.checked_sub(1)?;
     let bounds = header.and_then(|h| h.strip_prefix("bytes=")).and_then(|r| r.split_once('-')).and_then(|(from, to)| {
@@ -436,17 +447,20 @@ fn read_cover(path: &Path) -> Option<(String, Vec<u8>)> {
         .find_map(|t| t.get_picture_type(PictureType::CoverFront))
         .or_else(|| tags.iter().find_map(|t| t.pictures().first()))?;
     let mime = picture.mime_type().map_or("image/jpeg", |m| m.as_str());
-    // Тип пише сам файл: картинку з чужим типом (html) не віддаємо.
+    // The type is written by the file itself: a picture with a foreign type (html) is not
+    // served.
     mime.starts_with("image/").then(|| (mime.to_string(), picture.data().to_vec()))
 }
 
-/// Обкладинка файлу з індексу – для пульта (сервер пульта сам перевіряє пристрій).
+/// Cover of a file from the index – for the remote (the remote server checks the device
+/// itself).
 pub(crate) fn cover(app: &AppHandle, id: &str) -> Option<(String, Vec<u8>)> {
     read_cover(Path::new(&library(app)?.get(id)?.path))
 }
 
-/// Шлях із запиту ніколи не стає шляхом на диску: з нього беремо лише id, а файл – з індексу.
-/// Файли віддаємо тільки вікну `local`, обкладинки – ще й `main` та `mini`.
+/// A path from the request never becomes a path on disk: only the id is taken from it, and
+/// the file comes from the index. Files are served only to the `local` window, covers also to
+/// `main` and `mini`.
 fn respond(index: &Index, window: &str, path: &str, header: Option<&str>) -> Response<Vec<u8>> {
     let player = window == WINDOW;
     let entry = |id: &str| index.get(id).map(|e| Path::new(&e.path));
@@ -455,7 +469,7 @@ fn respond(index: &Index, window: &str, path: &str, header: Option<&str>) -> Res
         return Response::builder()
             .header(header::CONTENT_TYPE, mime)
             .header(header::CACHE_CONTROL, "max-age=3600")
-            // Колір теми рахується з пікселів обкладинки на canvas.
+            // The theme colour is computed from the cover pixels on a canvas.
             .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
             .body(body)
             .unwrap_or_else(|_| status(StatusCode::INTERNAL_SERVER_ERROR));
@@ -490,9 +504,9 @@ pub(crate) fn serve(ctx: UriSchemeContext<'_, tauri::Wry>, request: Request<Vec<
     });
 }
 
-// ─── вікно, яке грає ───
+// ─── the playing window ───
 
-/// Сторінка вікна `local` жива й приймає команди.
+/// The page of the `local` window is alive and accepts commands.
 pub(crate) fn ready(app: &AppHandle) -> bool {
     app.get_webview_window(WINDOW).is_some() && app.state::<Local>().seen.locked().is_some_and(|at| at.elapsed() < STALE)
 }
@@ -505,8 +519,8 @@ fn page_url() -> tauri::Url {
     format!("{ORIGIN}/").parse().expect("ORIGIN")
 }
 
-/// Створює вікно (або перевантажує сторінку, що замовкла). Трек тим часом чекає в `Resume`, як і поки
-/// прокидається двигун: `resume_session` увімкне його з першим звітом сторінки.
+/// Creates the window (or reloads a page that went silent). Meanwhile the track waits in `Resume`, as
+/// when the engine is waking: `resume_session` starts it with the first report of the page.
 pub(crate) fn open(app: &AppHandle) {
     {
         let local = app.state::<Local>();
@@ -520,7 +534,7 @@ pub(crate) fn open(app: &AppHandle) {
         let _ = window.navigate(page_url());
         return;
     }
-    // Як і міні-плеєр: WebView2 не створюється з потоку подій.
+    // Same as the mini player: WebView2 cannot be created from the event thread.
     let app = app.clone();
     thread::spawn(move || {
         let script = include_str!("inject.js")
@@ -539,7 +553,7 @@ pub(crate) fn open(app: &AppHandle) {
     });
 }
 
-/// Кличе сторож двигуна: `used` – поточний трек грає це вікно.
+/// Called by the engine watchdog: `used` – the current track is played by this window.
 pub(crate) fn tidy(app: &AppHandle, used: bool) {
     let idle = {
         let local = app.state::<Local>();
@@ -564,7 +578,7 @@ pub(crate) fn close(app: &AppHandle) {
     }
 }
 
-/// Назва й обкладинка для панелі гучності Windows (YouTube Music свою медіасесію заповнює сама).
+/// Title and cover for the Windows volume panel (YouTube Music fills its media session itself).
 pub(crate) fn announce(app: &AppHandle, track: &Track) {
     let mut meta = serde_json::json!({ "title": track.title, "artist": track.artist, "album": track.album_name() });
     if !track.cover.is_empty() {
@@ -575,9 +589,10 @@ pub(crate) fn announce(app: &AppHandle, track: &Track) {
     }
 }
 
-// ─── тексти ───
+// ─── lyrics ───
 
-/// Текст із файлу `.lrc` поруч або з тегів; рядковий має перевагу над звичайним.
+/// Lyrics from a `.lrc` file alongside or from the tags; line-synced lyrics are preferred
+/// over plain ones.
 pub(crate) fn lyrics(app: &AppHandle, id: &str) -> Option<lyrics::Lyrics> {
     let index = library(app)?;
     find_lyrics(id, Path::new(&index.get(id)?.path))
@@ -605,9 +620,10 @@ fn find_lyrics(id: &str, path: &Path) -> Option<lyrics::Lyrics> {
         .or_else(|| texts.into_iter().next().map(|plain| found("plain", Vec::new(), plain)))
 }
 
-// ─── команди (лише вікно main) ───
+// ─── commands (main window only) ───
 
-/// Шлях у вигляді, спільному для вибору теки й обходу: справжній регістр, без `\\?\`.
+/// The path in the form shared by the folder picker and the walk: real letter case, without
+/// `\\?\`.
 fn plain_path(path: &str) -> String {
     let full = fs::canonicalize(path).ok().and_then(|p| p.into_os_string().into_string().ok()).unwrap_or_else(|| path.to_string());
     match full.strip_prefix(r"\\?\UNC\") {
@@ -616,7 +632,8 @@ fn plain_path(path: &str) -> String {
     }
 }
 
-/// Список тек після додавання `folder`: вкладені в неї зайві, а сама вкладена чи повторна – помилка.
+/// The folder list after adding `folder`: folders nested in it become redundant, while a nested or
+/// repeated one is an error.
 fn with_folder(folders: &[String], folder: String) -> Result<Vec<String>, String> {
     if folders.iter().any(|f| under(&folder, f)) {
         return Err(tr("Ця тека вже є в списку").into());
@@ -628,7 +645,7 @@ fn with_folder(folders: &[String], folder: String) -> Result<Vec<String>, String
 pub(crate) async fn local_get(app: AppHandle) -> Result<Value, String> {
     let index = open_library(&app)?;
     let mut view = scan_view(&app);
-    // Мережева чи від'єднана тека може відповідати довго.
+    // A network or disconnected folder may take long to answer.
     let folders = tauri::async_runtime::spawn_blocking(move || -> Vec<Value> {
         index
             .folders
@@ -698,8 +715,8 @@ fn pick_folder(_app: &AppHandle) -> Result<Option<String>, String> {
     Err("немає діалогу вибору теки".into())
 }
 
-/// Забирає теку зі списку. Її файли більше не читаються, тож і з черги вони йдуть; якщо грав один з них –
-/// далі наступний трек (на паузі, якщо була пауза).
+/// Removes a folder from the list. Its files are no longer read, so they leave the queue too; if one of
+/// them was playing, the next track follows (paused if it was paused).
 #[tauri::command]
 pub(crate) fn local_remove_folder(app: AppHandle, path: String) -> Result<(), String> {
     open_library(&app)?;
@@ -740,7 +757,8 @@ pub(crate) async fn local_search(app: AppHandle, query: String, offset: usize, l
     Ok(serde_json::json!({ "total": hits.len(), "tracks": tracks }))
 }
 
-/// Показує файл у Провіднику. Інтерфейс знає лише id, тож шлях береться з індексу й нікуди не йде; з пульта команди нема.
+/// Shows the file in Explorer. The interface knows only the id, so the path is taken from the index and goes
+/// nowhere; the remote does not have this command.
 #[tauri::command]
 pub(crate) fn local_reveal(app: AppHandle, id: String) -> Result<(), String> {
     let index = open_library(&app)?;
@@ -748,13 +766,15 @@ pub(crate) fn local_reveal(app: AppHandle, id: String) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // Лапки лише навколо шляху: інакше Провідник не розбирає шляхів із пробілами. У самих іменах їх не буває.
+        // Quotes only around the path: otherwise Explorer does not parse paths with spaces. Names
+        // themselves cannot contain them.
         std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn().map_err(|err| err.to_string())?;
     }
     Ok(())
 }
 
-/// Грає все, що знайшов `query`, з треку `id`. Довший за чергу перелік – вікном навколо цього треку.
+/// Plays everything `query` found, from track `id`. A list longer than the queue becomes a window
+/// around this track.
 #[tauri::command]
 pub(crate) async fn local_play(app: AppHandle, query: String, id: Option<String>, shuffle: bool) -> Result<(), String> {
     use std::hash::BuildHasher;
@@ -822,7 +842,7 @@ mod tests {
         }
     }
 
-    /// Дві секунди тиші, 8 кГц, 8 біт, моно.
+    /// Two seconds of silence, 8 kHz, 8 bit, mono.
     fn wav() -> Vec<u8> {
         let mut out = b"RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00".to_vec();
         for number in [8000u32, 8000] {
@@ -837,14 +857,14 @@ mod tests {
         out
     }
 
-    /// Сто кадрів MPEG-1 Layer III, 128 кбіт/с, 44,1 кГц (≈2,6 с).
+    /// A hundred MPEG-1 Layer III frames, 128 kbps, 44.1 kHz (≈2.6 s).
     fn mp3() -> Vec<u8> {
         let mut frame = vec![0xFF, 0xFB, 0x90, 0x00];
         frame.resize(417, 0);
         frame.repeat(100)
     }
 
-    /// Лише STREAMINFO: 44,1 кГц, стерео, 16 біт, 3 с.
+    /// STREAMINFO only: 44.1 kHz, stereo, 16 bit, 3 s.
     fn flac() -> Vec<u8> {
         let mut out = b"fLaC\x80\x00\x00\x22\x10\x00\x10\x00\x00\x00\x00\x00\x00\x00".to_vec();
         let packed = (44_100u64 << 44) | (1 << 41) | (15 << 36) | (44_100 * 3);

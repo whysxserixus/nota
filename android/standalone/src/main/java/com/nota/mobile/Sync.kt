@@ -11,12 +11,13 @@ import java.security.SecureRandom
 import kotlin.concurrent.thread
 
 /**
- * Синхронізація «де зупинився» між пристроями через той самий relay, що й «Слухати разом» на ПК.
- * Контракт: PUT/GET `{RELAY}/sync`, `Authorization: Bearer <syncKey>`,
- * тіло/відповідь `{videoId, title, artist, cover, positionMs, durationMs, paused, device(+updatedAt)}`.
+ * "Where you left off" sync between devices through the same relay as "Listen along" on the PC.
+ * Contract: PUT/GET `{RELAY}/sync`, `Authorization: Bearer <syncKey>`, body/response `{videoId, title,
+ * artist, cover, positionMs, durationMs, paused, device(+updatedAt)}`.
  *
- * Телефон (локальний режим) публікує стан при зміні треку/паузи й раз на 15 с, а на старті тягне стан:
- * якщо його лишив інший пристрій і він свіжіший — підхоплює трек через `Handoff` (щойно двигун готовий).
+ * The phone (local mode) publishes its state on a track change/pause and every 15 s, and pulls the
+ * state on start: if another device left it and it is more recent, the track is picked up through
+ * `Handoff` (as soon as the engine is ready).
  */
 object Sync {
     private const val RELAY = "https://nota-listen.notaplayer.workers.dev"
@@ -46,7 +47,8 @@ object Sync {
 
     private fun device() = Build.MODEL.trim().take(32).ifEmpty { "Телефон" }
 
-    /** Старт із `LocalBackend`: тикер публікації + разова спроба підхопити стан з іншого пристрою. */
+    /** Start with `LocalBackend`: the publishing ticker + a one-off attempt to pick up the state
+        from another device. */
     fun start() {
         stop()
         pull()
@@ -63,7 +65,8 @@ object Sync {
         ticker = null
     }
 
-    /** З `push()` локального бекенду на кожну зміну: терміновий PUT лише коли інший трек або пауза. */
+    /** From `push()` of the local backend on every change: an urgent PUT only for a different
+        track or a pause. */
     fun onPlayer() {
         if (!enabled() || UiState.remote) return
         val track = Player.current ?: return
@@ -76,7 +79,8 @@ object Sync {
         }
     }
 
-    /** Користувач змінив офсет треку, що зараз грає – терміново публікуємо (щоб ПК/інший телефон підхопив). */
+    /** The user changed the offset of the track playing now – publish urgently (so that the PC/another
+        phone picks it up). */
     fun onOffsetChanged(videoId: String) {
         if (!enabled() || UiState.remote) return
         if (Player.current?.let { Player.id(it) } == videoId) {
@@ -85,11 +89,12 @@ object Sync {
         }
     }
 
-    /** Фінальний PUT при згортанні застосунку. */
+    /** Final PUT when the app is minimised. */
     fun pushFinal() = pushNow()
 
     private fun pushNow() {
-        // Лише показана після запуску черга – ще не «де зупинився»: не затираємо нею стан іншого пристрою.
+        // A queue merely shown after launch is not "where you left off" yet: do not overwrite
+        // another device's state with it.
         if (!enabled() || UiState.remote || !Player.started) return
         val track = Player.current ?: return
         val vid = Player.id(track)
@@ -149,7 +154,8 @@ object Sync {
                 JSONObject(text)
             }.getOrNull() ?: return@thread
             val vid = remote.optString("videoId")
-            // Порожній трек, власне відлуння або локально вже свіжіше – нічого не підхоплюємо.
+            // An empty track, our own echo or something more recent locally – pick up
+            // nothing.
             if (vid.isEmpty() || vid.length > 20) return@thread
             if (remote.optString("device") == self || remote.optLong("updatedAt") <= localAt) return@thread
             val track = JSONObject()

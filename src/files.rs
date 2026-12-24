@@ -1,6 +1,7 @@
 use std::{fs, io, path::Path};
 
-/// Пише через `*.tmp` і `rename`, тож обрив посеред запису не лишає напівфайл.
+/// Writes through `*.tmp` and `rename`, so an interrupted write leaves no half-written
+/// file.
 pub fn write_atomic(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
@@ -11,7 +12,7 @@ pub fn write_atomic(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
-/// Відкладає пошкоджений файл у `<ім'я>.bad`, щоб наступне збереження його не затерло.
+/// Moves a damaged file to `<name>.bad`, so that the next save does not overwrite it.
 pub fn set_aside(path: &Path) {
     let mut bad = path.as_os_str().to_owned();
     bad.push(".bad");

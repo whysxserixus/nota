@@ -11,10 +11,11 @@ use tauri::{AppHandle, Emitter};
 
 const LATEST: &str = "https://api.github.com/repos/whysxserixus/nota/releases/latest";
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
-/// Новий процес після оновлення отримує PID старого й чекає, поки той завершиться.
+/// After an update the new process gets the PID of the old one and waits for it to finish.
 const WAIT_ARG: &str = "--wait-pid";
 const LOADER: &str = "WebView2Loader.dll";
-/// Публічний ключ Ed25519, яким release.yml підписує файли релізу (`<файл>.sig`, 64 байти).
+/// Ed25519 public key with which release.yml signs the release files (`<file>.sig`, 64
+/// bytes).
 const UPDATE_KEY: [u8; 32] = [
     0xf6, 0x5a, 0x0d, 0xa0, 0xa0, 0xb0, 0xa1, 0x40, 0x3a, 0xbc, 0x56, 0xd3, 0xb4, 0x0e, 0x83, 0xa6, 0xde, 0x6e, 0x4a, 0x5b, 0x5d, 0x74,
     0x85, 0xe1, 0xe4, 0x62, 0x97, 0x99, 0x9a, 0xde, 0xc4, 0x11,
@@ -52,7 +53,8 @@ struct Asset {
     browser_download_url: String,
 }
 
-/// Стан перевірки для UI: `update_get` на старті вікна, подія `update` після кожної зміни.
+/// Check state for the UI: `update_get` when the window starts, the `update` event after
+/// each change.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
@@ -63,7 +65,7 @@ pub struct Status {
     checked: bool,
 }
 
-/// Версія разом із комітом – для людини й журналу.
+/// The version together with the commit – for a human and the log.
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("NOTA_BUILD"), ")");
 
 static STATE: Mutex<Status> =
@@ -96,7 +98,8 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Викликати першим рядком `main`: до перевірки single-instance старий процес має завершитись.
+/// Call as the first line of `main`: the old process must finish before the single-instance
+/// check.
 pub fn wait_for_parent() {
     let Some(pid) = std::env::args().skip_while(|a| a != WAIT_ARG).nth(1).and_then(|p| p.parse::<u32>().ok()) else {
         return;
@@ -135,7 +138,8 @@ pub fn start(app: &AppHandle, enabled: bool) {
     });
 }
 
-/// Одна перевірка за раз: якщо вона вже йде, повертає поточний стан, а результат прийде подією `update`.
+/// One check at a time: if one is already running, returns the current state, and the result comes with
+/// the `update` event.
 async fn refresh(app: &AppHandle) -> Status {
     let started = {
         let mut state = STATE.locked();
@@ -171,7 +175,8 @@ async fn refresh(app: &AppHandle) -> Status {
     status
 }
 
-/// `Ok(None)` – новішого релізу нема. Реліз без підпису архіву – помилка: встановити його однаково не можна.
+/// `Ok(None)` – there is no newer release. A release without an archive signature is an error: it cannot be
+/// installed anyway.
 async fn check(url: &str, local: &str) -> Result<Option<Available>, String> {
     let response = client().get(url).send().await.map_err(|e| trf("нема зв'язку з GitHub: {error}", &[("error", &e)]))?;
     let status = response.status();
@@ -213,7 +218,7 @@ fn verify(data: &[u8], signature: &[u8]) -> Result<(), String> {
     key.verify_strict(data, &signature).map_err(|_| tr("підпис оновлення не збігається – файл підмінено або пошкоджено").to_string())
 }
 
-/// Завантажує файл і його підпис; без правильного підпису повертає помилку.
+/// Downloads a file and its signature; without a valid signature returns an error.
 async fn download_signed(http: &reqwest::Client, file: &Signed) -> Result<Vec<u8>, String> {
     let data = download(http, &file.url).await?;
     let signature = download(http, &file.signature).await?;
@@ -229,7 +234,8 @@ fn extract(archive: &[u8], name: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Запис через `.new` і rename. Зайнятий файл (exe, DLL працюючого процесу) спершу відсувається в `.old`.
+/// Writing through `.new` and rename. A busy file (the exe, a DLL of the running process) is first moved
+/// to `.old`.
 fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let fresh = sibling(path, ".new");
     let old = sibling(path, ".old");
@@ -333,7 +339,8 @@ mod tests {
         assert!(!newer("v0.3.9", "0.4.0"));
     }
 
-    /// Підпис `Nota update test\n` зроблено тим самим способом, що й у release.yml: `openssl pkeyutl -sign -rawin`.
+    /// The signature of `Nota update test\n` was made the same way as in release.yml: `openssl pkeyutl -sign
+    /// -rawin`.
     fn test_signature() -> Vec<u8> {
         let hex = "3e81d1cb4f257bc2c10553f65903336d9a601c2c7194da02202b681ab84302ccc7f5812c5448bb8e54883d44edca447c503114cf57259a64758b28ef15fad406";
         (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
@@ -347,7 +354,8 @@ mod tests {
         assert!(verify(b"Nota update test\n", &signature[..63]).is_err());
     }
 
-    /// HTTP-сервер на випадковому порту: шлях → (статус, тіло); живе до кінця процесу тестів.
+    /// HTTP server on a random port: path → (status, body); lives until the test process
+    /// ends.
     fn serve(routes: Vec<(&'static str, u16, Vec<u8>)>) -> String {
         use std::io::{BufRead, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

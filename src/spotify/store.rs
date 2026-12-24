@@ -1,20 +1,20 @@
-//! Вхід у Spotify зберігається лише у Windows Credential Manager: ні в config.json, ні в журналі його нема.
-//! Токен доступу (живе годину) сюди не пишемо – він лише в пам'яті.
+//! The Spotify sign-in is stored only in Windows Credential Manager: it is neither in config.json nor in
+//! the log. The access token (lives for an hour) is not written here – it is only in memory.
 
 use super::Fault;
 use serde::{Deserialize, Serialize};
 
-/// У debug-збірки свій запис, щоб перевірки не чіпали справжнього входу.
+/// A debug build has its own entry, so that checks do not touch the real sign-in.
 pub(super) const TARGET: &str = if cfg!(debug_assertions) { "Nota debug/Spotify" } else { "Nota/Spotify" };
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Stored {
     pub client_id: String,
     pub refresh: String,
-    /// Видані права: для імпорту вистачає читання, для режиму Spotify треба більше.
+    /// Granted scopes: reading is enough for the import, Spotify mode needs more.
     #[serde(default)]
     pub scope: String,
-    /// id акаунта: за ним відрізняємо власні плейлисти від чужих збережених.
+    /// Account id: it tells own playlists from other people's saved ones.
     pub user: String,
     pub name: String,
 }

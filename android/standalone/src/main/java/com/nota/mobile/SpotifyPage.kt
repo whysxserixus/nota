@@ -24,8 +24,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
- * Сторінка для `player.js`: Widevine працює лише на захищеній адресі, а 127.0.0.1 такою вважається. Адреса щоразу інша й
- * випадкова, тож інші застосунки телефона ні токена не візьмуть, ні команди не дадуть.
+ * Page for `player.js`: Widevine works only on a secure address, and 127.0.0.1 counts as one. The address is
+ * different and random every time, so other apps on the phone can neither take the token nor give commands.
  */
 internal class SpotifySite(private val script: ByteArray, private val token: suspend (rejected: Boolean) -> String, private val event: (String, Any?) -> Unit) {
     private val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
@@ -69,7 +69,7 @@ internal class SpotifySite(private val script: ByteArray, private val token: sus
         out.flush()
     }
 
-    /** Чекає команди до 20 с, щоб сторінка не питала щосекунди. */
+    /** Waits up to 20 s for a command, so that the page does not ask every second. */
     private fun next(): JSONArray {
         val list = JSONArray()
         commands.poll(20, TimeUnit.SECONDS)?.let(list::put)
@@ -77,28 +77,29 @@ internal class SpotifySite(private val script: ByteArray, private val token: sus
     }
 }
 
-/** Плеєр Spotify у власній схованій сторінці GeckoView. Усе тут – у головному потоці. */
+/** The Spotify player in its own hidden GeckoView page. Everything here runs on the main thread. */
 object SpotifyPage {
     private const val READY_MS = 30_000L
     private val main = Handler(Looper.getMainLooper())
 
-    // Сильне посилання обов'язкове: без нього збирач сміття закриває сесію за пів хвилини.
+    // The strong reference is required: without it the garbage collector closes the session
+    // within half a minute.
     private var session: GeckoSession? = null
     private var site: SpotifySite? = null
     private var device: String? = null
     private var opening: CompletableDeferred<String>? = null
     private var given = ""
-    /** Токен, який плеєр відхилив: наступна сторінка має отримати вже новий. */
+    /** The token the player rejected: the next page must get a new one. */
     private var refused: String? = null
     private val turn = Mutex()
 
     var onState: ((JSONObject?) -> Unit)? = null
-    /** Плеєр зник: сторінку вбито або Spotify втратив пристрій. */
+    /** The player is gone: the page was killed or Spotify lost the device. */
     var onGone: (() -> Unit)? = null
 
     val ready get() = device != null
 
-    /** id пристрою для Web API; за потреби відкриває сторінку й чекає SDK. */
+    /** Device id for the Web API; opens the page and waits for the SDK if needed. */
     suspend fun connect(): String = turn.withLock {
         device?.let { return it }
         var fault = SpotifyFault(Trouble.Player)
@@ -177,7 +178,7 @@ object SpotifyPage {
 
     fun cmd(action: String, value: Any? = null) { site?.cmd(action, value) }
 
-    /** Застосунок у фоні чи екран згас: рушій не має засинати разом з ним. */
+    /** The app is in the background or the screen went off: the engine must not fall asleep with it. */
     fun keepAwake() {
         for (wait in longArrayOf(0, 300, 1_500, 4_000)) main.postDelayed({
             session?.let { org.mozilla.gecko.GeckoThread.onResume(); it.setActive(true) }
@@ -194,7 +195,7 @@ object SpotifyPage {
             "not_ready" -> {
                 SpotifyLog.add("Spotify втратив плеєр")
                 device = null
-                // SDK зазвичай повертається сам; ні – під'єднуємо заново.
+                // The SDK usually comes back by itself; if not, connect again.
                 val web = session
                 main.postDelayed({ if (web != null && web === session && device == null) { close(); onGone?.invoke() } }, 10_000)
             }
@@ -208,7 +209,8 @@ object SpotifyPage {
                     "account" -> Trouble.Premium
                     "initialization" -> Trouble.Drm
                     "script" -> Trouble.Offline
-                    // Трек не заграв: якщо звуку так і не буде, це помітить черга.
+                    // The track did not start: if there is still no sound, the queue will
+                    // notice.
                     "playback", "autoplay", "command" -> return
                     else -> if (SpotifyAuth.name == null) Trouble.SignedOut else Trouble.Player
                 }

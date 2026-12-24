@@ -1,28 +1,31 @@
-//! Рядки пісні в статусі Discord: він пропускає 5 оновлень за 20 с, а всі рядки й час їх початку відомі наперед. Тож
-//! складаємо їх у групи заздалегідь: кожна з'являється рівно на початку свого першого рядка, короткі сусіди йдуть разом
-//! («перший / другий»), і одне оновлення з п'яти завжди лишається на зміну треку, паузу чи перемотку.
+//! Song lines in the Discord status: it lets through 5 updates per 20 s, while all the lines and their start
+//! times are known in advance. So we group them beforehand: each group appears exactly at the start of its
+//! first line, short neighbours go together ("first / second"), and one update out of five is always left for
+//! a track change, pause or seek.
 
 use crate::lyrics::Line;
 use std::collections::HashMap;
 
-/// Скільки оновлень за `WINDOW` секунд займають рядки.
+/// How many updates per `WINDOW` seconds the lines take.
 pub const PLANNED: usize = 4;
 pub const WINDOW: f64 = 20.0;
-/// Байтів у рядку стану Discord без нашого «♪ ».
+/// Bytes in the Discord state line without our "♪ ".
 const ROOM: usize = 124;
-/// Текст займає два рядки картки: стан і підпис обкладинки. Discord обіцяє підпис лише при наведенні, а рядком показує
-/// його сам для «Слухає»; якщо десь другого рядка не видно, `false` повертає один рядок «перший / другий».
+/// The text takes two lines of the card: the state and the cover caption. Discord promises the caption only
+/// on hover, yet shows it as a line itself for "Listening"; if the second line is not visible somewhere,
+/// `false` brings back the single line "first / second".
 const TWO_ROWS: bool = true;
-/// Стільки літер видно в рядку картки, далі Discord обрізає; ієрогліф, кана й хангиль – за дві.
+/// This many letters are visible in a card line, Discord cuts the rest; an ideograph, kana or
+/// hangul counts as two.
 const WIDTH: usize = 42;
-/// Стільки секунд рядок має побути на екрані, щоб його встигли прочитати.
+/// How many seconds a line must stay on screen to be read.
 const READ: f64 = 4.0;
-/// Довше за це без нових слів – уже програш.
+/// Longer than this without new words is an instrumental break.
 const HOLD: f64 = 8.0;
-/// Стільки найкращих варіантів тримаємо для кожного рядка.
+/// How many best variants are kept for each line.
 const BEAM: usize = 48;
 
-/// Рядок і час, коли його починають співати; порожній текст – програш.
+/// A line and the time it starts being sung; empty text – an instrumental break.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cue {
     pub at: f64,
@@ -33,7 +36,7 @@ pub fn cues(lines: &[Line]) -> Vec<Cue> {
     let mut out: Vec<Cue> = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         let text = if line.text.chars().any(char::is_alphanumeric) { line.text.trim() } else { "" };
-        // Повторений рядок оновлення не потребує: він уже на екрані.
+        // A repeated line needs no update: it is already on screen.
         if out.last().is_none_or(|last| last.text != text) {
             out.push(Cue { at: line.t, text: text.into() });
         }
@@ -54,8 +57,8 @@ fn width(text: &str) -> usize {
     text.chars().map(|ch| 1 + usize::from(is_wide(ch))).sum()
 }
 
-/// Два рядки картки. Ділимо між рядками пісні, як ні – між словами, а в письмі без пробілів – між ієрогліфами;
-/// половини якомога рівніші. Друге порожнє – вистачає одного рядка.
+/// Two lines of the card. Split between song lines, failing that between words, and in scripts without spaces
+/// between ideographs; halves as even as possible. The second is empty when one line is enough.
 pub fn rows(text: &str) -> (&str, &str) {
     let total = width(text);
     if !TWO_ROWS || (total <= WIDTH && !text.contains(" / ")) {
@@ -85,13 +88,14 @@ pub fn rows(text: &str) -> (&str, &str) {
     best.map_or((text, ""), |(_, end, start)| (&text[..end], &text[start..]))
 }
 
-/// Чи видно весь текст на картці.
+/// Whether the whole text is visible on the card.
 fn fits(text: &str) -> bool {
     let (first, second) = rows(text);
     [first, second].iter().all(|row| row.len() <= ROOM && (!TWO_ROWS || width(row) <= WIDTH))
 }
 
-/// Текст групи: цілі рядки, скільки влазить. Друге – скільки рядків не влізло.
+/// Text of the group: whole lines, as many as fit. The second value is how many lines did
+/// not fit.
 fn join(group: &[Cue]) -> (String, usize) {
     let mut text = String::new();
     let mut lost = 0;
@@ -113,7 +117,7 @@ fn join(group: &[Cue]) -> (String, usize) {
     (text, lost)
 }
 
-/// Наскільки група незручна: менше – краще. `next` – наступний рядок після неї.
+/// How awkward the group is: lower is better. `next` – the next line after it.
 fn cost(group: &[Cue], start: f64, end: f64, next: Option<&Cue>) -> f64 {
     let lasts = end - start;
     let lines = group.iter().filter(|cue| !cue.text.is_empty()).count();
@@ -123,14 +127,16 @@ fn cost(group: &[Cue], start: f64, end: f64, next: Option<&Cue>) -> f64 {
     }
     for (i, cue) in group.iter().enumerate().skip(1) {
         if cue.text.is_empty() {
-            // Рядок висить під час програшу.
+            // The line hangs on during an instrumental break.
             cost += (0.15 * (group.get(i + 1).map_or(end, |next| next.at) - cue.at)).min(3.0);
         } else {
-            // Рядок видно раніше, ніж його заспівали; після програшу це помітніше.
+            // The line is visible before it is sung; after an instrumental break this is
+            // more noticeable.
             cost += if group[i - 1].text.is_empty() { 0.3 } else { 0.05 } * (cue.at - start.max(group[i - 1].at));
         }
     }
-    // Межу краще ставити в кінці речення чи на паузі, а не посеред фрази.
+    // It is better to put the boundary at the end of a sentence or at a pause than in the
+    // middle of a phrase.
     if let (Some(last), Some(next)) = (group.last(), next) {
         if last.text.ends_with(['.', '!', '?', '…', '。', '！', '？']) || last.text.is_empty() || next.text.is_empty() {
             cost -= 0.4;
@@ -144,7 +150,8 @@ fn cost(group: &[Cue], start: f64, end: f64, next: Option<&Cue>) -> f64 {
     cost
 }
 
-/// Чи можна слати рядок о `at`: у вікні разом із ним має бути не більше `PLANNED` оновлень. `sent` – від давніх до нових.
+/// Whether a line may be sent at `at`: the window including it must hold no more than `PLANNED` updates.
+/// `sent` – from old to new.
 pub fn allowed(sent: &[f64]) -> f64 {
     let quiet = sent.last().map_or(f64::MIN, |last| last + 1.0);
     if sent.len() < PLANNED { quiet } else { quiet.max(sent[sent.len() - PLANNED] + WINDOW) }
@@ -152,16 +159,17 @@ pub fn allowed(sent: &[f64]) -> f64 {
 
 struct Step {
     cost: f64,
-    /// Часи останніх `PLANNED` оновлень разом із цим.
+    /// Times of the last `PLANNED` updates including this one.
     sent: Vec<f64>,
-    /// `(рядок, номер варіанта)`, з якого прийшли.
+    /// `(line, variant number)` we came from.
     from: Option<(usize, usize)>,
 }
 
-/// Що показати зараз, о `now`, і коли та що далі. `sent` – попередні оновлення без цього; усі часи – від початку пісні.
+/// What to show now, at `now`, and what comes next and when. `sent` – previous updates without this one; all
+/// times are from the start of the song.
 pub fn plan(cues: &[Cue], now: f64, sent: &[f64]) -> (String, Vec<Cue>) {
     let first = cues.iter().rposition(|cue| cue.at <= now);
-    // До першого рядка – те саме, що програш.
+    // Before the first line – the same as an instrumental break.
     let mut song = vec![Cue { at: now, text: first.map(|i| cues[i].text.clone()).unwrap_or_default() }];
     song.extend_from_slice(&cues[first.map_or(0, |i| i + 1)..]);
     let end = song.last().map_or(now, |last| last.at) + READ + 1.0;
@@ -175,9 +183,9 @@ pub fn plan(cues: &[Cue], now: f64, sent: &[f64]) -> (String, Vec<Cue>) {
         steps[i].sort_by(|a, b| a.cost.total_cmp(&b.cost));
         steps[i].truncate(BEAM);
         let (done, rest) = steps.split_at_mut(i + 1);
-        // Однакова історія – однакове майбутнє: з таких лишаємо дешевший варіант.
+        // The same history means the same future: keep the cheaper of such variants.
         let mut known: HashMap<(usize, Vec<u64>), usize> = HashMap::new();
-        // Ціна групи від варіанта не залежить: рахуємо її раз.
+        // The cost of a group does not depend on the variant: compute it once.
         let tail = if done[i].is_empty() { 0.0 } else { cost(&song[i..], song[i].at, end, None) };
         let mut costs: Vec<Option<f64>> = vec![None; song.len()];
         for (index, step) in done[i].iter().enumerate() {
@@ -231,7 +239,7 @@ pub fn plan(cues: &[Cue], now: f64, sent: &[f64]) -> (String, Vec<Cue>) {
 mod tests {
     use super::*;
 
-    /// Справжні часи рядків; замість слів – літери тієї самої довжини, в японській – кана.
+    /// Real line times; letters of the same length instead of the words, kana for Japanese.
     fn song(name: &str) -> Vec<Cue> {
         let all: serde_json::Value = serde_json::from_str(include_str!("cues_timings.json")).unwrap();
         let lines: Vec<Line> = all[name].as_array().unwrap().iter().enumerate().map(|(i, row)| {
@@ -251,7 +259,7 @@ mod tests {
         cues(&lines)
     }
 
-    /// Усі показані тексти з часом, від `now` і до кінця.
+    /// All the texts shown with their times, from `now` to the end.
     fn shown(song: &[Cue], now: f64, sent: &[f64]) -> Vec<Cue> {
         let (text, rest) = plan(song, now, sent);
         [Cue { at: now, text }].into_iter().chain(rest).collect()
@@ -262,9 +270,9 @@ mod tests {
     }
 
     struct Seen {
-        /// Скільки секунд поспіль на екрані не було рядка, який саме співають.
+        /// How many seconds in a row the line being sung was not on screen.
         stale: f64,
-        /// Найбільше запізнення рядка, який таки показали.
+        /// The greatest delay of a line that was shown after all.
         late: f64,
         never: usize,
         lines: usize,
@@ -341,13 +349,13 @@ mod tests {
 
     #[test]
     fn whatever_was_sent_before_counts() {
-        // Щойно змінився трек і з'явилась кнопка: три оновлення за дві секунди.
+        // The track has just changed and the button appeared: three updates in two seconds.
         let song = song("rap");
         for (now, sent) in [(30.0, vec![28.0, 29.0]), (100.0, vec![81.0, 85.0, 90.0, 99.0]), (200.0, vec![181.0, 198.0, 199.0])] {
             let shows = shown(&song, now, &sent);
             let all: Vec<f64> = sent.iter().copied().chain(shows.iter().map(|show| show.at)).collect();
             assert!(most_in_window(&all) <= PLANNED + 1);
-            // Від самого плану в кожному вікні лишається запас.
+            // The plan itself leaves a reserve in every window.
             assert!(shows[1..].iter().all(|show| all.iter().filter(|t| **t > show.at - WINDOW && **t <= show.at).count() <= PLANNED));
         }
     }
@@ -372,17 +380,18 @@ mod tests {
     fn a_pair_or_a_long_line_takes_two_rows() {
         assert_eq!(rows("Эй, господи, mamma mia (а-а) / Просто дурки мало"), ("Эй, господи, mamma mia (а-а)", "Просто дурки мало"));
         assert_eq!(rows("короткий рядок"), ("короткий рядок", ""));
-        // Три рядки пісні: ділимо там, де половини рівніші.
+        // Three song lines: split where the halves are more even.
         assert_eq!(rows("раз / два / і ще один довший рядок"), ("раз / два", "і ще один довший рядок"));
         assert_eq!(rows("Is this the real life, is this just fantasy, caught in"), ("Is this the real life, is", "this just fantasy, caught in"));
-        // Перший рядок сам не влазить, а разом із другим – так.
+        // The first line does not fit alone, but does together with the second.
         let (first, second) = rows("one two three four five six seven eight nine ten / eleven twelve");
         assert!(width(first) <= WIDTH && width(second) <= WIDTH && second.ends_with("/ eleven twelve"), "{first} | {second}");
-        // Без пробілів ділимо між знаками, а не всередині знака; розділовий знак рядка не починає.
+        // Without spaces we split between characters, not inside one; punctuation does not
+        // start a line.
         let (first, second) = rows("夜に駆ける夜に駆ける夜に駆ける夜に駆ける夜に駆ける");
         assert_eq!((width(first) + width(second), width(first).abs_diff(width(second)) <= 2), (50, true));
         assert!(!rows(&"あああ、".repeat(8)).1.starts_with('、'));
-        // Задовгий і для двох: перший повний, решту обріже Discord.
+        // Too long even for two: the first is full, Discord cuts the rest.
         let (first, second) = rows("слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово");
         assert_eq!((width(first), width(second)), (41, 53));
         let solid = "x".repeat(60);
@@ -391,7 +400,8 @@ mod tests {
 
     #[test]
     fn a_group_holds_only_what_is_visible() {
-        // 30 + 30 літер – два рядки картки; третій рядок уже не видно, хоч байтів і вистачає.
+        // 30 + 30 letters make two card lines; a third line is no longer visible, though
+        // the bytes suffice.
         let line = |ch: char| ch.to_string().repeat(30);
         let group: Vec<Cue> = ['a', 'b', 'c'].into_iter().map(|ch| Cue { at: 0.0, text: line(ch) }).collect();
         assert_eq!(join(&group), (format!("{} / {}", line('a'), line('b')), 1));

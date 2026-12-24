@@ -1,7 +1,8 @@
 "use strict";
 
-// «Локальні файли»: теки, пошук і відтворення файлів цього ПК. Список іде з Rust сторінками, бо файлів
-// можуть бути тисячі. У пульті цих команд немає, тож і розділ там схований.
+// "Local files": folders, search and playback of files on this PC. The list comes from Rust in pages,
+// because there may be thousands of files. The remote does not have these commands, so the section is
+// hidden there.
 const LOCAL_PAGE = 100;
 let localQuery = "";
 let localToken = 0;
@@ -77,14 +78,15 @@ VIEWS.local = async () => {
       fillLocalList().catch(() => {});
     }, 150);
   });
-  // Вміст приходить, коли сторінка вже на місці: `render` вставляє вузли одразу після цієї функції.
+  // The content arrives when the page is already in place: `render` inserts the nodes right after
+  // this function.
   setTimeout(() => {
     paintLocal().catch(() => {});
     fillLocalList().catch(() => {});
   }, 0);
   const list = h("div", { id: "local-list", class: "tracks", "data-grows": "" });
   list.size = () => list.childElementCount * ROWS_PART;
-  // Після звичайного заповнення вище (таймери йдуть по черзі): перемагає останнє.
+  // After the ordinary fill above (timers run in order): the last one wins.
   list.grow = (size) => new Promise((done) => setTimeout(done)).then(() => Promise.all([paintLocal(), fillLocalList(size)]));
   return [
     h("h1", { text: t("Локальні файли") }),

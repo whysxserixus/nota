@@ -1,5 +1,6 @@
-// Замість `engine_api.js` у вікні локальних файлів (`local.rs`): `inject.js` бачить плеєр з тими самими
-// методами, що й #movie_player сайту, але під ним – звичайний <video> з файлом із протоколу notalocal.
+// Replaces `engine_api.js` in the local files window (`local.rs`): `inject.js` sees a player with the
+// same methods as the site's #movie_player, but underneath is an ordinary <video> with a file from the
+// notalocal protocol.
 const notaApi = (() => {
   const attach = () => {
     const p = document.getElementById("movie_player");
@@ -35,9 +36,10 @@ const notaApi = (() => {
         media.load();
       },
     });
-    // Черги сайту тут немає: inject.js не мусить обривати трек перед самим кінцем.
+    // There is no site queue here: inject.js does not have to cut the track off just before
+    // its end.
     site.store = { getState: () => ({ queue: { items: [], automixItems: [] } }), dispatch() {} };
-    // Файл зник чи зіпсований: звітуємо «error» одразу, а не після 12 с очікування.
+    // The file is gone or damaged: report "error" at once, not after 12 s of waiting.
     media.addEventListener("error", () => {
       if (!id) return;
       broken = true;

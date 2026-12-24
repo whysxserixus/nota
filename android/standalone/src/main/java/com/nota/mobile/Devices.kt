@@ -51,7 +51,8 @@ fun DevicesSheet(ctx: Ctx, onDismiss: () -> Unit, onSwitched: () -> Unit) {
         if (!ctx.remoteMode) return onDismiss()
         if (UiState.playing) Handoff.pending = Handoff.current()
         if (UiState.spotify) Toast.makeText(context, tr("Черга Spotify лишилась на ПК – на телефоні грає лише YouTube Music"), Toast.LENGTH_LONG).show()
-        // Пауза на ПК – fire-and-forget: не чекаємо відповіді (ПК міг зникнути), без подвійного очікування.
+        // Pausing the PC is fire-and-forget: we do not wait for the answer (the PC may be gone), so
+        // there is no double wait.
         savedPc(prefs)?.let { pc ->
             Thread { runCatching { Discovery.post(pc, "control", JSONObject().put("action", "pause")) } }.start()
         }
@@ -70,7 +71,8 @@ fun DevicesSheet(ctx: Ctx, onDismiss: () -> Unit, onSwitched: () -> Unit) {
                     val known = paired[pc.name]?.let { Discovery.find(context, Transfer.Pc(pc.base, it)) }
                     val ready = known ?: Discovery.pair(pc, Discovery.phoneName(context)) { code = it }.also { Discovery.remember(context, pc.name, it.token) }
                     if (!ctx.remoteMode && UiState.playing) Handoff.current()?.let {
-                        // ПК у режимі Spotify чергу YouTube Music не візьме, але керувати ним можна. Старші Nota команди не знають.
+                        // A PC in Spotify mode will not take a YouTube Music queue, but it can be
+                        // controlled. Older Nota versions do not know the command.
                         val service = runCatching { Discovery.post(ready, "service_get", JSONObject()) }.getOrNull()
                         if (service != "spotify") Handoff.toPc(ready, it)
                     }

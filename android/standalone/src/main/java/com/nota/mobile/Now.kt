@@ -450,7 +450,8 @@ private fun LyricLineView(model: LineModel, active: Boolean, past: Boolean, time
             !active -> Text(model.text, style = style, color = base)
             else -> {
                 val dim = onSurface.copy(alpha = 0.36f)
-                // Текст верстається наново лише тоді, коли змінився відтінок якогось слова, а не щокадру.
+                // The text is laid out anew only when the shade of some word changed, not
+                // on every frame.
                 val text by remember(model, onSurface) { derivedStateOf { val now = time.value; buildAnnotatedString {
                     model.words.forEachIndexed { i, w ->
                         if (i > 0 && model.words[i - 1].space) append(" ")

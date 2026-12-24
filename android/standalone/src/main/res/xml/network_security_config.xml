@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Nota на ПК слухає HTTP без TLS на приватній IPv4 у LAN (192.168/16, 10/8, 172.16/12).
-  domain-config задає лише імена й точні адреси, без діапазонів і масок, тож приватні мережі
-  тут не описати. Найкраще можливе:
-  - базово відкритий текст дозволено (інакше адреса ПК, яку дає пошук у мережі, недосяжна);
-  - для всіх зовнішніх сервісів Nota відкритий текст заборонено;
-  - у коді кожен HTTP-запит до ПК іде через Transfer.open, який пускає лише приватні IPv4.
+  Nota on the PC listens on HTTP without TLS at a private IPv4 in the LAN (192.168/16,
+  10/8, 172.16/12). domain-config takes only names and exact addresses, no ranges or
+  masks, so private networks cannot be described here. The best possible:
+  - cleartext is allowed by default (otherwise the PC address found by the network search
+    is unreachable);
+  - cleartext is forbidden for all external services of Nota;
+  - in the code every HTTP request to the PC goes through Transfer.open, which lets
+    through only private IPv4.
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true" />

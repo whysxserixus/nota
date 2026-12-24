@@ -1,4 +1,5 @@
-//! Команди інтерфейсу (Tauri `invoke`) і `remote_invoke` – ті самі команди з пульта.
+//! Interface commands (Tauri `invoke`) and `remote_invoke` – the same commands from the
+//! remote.
 
 use crate::*;
 
@@ -110,8 +111,9 @@ pub(crate) fn normalize_set(app: AppHandle, shared: State<'_, Shared>, on: bool)
     engine_cmd(&app, "normalize", &Value::from(on));
 }
 
-/// `radio`: грає лише `tracks[start]`, а далі – радіо від нього (як клік по пісні
-/// в пошуку чи на головній YTM). Інакше – весь перелік по черзі (альбом, плейлист…).
+/// `radio`: only `tracks[start]` plays, followed by a radio based on it (like clicking a
+/// song in search or on the YTM home page). Otherwise the whole list in order (album,
+/// playlist…).
 #[tauri::command]
 pub(crate) fn play_tracks(app: AppHandle, shared: State<'_, Shared>, tracks: Vec<Track>, start: usize, radio: bool) {
     let before = undo_place(&app);
@@ -151,7 +153,7 @@ pub(crate) struct Added {
     full: bool,
 }
 
-/// Додає скільки влазить у чергу й чесно каже, скільки саме.
+/// Adds as many as fit into the queue and honestly reports how many that was.
 #[tauri::command]
 pub(crate) fn queue_add(app: AppHandle, shared: State<'_, Shared>, tracks: Vec<Track>, next: bool) -> Added {
     let (start_now, result) = {
@@ -273,7 +275,8 @@ pub(crate) fn save_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Re
     Ok(file.display().to_string())
 }
 
-/// Індекс з інтерфейсу міг застаріти (чергу змінили з пульта чи радіо): за ним має стояти той самий трек.
+/// The index from the interface may be stale (the queue was changed from the remote or by the radio): the
+/// same track must be behind it.
 fn same_slot(pb: &Playback, index: usize, video_id: &str) -> bool {
     pb.queue.get(index).is_some_and(|t| t.video_id == video_id)
 }
@@ -330,8 +333,8 @@ pub(crate) fn queue_move(app: AppHandle, shared: State<'_, Shared>, from: usize,
     }
 }
 
-/// Читання статистики – у фоновому потоці: перший раз розбирає history.jsonl, далі – кеш у пам'яті.
-/// Кожен сервіс бачить свою: трек одного в іншому не заграє.
+/// Statistics are read in a background thread: the first time parses history.jsonl, then an
+/// in-memory cache. Each service sees its own: a track from one will not play in the other.
 async fn read_history<R: Send + 'static>(app: &AppHandle, read: impl FnOnce(&[stats::Play]) -> R + Send + 'static) -> Result<R, String> {
     let handle = app.clone();
     let job = move || {
@@ -356,7 +359,8 @@ pub(crate) fn queue_clear(app: AppHandle, shared: State<'_, Shared>) {
     emit_player(&app);
 }
 
-/// «Повернути попередню чергу»: черга, трек і позиція. `id` – поле `undo` черги.
+/// "Restore previous queue": queue, track and position. `id` – the `undo` field of the
+/// queue.
 #[tauri::command]
 pub(crate) fn queue_undo(app: AppHandle, shared: State<'_, Shared>, id: u64) -> Result<(), String> {
     let undone = shared.playback.locked().undo(id).ok_or(tr("Цю чергу вже не повернути"))?;
@@ -402,13 +406,13 @@ pub(crate) fn open_login(app: AppHandle, shared: State<'_, Shared>) {
     }
 }
 
-/// Ручний зсув тексту (секунди) для треку; 0 – немає.
+/// Manual lyrics offset (seconds) for a track; 0 – none.
 #[tauri::command]
 pub(crate) fn lyric_offset_get(shared: State<'_, Shared>, video_id: String) -> f64 {
     offsets::get(&shared, &video_id)
 }
 
-/// Зберігає зсув і одразу оновлює Discord-статус; за ввімкненої синхронізації його підхопить sync.
+/// Saves the offset and updates the Discord status at once; with sync enabled, sync picks it up.
 #[tauri::command]
 pub(crate) fn lyric_offset_set(app: AppHandle, shared: State<'_, Shared>, video_id: String, offset: f64) {
     offsets::set(&shared, &video_id, offset);
@@ -425,7 +429,7 @@ pub(crate) fn remote_devices(app: AppHandle) -> Value {
     remote::devices(&app)
 }
 
-/// Без `id` – відключити всі спарені пристрої.
+/// Without `id` – disconnect all paired devices.
 #[tauri::command]
 pub(crate) fn remote_forget(app: AppHandle, id: Option<String>) {
     remote::forget(&app, id.as_deref());
@@ -437,11 +441,12 @@ pub(crate) struct RemoteInfo {
     enabled: bool,
     url: String,
     qr_svg: String,
-    /// Усі приватні адреси ПК у LAN, найкраща першою.
+    /// All private LAN addresses of the PC, best first.
     addresses: Vec<String>,
 }
 
-/// QR-код з одноразовим ключем запрошення; `address` – вибрана користувачем адреса з `addresses`.
+/// QR code with a one-time invitation key; `address` – the address the user chose from
+/// `addresses`.
 #[tauri::command]
 pub(crate) fn remote_info(shared: State<'_, Shared>, address: Option<String>) -> RemoteInfo {
     let port = shared.config.locked().remote_port;
@@ -535,7 +540,8 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
                 .map_err(|err| err.to_string())?;
             let _ = app.emit("history", ());
             let cursor = plays.iter().map(|p| p.at).max().unwrap_or(since);
-            // Локальних файлів ПК і Spotify телефон не зіграє: їхню статистику йому не віддаємо.
+            // The phone cannot play the PC's local files or Spotify: their statistics are
+            // not given to it.
             let fresh: Vec<&stats::Play> = plays.iter().filter(|p| p.at > since && p.track.source == Source::Youtube).collect();
             Ok(serde_json::json!({ "plays": fresh, "cursor": cursor }))
         }
@@ -543,7 +549,7 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
             let tracks: Vec<Track> = arg(&args, "tracks")?;
             let start: usize = arg(&args, "start")?;
             let position: f64 = arg::<f64>(&args, "position")?.max(0.0);
-            // Телефон передає чергу YouTube Music.
+            // The phone hands over a YouTube Music queue.
             service::youtube_only(&app.state::<Shared>())?;
             let before = undo_place(app);
             listen::leave_guest(app);

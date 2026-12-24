@@ -4,8 +4,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const QUEUE_LIMIT: usize = 5000;
 pub const LOCAL_PREFIX: &str = "loc-";
 
-/// Звідки трек: сторінка YouTube Music (і все, що записано до появи поля), файл на цьому ПК чи Spotify. Він же –
-/// увімкнений сервіс (`Playback.service`), де файли належать до YouTube Music.
+/// Where the track comes from: the YouTube Music page (and everything recorded before the field existed), a
+/// file on this PC or Spotify. It is also the enabled service (`Playback.service`), where files belong to
+/// YouTube Music.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
@@ -16,11 +17,12 @@ pub enum Source {
     Youtube,
 }
 
-/// Id файлу – 20 символів, id YouTube – 11, тож за id джерело видно й там, де самого треку нема.
+/// A file id has 20 characters, a YouTube id 11, so the id shows the source even where there is
+/// no track itself.
 pub fn is_local(id: &str) -> bool {
     id.len() == 20 && id.starts_with(LOCAL_PREFIX)
 }
-/// Стільки треків із дизлайком минаємо поспіль; наступний грає, хоч би який він був.
+/// How many disliked tracks are skipped in a row; the next one plays, whatever it is.
 const SKIP_LIMIT: u32 = 5;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -33,7 +35,7 @@ pub struct Ref {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Track {
-    /// id у своєму джерелі: відео YouTube або трек Spotify.
+    /// id in its own source: a YouTube video or a Spotify track.
     pub video_id: String,
     pub title: String,
     pub artist: String,
@@ -42,7 +44,7 @@ pub struct Track {
     pub duration: f64,
     pub cover: String,
     pub explicit: bool,
-    /// Код запису; знає лише Spotify.
+    /// Recording code; only Spotify knows it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub isrc: String,
     pub source: Source,
@@ -52,12 +54,13 @@ pub fn valid_video_id(id: &str) -> bool {
     id.len() <= 20 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// id треку в котромусь із каталогів.
+/// Track id in one of the catalogues.
 pub fn valid_id(id: &str) -> bool {
     valid_video_id(id) || valid_spotify_id(id)
 }
 
-/// id Spotify – рівно 22 символи base62, тож із YouTube (11) не сплутати.
+/// A Spotify id is exactly 22 base62 characters, so it cannot be confused with a YouTube
+/// one (11).
 pub fn valid_spotify_id(id: &str) -> bool {
     id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
@@ -69,7 +72,7 @@ fn clip(text: &mut String, max: usize) {
 }
 
 impl Track {
-    /// Головний виконавець. Spotify перелічує виконавців окремо, тож «Tyler, The Creator» не розрізаємо на комі.
+    /// The main artist. Spotify lists artists separately, so "Tyler, The Creator" is not split at the comma.
     pub fn lead_artist(&self) -> String {
         match self.artists.first().filter(|_| self.is_spotify()) {
             Some(artist) if !artist.name.is_empty() => artist.name.clone(),
@@ -127,10 +130,12 @@ impl Track {
     }
 }
 
-/// Черга належить одному сервісу (локальні файли грають разом із YouTube Music): чужі треки сюди не потрапляють.
+/// The queue belongs to one service (local files play together with YouTube Music): tracks from another one
+/// do not get here.
 fn clean(tracks: Vec<Track>, service: Source) -> Vec<Track> {
     let own = |mut track: Track| {
-        // Телефон про джерело не каже, але id Spotify з іншим не сплутати.
+        // The phone does not name the source, but a Spotify id cannot be confused with
+        // another.
         if service == Source::Spotify && valid_spotify_id(&track.video_id) {
             track.source = Source::Spotify;
         }
@@ -139,18 +144,19 @@ fn clean(tracks: Vec<Track>, service: Source) -> Vec<Track> {
     tracks.into_iter().filter_map(own).filter_map(Track::sanitized).collect()
 }
 
-/// Черга, яку замінили цілком, – для «Повернути».
+/// A queue that was replaced as a whole – for "Restore".
 struct Previous {
     queue: Vec<Track>,
     index: Option<usize>,
     history: Vec<usize>,
-    /// Трек при заміні грав далі (очищення черги, радіо від поточного треку).
+    /// The track kept playing during the replacement (clearing the queue, a radio from the
+    /// current track).
     kept: bool,
     position: f64,
     paused: bool,
 }
 
-/// Що робити з плеєром, коли попередню чергу повернуто.
+/// What to do with the player when the previous queue is restored.
 #[derive(Debug, PartialEq)]
 pub enum Undone {
     SameTrack,
@@ -158,7 +164,7 @@ pub enum Undone {
 }
 
 pub struct Playback {
-    /// Який сервіс зараз увімкнено; `queue` – його черга.
+    /// Which service is enabled now; `queue` is its queue.
     pub service: Source,
     pub queue: Vec<Track>,
     pub index: Option<usize>,
@@ -171,14 +177,17 @@ pub struct Playback {
     pub failed: String,
     pub errors: u32,
     pub radio_pending: bool,
-    /// Росте при кожній зміні складу черги (не індексу): за ним шлемо чергу й пишемо session.json.
+    /// Grows with every change of the queue contents (not the index): it decides when to send
+    /// the queue and write session.json.
     pub revision: u64,
-    /// Росте, коли чергу замінено цілком: радіо для старої черги й застаріла кнопка «Повернути» це бачать.
+    /// Grows when the queue is replaced as a whole: a radio for the old queue and a stale "Restore"
+    /// button see it.
     pub generation: u64,
     previous: Option<Previous>,
-    /// `generation`, для якого показано кнопку «Повернути».
+    /// The `generation` for which the "Restore" button is shown.
     offered: Option<u64>,
-    /// Поточний трек увімкнула черга, а не людина: лише такий можна минути через дизлайк.
+    /// The current track was started by the queue, not by a person: only such a track may
+    /// be skipped because of a dislike.
     auto: bool,
     skipped: u32,
     seed: u64,
@@ -262,7 +271,7 @@ impl Playback {
         true
     }
 
-    /// Ставить нову чергу, а стару відкладає на випадок «Повернути».
+    /// Sets a new queue and puts the old one aside in case of "Restore".
     fn swap(&mut self, queue: Vec<Track>, index: Option<usize>, kept: bool) {
         self.previous = Some(Previous {
             queue: std::mem::replace(&mut self.queue, queue),
@@ -278,7 +287,8 @@ impl Playback {
         self.revision += 1;
     }
 
-    /// Чи є що повертати після заміни черги; `position` і `paused` – де стара черга грала. Повертає номер для `undo`.
+    /// Whether there is something to restore after replacing the queue; `position` and `paused` – where the
+    /// old queue was playing. Returns the number for `undo`.
     pub fn offer_undo(&mut self, position: f64, paused: bool) -> Option<u64> {
         let previous = self.previous.as_mut()?;
         let same = previous.queue.iter().map(|t| &t.video_id).eq(self.queue.iter().map(|t| &t.video_id));
@@ -290,12 +300,13 @@ impl Playback {
         self.offered
     }
 
-    /// Номер для `undo`, поки попередня черга ще є.
+    /// Number for `undo` while the previous queue still exists.
     pub fn offered(&self) -> Option<u64> {
         self.offered
     }
 
-    /// Повертає чергу, яку замінили при `generation == id`; None – тим часом її замінили ще раз або вже повернули.
+    /// Restores the queue that was replaced at `generation == id`; None – meanwhile it was replaced again or
+    /// already restored.
     pub fn undo(&mut self, id: u64) -> Option<Undone> {
         if self.offered != Some(id) {
             return None;
@@ -317,7 +328,7 @@ impl Playback {
         self.queue.len() >= QUEUE_LIMIT
     }
 
-    /// Додає скільки влазить до `QUEUE_LIMIT`; повертає кількість доданих.
+    /// Adds as many as fit within `QUEUE_LIMIT`; returns the number added.
     pub fn add(&mut self, tracks: Vec<Track>, next: bool) -> usize {
         let mut tracks = clean(tracks, self.service);
         tracks.truncate(QUEUE_LIMIT.saturating_sub(self.queue.len()));
@@ -344,7 +355,7 @@ impl Playback {
         count
     }
 
-    /// Нові для черги треки (без повторів), скільки влазить до `QUEUE_LIMIT`.
+    /// Tracks new to the queue (without repeats), as many as fit within `QUEUE_LIMIT`.
     fn fresh(&self, tracks: Vec<Track>) -> Vec<Track> {
         let known: std::collections::HashSet<&str> = self.queue.iter().map(|t| t.video_id.as_str()).collect();
         clean(tracks, self.service)
@@ -368,8 +379,8 @@ impl Playback {
         true
     }
 
-    /// Радіо від треку: у черзі лишається тільки `seed`. Якщо він уже грає, його не
-    /// перезапускаємо; повертає, чи треба вантажити трек.
+    /// Radio from a track: only `seed` stays in the queue. If it is already playing it is
+    /// not restarted; returns whether the track must be loaded.
     pub fn seed_radio(&mut self, seed: Track) -> bool {
         if self.current().is_some_and(|t| t.video_id == seed.video_id) {
             self.keep_only_current();
@@ -378,8 +389,9 @@ impl Playback {
         self.replace(vec![seed], 0)
     }
 
-    /// Дописує треки радіо в кінець, поки черга та сама (інакше користувач уже ввімкнув інше). За id не звіряємо:
-    /// замість кліпу, з якого почали, у черзі вже може стояти аудіоверсія.
+    /// Appends radio tracks to the end while the queue is the same (otherwise the user has already started
+    /// something else). The id is not checked: instead of the video we started from, the queue may already
+    /// hold the audio version.
     pub fn append_radio(&mut self, generation: u64, tracks: Vec<Track>) -> usize {
         if self.generation != generation {
             return 0;
@@ -437,7 +449,8 @@ impl Playback {
         }
     }
 
-    /// Інший сервіс – інша черга: від попередньої лишаються тільки гучність, повтор і перемішування.
+    /// Another service means another queue: only the volume, repeat and shuffle are left from
+    /// the previous one.
     pub fn switch(&mut self, service: Source, tracks: Vec<Track>, index: usize) {
         self.service = service;
         self.queue.clear();
@@ -450,13 +463,14 @@ impl Playback {
         self.radio_pending = false;
         self.revision += 1;
         self.replace(tracks, index);
-        // «Повернути» й запізніле радіо не мають перетягти чергу з одного сервісу в інший.
+        // "Restore" and a late radio must not drag a queue from one service into another.
         self.previous = None;
         self.offered = None;
         self.generation += 1;
     }
 
-    /// Прибирає всі треки, для яких `gone`. Повертає, чи зник поточний: тоді індекс – на наступному, що лишився.
+    /// Removes all tracks for which `gone` holds. Returns whether the current one is gone: then the index is
+    /// at the next one left.
     pub fn purge(&mut self, gone: impl Fn(&Track) -> bool) -> bool {
         let keep: Vec<bool> = self.queue.iter().map(|t| !gone(t)).collect();
         if keep.iter().all(|&kept| kept) {
@@ -505,8 +519,9 @@ impl Playback {
         self.swap(current.into_iter().collect(), index, true);
     }
 
-    /// Автоматичний перехід, що минає треки з дизлайком (`disliked`: None – оцінка невідома).
-    /// Коли далі лишились тільки такі, стоїть на місці, як у кінці черги.
+    /// Automatic transition that skips disliked tracks (`disliked`: None – the rating is
+    /// unknown). When only such tracks are left ahead, it stays in place, as at the end of
+    /// the queue.
     pub fn go_next_liked(&mut self, disliked: impl Fn(&str) -> Option<bool>) -> bool {
         let place = (self.index, self.history.clone());
         while self.go_next(true) {
@@ -523,14 +538,16 @@ impl Playback {
         false
     }
 
-    /// Чи минути поточний трек із дизлайком. Свій вибір, повтор треку й шостий поспіль – грають.
+    /// Whether to skip the current disliked track. The user's own choice, a repeated track
+    /// and the sixth in a row do play.
     pub fn skip(&mut self) -> bool {
         let skip = self.auto && self.repeat != "one" && self.skipped < SKIP_LIMIT;
         self.skipped = if skip { self.skipped + 1 } else { 0 };
         skip
     }
 
-    /// Трек без дизлайка або дограв до кінця: лік пропусків починається знову.
+    /// A track without a dislike, or one that played to the end: the skip count starts
+    /// again.
     pub fn played(&mut self) {
         self.skipped = 0;
     }
@@ -704,12 +721,14 @@ mod tests {
         assert_eq!(ids(&pb), ["x-audio", "m1", "m2"]);
         assert_eq!(current(&pb), "x-audio");
 
-        // Той самий трек уже грає: не перезапускаємо, лише відкидаємо решту черги.
+        // The same track is already playing: do not restart it, only drop the rest of the
+        // queue.
         assert!(pb.go_next(false));
         assert!(!pb.seed_radio(track("m1")));
         assert_eq!(ids(&pb), ["m1"]);
 
-        // Поки радіо вантажилось, користувач увімкнув інше – запізнілі треки не дописуємо.
+        // The user started something else while the radio was loading – late tracks are not
+        // appended.
         assert_eq!(pb.append_radio(radio, vec![track("m3")]), 0);
         assert_eq!(ids(&pb), ["m1"]);
     }
@@ -724,7 +743,7 @@ mod tests {
         assert!(pb.go_next(false));
         assert!(pb.replace(vec![track("x"), track("y")], 0));
         let id = pb.offer_undo(42.0, false).expect("є що повертати");
-        // Нова черга встигла піти далі – повертаємо все одно стару.
+        // The new queue has already moved on – the old one is restored all the same.
         assert!(pb.go_next(true));
         assert_eq!(pb.offered(), Some(id));
         assert_eq!(pb.undo(id), Some(Undone::Load { position: 42.0, paused: false }));
@@ -750,14 +769,14 @@ mod tests {
 
     #[test]
     fn undo_is_not_offered_when_nothing_was_lost() {
-        // Перша черга після запуску: до неї була порожня.
+        // The first queue after launch: before it there was an empty one.
         let mut pb = playback(&["a", "b"], 0);
         assert_eq!(pb.offer_undo(0.0, true), None);
         assert_eq!(pb.undo(pb.generation), None);
-        // Той самий альбом з іншого треку.
+        // The same album from another track.
         assert!(pb.replace(vec![track("a"), track("b")], 1));
         assert_eq!(pb.offer_undo(5.0, false), None);
-        // Очищення черги з одного треку.
+        // Clearing a queue of one track.
         let mut pb = playback(&["a"], 0);
         pb.keep_only_current();
         assert_eq!(pb.offer_undo(5.0, false), None);
@@ -772,7 +791,8 @@ mod tests {
         assert_eq!(pb.undo(id), Some(Undone::SameTrack));
         assert_eq!(pb.append_radio(radio, vec![track("m1")]), 0);
         assert_eq!((ids(&pb), current(&pb)), (vec!["a", "b", "c"], "b"));
-        // Після очищення користувач пішов далі: трек старої черги треба вантажити наново.
+        // The user moved on after clearing: the track of the old queue has to be loaded
+        // anew.
         pb.keep_only_current();
         let id = pb.offer_undo(31.0, false).unwrap();
         pb.add(vec![track("x")], true);
@@ -780,7 +800,7 @@ mod tests {
         assert_eq!(pb.undo(id), Some(Undone::Load { position: 31.0, paused: false }));
     }
 
-    /// Оцінки для тестів: `x…` – дизлайк, `u…` – невідома.
+    /// Ratings for the tests: `x…` – dislike, `u…` – unknown.
     fn rated(id: &str) -> Option<bool> {
         (!id.starts_with('u')).then(|| id.starts_with('x'))
     }
@@ -790,7 +810,7 @@ mod tests {
         let mut pb = playback(&["a", "x1", "x2", "b", "x3"], 0);
         assert!(pb.go_next_liked(rated));
         assert_eq!(current(&pb), "b");
-        // Далі лише дизлайк: черга закінчилась, місце не змінилося.
+        // Only a dislike is ahead: the queue ended, the place did not change.
         assert!(!pb.go_next_liked(rated));
         assert_eq!((current(&pb), pb.history.len()), ("b", 3));
     }
@@ -799,12 +819,12 @@ mod tests {
     fn skipping_is_capped_when_everything_is_disliked() {
         let mut pb = playback(&["x0", "x1", "x2"], 0);
         pb.repeat = "all".into();
-        // П'ять минули, шостий грає; потім лік починається знову.
+        // Five were skipped, the sixth plays; then the count starts again.
         assert!(pb.go_next_liked(rated));
         assert_eq!(current(&pb), "x0");
         assert!(pb.go_next_liked(rated));
         assert_eq!(current(&pb), "x0");
-        // Один трек на повторі черги теж не зациклює.
+        // A single track with queue repeat does not loop it either.
         let mut pb = playback(&["x0"], 0);
         pb.repeat = "all".into();
         assert!(pb.go_next_liked(rated));
@@ -816,13 +836,13 @@ mod tests {
         let mut pb = playback(&ids.iter().map(String::as_str).collect::<Vec<_>>(), 0);
         let mut passed = 0;
         assert!(pb.go_next_liked(rated));
-        // Кожна оцінка приходить уже після старту треку й виявляється дизлайком.
+        // Each rating arrives after the track has started and turns out to be a dislike.
         while pb.skip() {
             passed += 1;
             assert!(pb.go_next_liked(rated));
         }
         assert_eq!((passed, current(&pb)), (5, "u6"));
-        // Трек дограв: наступні п'ять знову можна минути.
+        // The track played to the end: the next five may be skipped again.
         pb.played();
         assert!(pb.go_next_liked(rated) && pb.skip());
     }
@@ -871,7 +891,7 @@ mod tests {
         pb.switch(Source::Spotify, vec![spotify(), track("b")], 0);
         assert_eq!((pb.queue.len(), current(&pb)), (1, SPOTIFY_ID));
         assert_eq!(pb.add(vec![track("b")], false), 0);
-        // id мусить підходити своєму сервісу.
+        // The id must suit its service.
         assert!(!pb.replace(vec![Track { source: Source::Spotify, ..track("dQw4w9WgXcQ") }], 0));
     }
 
@@ -911,14 +931,14 @@ mod tests {
 
     #[test]
     fn source_is_known_by_id_and_defaults_to_youtube() {
-        // Черга, записана до локальних файлів, і поле, якого ми не знаємо.
+        // A queue recorded before local files existed, and a field we do not know.
         let old: Track = serde_json::from_str(r#"{"videoId":"dQw4w9WgXcQ","title":"x","cover":"https://i.ytimg.com/a.jpg"}"#).unwrap();
         let other: Track = serde_json::from_str(r#"{"videoId":"dQw4w9WgXcQ","title":"x","source":"radio"}"#).unwrap();
         assert_eq!((old.source, other.source), (Source::Youtube, Source::Youtube));
-        // Телефон міг повернути трек без джерела чи з чужою обкладинкою.
+        // The phone could return a track without a source or with someone else's cover.
         let sent: Track = serde_json::from_str(&format!(r#"{{"videoId":"{FILE_A}","title":"x","cover":"/cover/{FILE_A}"}}"#)).unwrap();
         let forged = Track { source: Source::Local, ..track("dQw4w9WgXcQ") };
-        // Id YouTube теж може починатися з `loc-`.
+        // A YouTube id may begin with `loc-` too.
         let mut pb = Playback::new(100, false, "off");
         assert!(pb.replace(vec![sent, forged, track("loc-aBcD_12")], 0));
         assert_eq!(pb.queue.iter().map(|t| t.source).collect::<Vec<_>>(), [Source::Local, Source::Youtube, Source::Youtube]);

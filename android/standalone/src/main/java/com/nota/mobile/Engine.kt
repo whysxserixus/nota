@@ -23,15 +23,15 @@ import org.mozilla.geckoview.WebRequestError
 
 sealed interface EngineStatus {
     data object Starting : EngineStatus
-    /** API сторінки відповідає; плеєр на ній з'являється трохи згодом (`Engine.playerReady`). */
+    /** The page API answers; the player appears on the page a little later (`Engine.playerReady`). */
     data object Ready : EngineStatus
     data class Failed(val reason: String) : EngineStatus
 }
 
 /**
- * music.youtube.com у схованому GeckoView. Сторінка може не завантажитись (телефон без мережі), Android може вбити її
- * процес, вона може зависнути. Тут це помічають за лічені секунди: сторінку відкриваємо знову, а запити, які чекали,
- * надсилаємо ще раз. Повтори після `Failed` веде `LocalBackend.recover`.
+ * music.youtube.com in a hidden GeckoView. The page may fail to load (phone offline), Android may kill its
+ * process, or it may hang. This is noticed here within seconds: the page is opened again and the waiting
+ * requests are sent once more. Retries after `Failed` are handled by `LocalBackend.recover`.
  */
 @SuppressLint("StaticFieldLeak")
 object Engine {
@@ -41,14 +41,16 @@ object Engine {
 
     private const val TAG = "NotaEngine"
     private const val EXTENSION = "nota@nota.mobile"
-    /** Секунд без жодної ознаки життя: поки сторінка вантажиться; до перевірки; до висновку, що вона зависла. */
+    /** Seconds without any sign of life: while the page loads; before a check; before concluding that it
+        hung. */
     private const val STUCK = 15
     private const val QUIET = 6
     private const val DEAD = 12
-    /** Секунд, за які після відповіді API має з'явитися плеєр. */
+    /** Seconds within which the player must appear after the API answers. */
     private const val NO_PLAYER = 25
     private const val CALL_MS = 30_000L
-    /** Після обриву ці запити не повторюємо: вони міняють акаунт і могли вже виконатись. */
+    /** These requests are not repeated after a break: they change the account and may
+        already have been carried out. */
     private val WRITES = setOf("rate", "playlistAdd", "playlistCreate", "librarySave")
     private val main = Handler(Looper.getMainLooper())
 
@@ -63,19 +65,21 @@ object Engine {
 
     private var nextId = 1L
     private val pending = LinkedHashMap<Long, Call>()
-    /** Гучність, звук тощо: нова сторінка отримує їх знову. */
+    /** Volume, sound and so on: a new page receives them again. */
     private val settings = LinkedHashMap<String, Any?>()
 
     var status by mutableStateOf<EngineStatus>(EngineStatus.Starting)
         private set
-    /** Плеєр уже є: до цього команди відтворення на сторінці нікому виконати, вони просто губляться. */
+    /** The player exists: before that nobody on the page can carry out playback commands, they are
+        simply lost. */
     var playerReady = false
         private set
 
     private var here = ""
-    /** Відкрито вхід в акаунт: сторінка не наша, і так має бути. */
+    /** Account sign-in is open: the page is not ours, and that is expected. */
     private var visiting = false
-    /** Процес сторінки вбито, поки застосунок у фоні й нічого не грає: відкриємо, коли знадобиться. */
+    /** The page process was killed while the app is in the background and nothing plays: open it
+        when needed. */
     private var asleep = false
     private var silence = 0
     private var withoutPlayer = 0
@@ -86,7 +90,7 @@ object Engine {
 
     var onState: ((JSONObject) -> Unit)? = null
     var onMedia: ((String) -> Unit)? = null
-    /** Плеєр з'явився (true) або зник разом зі сторінкою (false). */
+    /** The player appeared (true) or vanished together with the page (false). */
     var onPlayer: ((Boolean) -> Unit)? = null
 
     fun start(context: Context) {
@@ -94,9 +98,10 @@ object Engine {
         app = context.applicationContext
         val gecko = Gecko.runtime(app)
         runtime = gecko
-        // Звук з еквалайзером чи рівною гучністю рушій віддає з запасом лише 6 мс, і зайнятий телефон рве його
-        // (bugzilla 2087144). Запит понад 4000 кадрів вмикає звичайний великий буфер, як у музики без обробки.
-        // Рушій зважає лише на значення користувача, тож через `gecko-config.yaml` це не діє.
+        // With an equaliser or even volume the engine outputs sound with a reserve of only 6 ms, and a busy
+        // phone breaks it up (bugzilla 2087144). A request above 4000 frames turns on the ordinary large
+        // buffer, as for music without processing. The engine respects only a user value, so this has no
+        // effect through `gecko-config.yaml`.
         GeckoPreferenceController.setGeckoPref("media.cubeb_latency_mtg_frames", 4800, GeckoPreferenceController.PREF_BRANCH_USER)
         keepAwakeInBackground()
         val settings = GeckoSessionSettings.Builder()
@@ -107,7 +112,8 @@ object Engine {
         val web = GeckoSession(settings)
         web.permissionDelegate = object : GeckoSession.PermissionDelegate {
             override fun onContentPermissionRequest(session: GeckoSession, perm: GeckoSession.PermissionDelegate.ContentPermission): GeckoResult<Int> {
-                // Постійне сховище: без нього рушій може викинути завантажені пісні, коли бракує місця.
+                // Persistent storage: without it the engine may evict downloaded songs when
+                // space runs low.
                 val allowed = perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE ||
                     perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE ||
                     perm.permission == GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE
@@ -140,7 +146,7 @@ object Engine {
         open()
     }
 
-    /** Відкриває сторінку: вперше, після збою чи після того, як Android закрив її процес. */
+    /** Opens the page: for the first time, after a failure or after Android closed its process. */
     private fun open() {
         val gecko = runtime ?: return
         val web = session ?: return
@@ -169,7 +175,7 @@ object Engine {
         open()
     }
 
-    /** Знадобилась музика чи дані, а сторінку закрито, поки нею не користувались. */
+    /** Music or data is needed, but the page was closed while nobody used it. */
     fun wake() {
         if (asleep) open()
     }
@@ -184,7 +190,7 @@ object Engine {
         waiting.forEach { it.done(false, reason) }
     }
 
-    /** Сторінки більше нема: запити, на які вона не відповіла, підуть у наступну. */
+    /** The page is gone: the requests it did not answer will go to the next one. */
     private fun lost() {
         port = null
         state = JSONObject()
@@ -206,7 +212,8 @@ object Engine {
         val now = android.os.SystemClock.elapsedRealtime()
         when {
             !urgent -> asleep = true
-            // Удруге поспіль: не крутимо по колу, повтори з паузами веде `LocalBackend.recover`.
+            // Second time in a row: do not spin in circles, retries with pauses are handled
+            // by `LocalBackend.recover`.
             now - revivedAt < 20_000 -> fail(tr("Android закриває YouTube Music – телефону бракує пам'яті"), detail)
             else -> { revivedAt = now; open() }
         }
@@ -227,7 +234,8 @@ object Engine {
         else -> tr("YouTube Music не відповідає")
     }
 
-    // Рахуємо секунди, які застосунок справді працював: приспаний Android процес тиші не накопичує.
+    // We count seconds during which the app really ran: a process put to sleep by Android does
+    // not accumulate silence.
     private val ticker = object : Runnable {
         override fun run() {
             main.postDelayed(this, 1_000)
@@ -250,7 +258,8 @@ object Engine {
     private fun keepAwakeInBackground() {
         val restore = Runnable {
             org.mozilla.gecko.GeckoThread.onResume()
-            // Рушій на паузі глухне до мережі: сторінка у фоні не знала б, що інтернет зник чи повернувся.
+            // A paused engine goes deaf to the network: a page in the background would not
+            // know that the internet went away or came back.
             org.mozilla.gecko.GeckoNetworkManager.getInstance().start(app)
             session?.setActive(true)
         }
@@ -262,7 +271,8 @@ object Engine {
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) schedule()
-                // Повернулись: чи жива сторінка, дізнаємось одразу, а не з першого запиту без відповіді.
+                // We are back: find out at once whether the page is alive, not from the
+                // first unanswered request.
                 if (event == Lifecycle.Event.ON_START) { wake(); silence = QUIET - 1 }
             },
         )
@@ -297,20 +307,20 @@ object Engine {
         }
     }
 
-    /** Сторінка входу або, з `HOME`, повернення до двигуна. */
+    /** The sign-in page or, with `HOME`, the return to the engine. */
     fun load(url: String) {
         visiting = url != HOME
         lost()
         if (visiting) session?.let { if (!it.isOpen) it.open(runtime ?: return); it.loadUri(url) } else open()
     }
 
-    /** Налаштування пам'ятаємо для наступної сторінки; решта має сенс, лише коли плеєр уже є. */
+    /** Settings are remembered for the next page; everything else makes sense only once the player exists. */
     fun cmd(action: String, value: Any? = null) {
         if (action in setOf("volume", "compressor", "eq", "crossfade")) settings[action] = value
         if (playerReady) port?.postMessage(command(action, value))
     }
 
-    /** Дії із завантаженими копіями (`src/engine_offline.js`). */
+    /** Actions on downloaded copies (`src/engine_offline.js`). */
     fun copies(action: String, value: Any? = null) {
         if (playerReady) port?.postMessage(command(action, value).put("type", "copies"))
     }
@@ -335,7 +345,7 @@ object Engine {
         val target = port ?: return
         call.sent = true
         target.postMessage(call.message)
-        // Час іде від надсилання: очікування сторінки обмежує `STUCK`.
+        // Time runs from the moment of sending: waiting for the page is limited by `STUCK`.
         main.postDelayed({ if (port === target && pending[id] === call) pending.remove(id)?.done?.invoke(false, tr("YouTube Music не відповідає")) }, CALL_MS)
     }
 
@@ -343,7 +353,7 @@ object Engine {
         val data = message.optJSONObject("payload") ?: JSONObject()
         silence = 0
         when (message.optString("command")) {
-            // API відповідає ще до того, як сторінка намалюється: запити шлемо одразу.
+            // The API answers before the page is even drawn: requests are sent at once.
             "engine_ready" -> if (port != null) {
                 Log.i(TAG, "API готове")
                 status = EngineStatus.Ready

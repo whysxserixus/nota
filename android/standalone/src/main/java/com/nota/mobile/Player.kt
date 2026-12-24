@@ -23,18 +23,19 @@ object Player {
     private var recents: MutableList<JSONObject> = mutableListOf()
     private val audio = HashMap<String, JSONObject?>()
     private var generation = 0
-    /** Трек хочуть чути, а двигун ще не грає: з якої секунди. Вмикається сам, щойно двигун зможе. */
+    /** The track is wanted but the engine is not playing yet: from which second. Starts by
+        itself as soon as the engine can. */
     private var wish: Double? = null
-    /** Черга стоїть на паузі, і двигун про неї не знає: з якої секунди продовжити. */
+    /** The queue is paused and the engine does not know about it: from which second to continue. */
     private var parked: Double? = null
     private var loadedAt = 0L
-    /** Коли востаннє справді грало: без мережі незавантажений трек не чекаємо довго. */
+    /** When it last really played: offline, we do not wait long for a track that is not downloaded. */
     private var soundedAt = 0L
     private var lastPosition = 0.0
-    /** У цьому запуску вже щось вмикали: відновлена черга не рахується. */
+    /** Something was already played in this launch: a restored queue does not count. */
     var started = false
         private set
-    /** Музика грає або має от-от заграти. */
+    /** Music is playing or is just about to. */
     val wanted get() = wish != null || playing
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
@@ -59,13 +60,14 @@ object Player {
         return out
     }
 
-    /** Черга з минулого разу: показуємо на паузі, двигуна не чіпаємо. */
+    /** Queue from last time: shown paused, the engine is left alone. */
     fun restore(tracks: List<JSONObject>, index: Int, at: Double) {
         if (current != null || tracks.isEmpty()) return
         queue = tracks
         this.index = index.coerceIn(0, tracks.size - 1)
         parked = at
-        // Її вже слухали, тож заміну кліпу на аудіо зроблено тоді.
+        // It was already listened to, so the video was replaced with the audio version back
+        // then.
         audio[id(queue[this.index])] = null
         changed()
     }
@@ -73,7 +75,8 @@ object Player {
     fun play(tracks: List<JSONObject>, start: Int, at: Double = 0.0) {
         if (tracks.isEmpty()) return
         val from = start.coerceIn(0, tracks.size - 1)
-        // Без мережі починаємо з найближчого завантаженого, а коли таких нема – не чіпаємо того, що грає.
+        // Offline, we start from the nearest downloaded track, and when there are none, leave
+        // what is playing alone.
         val first = (from until tracks.size).firstOrNull { playable(tracks[it]) } ?: tracks.indexOfFirst { playable(it) }
         if (first < 0) return postpone { play(tracks, start, at) }
         if (first != from) Downloads.toast(tr("Не завантажено – вмикаю найближчу завантажену"))
@@ -81,17 +84,18 @@ object Player {
         jump(if (shuffle) 0 else first, if (first == from) at else 0.0)
     }
 
-    /** Коли нічого не завантажено, пропонувати нема чого: пісня чекає на мережу, як і раніше. */
+    /** When nothing is downloaded there is nothing to offer: the song waits for the network as before. */
     private fun playable(track: JSONObject) = Downloads.playable(id(track)) || !Downloads.any
 
-    /** Пісню просили без мережі, а копії нема: замість вічного «завантажую» – завантажене, а її вмикаємо, щойно з'явиться інтернет. */
+    /** A song was requested offline and has no copy: instead of an endless "loading" play the downloads, and
+        start the song once the internet is back. */
     private var later: (() -> Unit)? = null
     private fun postpone(run: () -> Unit) {
         later = run
         Downloads.offer()
     }
 
-    /** Мережа повернулась: те, чого чекали, вмикається саме; те, що грає, не чіпаємо. */
+    /** The network is back: what was being waited for starts by itself; what is playing is left alone. */
     fun online() {
         val run = later
         later = null
@@ -113,7 +117,7 @@ object Player {
         if (Engine.playerReady) begin() else { Engine.wake(); changed() }
     }
 
-    /** Вмикає бажаний трек: одразу після натискання або щойно на сторінці з'явився плеєр. */
+    /** Starts the wanted track: right after the tap or as soon as the player appears on the page. */
     private fun begin() {
         val at = wish ?: return
         val i = index
@@ -131,7 +135,7 @@ object Player {
         audioVersion(vid) { finish(it) }
     }
 
-    /** Сторінка зникла посеред роботи: музика, яка грала, продовжиться з того ж місця. */
+    /** The page vanished in the middle of work: the music that was playing continues from the same place. */
     private fun interrupted() {
         if (current == null || parked != null) return
         generation++
@@ -142,8 +146,9 @@ object Player {
     private fun start(i: Int, at: Double, song: JSONObject?) {
         var from = at
         if (song != null && id(song) != id(queue[i])) {
-            // Audio-версія інколи приходить без тривалості – не втрачаємо її з оригіналу,
-            // інакше UI показує «--:--», поки двигун не віддасть власну тривалість.
+            // The audio version sometimes comes without a duration – keep the one from the
+            // original, otherwise the UI shows "--:--" until the engine reports its own
+            // duration.
             if (duration(song) <= 0.0 && duration(queue[i]) > 0.0) song.put("duration", duration(queue[i]))
             queue = queue.toMutableList().also { it[i] = song }
             from = 0.0
@@ -211,7 +216,8 @@ object Player {
         AuxResume.forget()
         val from = parked
         when {
-            // Відновлена черга без мережі: свого треку не зіграти, тож беремо найближчий завантажений.
+            // A restored queue offline: its own track cannot be played, so take the nearest
+            // downloaded one.
             (from != null || wish == null && !Engine.playerReady) && !playable(track) -> { Downloads.toast(tr("Не завантажено – вмикаю завантажені")); next() }
             from != null -> jump(index, from)
             wish == null && !playing -> if (Engine.playerReady) Engine.cmd("play") else jump(index, lastPosition)
@@ -223,7 +229,8 @@ object Player {
         if (current == null) return
         AuxResume.forget()
         wish?.let {
-            // Ще не заграло: лишаємо на тому ж місці й не вмикаємо, коли довантажиться.
+            // It has not started playing yet: stay at the same place and do not start when
+            // it finishes loading.
             generation++
             parked = it
             wish = null
@@ -242,7 +249,8 @@ object Player {
         }
     }
 
-    /** Черга скінчилась без мережі: далі – решта завантаженого, а коли вже все зіграло, стаємо на паузу. */
+    /** The queue ended offline: next comes the rest of the downloads, and when everything has been
+        played, pause. */
     private fun fromDownloads() {
         val known = queue.mapTo(HashSet()) { id(it) }
         val more = Downloads.tracks.map { it.raw }.filter { id(it) !in known }.shuffled()
@@ -311,7 +319,7 @@ object Player {
     val playing get() = parked == null && !Engine.state.optBoolean("ad") &&
         Engine.state.optString("status") in setOf("playing", "buffering") && current != null
 
-    /** Двигун грав, коли востаннє звітував. */
+    /** The engine was playing when it last reported. */
     private var heard = false
 
     fun playerState(): JSONObject {
@@ -333,9 +341,10 @@ object Player {
         val engineId = engine.optString("videoId")
         val engineStatus = engine.optString("status")
         val hasMedia = engineStatus in setOf("playing", "buffering", "paused")
-        // Двигун рапортує want.id (з урахуванням alias), коли впізнав трек; під час переходу
-        // GeckoView ще мить віддає попередній id. Довіряємо позиції/тривалості двигуна, коли він
-        // явно на нашому треку: є медіа (грає/буферизує/на паузі) і цей id не належить іншому треку з черги.
+        // The engine reports want.id (aliases included) once it recognises the track; during a transition
+        // GeckoView returns the previous id for a moment longer. We trust the engine's position and duration
+        // when it is clearly on our track: there is media (playing/buffering/paused) and this id does not
+        // belong to another track of the queue.
         val same = engineId == id(track) ||
             (hasMedia && engineId.isNotEmpty() && queue.withIndex().none { (i, t) -> i != index && id(t) == engineId })
         var duration = duration(track)
@@ -367,14 +376,16 @@ object Player {
         heard = playing
         if (id.isNotEmpty() && id == current?.let { id(it) } && !engine.optBoolean("ad")) {
             if (status == "playing" || status == "paused") lastPosition = engine.optDouble("position", lastPosition)
-            // Не заграло само (заборона чи помилка): далі це звичайна пауза, а не вічне «завантажую».
+            // It did not start by itself (a restriction or an error): from here it is an
+            // ordinary pause, not an endless "loading".
             val refused = Net.online && status in setOf("paused", "error") && android.os.SystemClock.elapsedRealtime() - loadedAt > 5_000
             if (wish != null && loadedAt > 0 && (status == "playing" || refused)) wish = null
         }
         Stats.tick(playing)
         val now = android.os.SystemClock.elapsedRealtime()
         if (status == "playing" || !wanted) soundedAt = now
-        // Мережа зникла, а трек не завантажено: дограв, що встигло завантажитись, – і до завантаженого, без зависання.
+        // The network is gone and the track is not downloaded: it played what had been buffered, now move on
+        // to a downloaded one without hanging.
         else if (current?.let { Downloads.has(id(it)) } == false && Downloads.any && now - soundedAt > (if (!Net.online) 4_000 else if (Net.dead) 15_000 else Long.MAX_VALUE)) {
             soundedAt = now
             skipDead()
@@ -388,7 +399,7 @@ object Player {
         changed()
     }
 
-    /** Мережі нема або вона мертва: незавантажене пропускаємо й у другому випадку. */
+    /** The network is absent or dead: tracks that are not downloaded are skipped in the second case too. */
     private fun skipDead() {
         val next = (index + 1 until queue.size).firstOrNull { Downloads.has(id(queue[it])) }
         if (next != null) jump(next) else fromDownloads()

@@ -1,11 +1,11 @@
 "use strict";
 
-// Під'єднання акаунта Spotify: власний Client ID, вхід у браузері, відключення. Сам вхід живе в Rust і
-// Windows Credential Manager – сюди токени не потрапляють.
+// Connecting a Spotify account: the user's own Client ID, sign-in in the browser, disconnecting. The
+// sign-in itself lives in Rust and Windows Credential Manager – tokens do not get here.
 let spotify = { signedIn: false, waiting: false, name: "", full: false, edit: false, premium: null, clientId: "", redirect: "" };
 const onPhone = document.documentElement.classList.contains("remote");
 
-// З пульта трек відкривається на самому телефоні, а не на ПК.
+// From the remote a track opens on the phone itself, not on the PC.
 const openSpotify = (uri) =>
   onPhone ? window.open(`https://open.spotify.com/${uri.split(":").slice(1).join("/")}`, "_blank") : invoke("spotify_open", { uri }).catch((error) => toast(String(error)));
 const spotifyLogo = () => h("img", { class: "spotify-logo", src: "spotify-logo.svg", alt: "Spotify", draggable: "false" });
@@ -17,7 +17,7 @@ async function copyText(text, done) {
   } catch (_) {}
 }
 
-// `forPlayback` – права на режим Spotify; для імпорту вистачає читання.
+// `forPlayback` – scopes for Spotify mode; reading is enough for the import.
 async function spotifyLogin(clientId, forPlayback) {
   try {
     spotify = await invoke("spotify_login", { clientId, listen: forPlayback });
@@ -37,7 +37,8 @@ async function spotifyLogout() {
   paintSpotify();
 }
 
-// Вхід, зроблений раніше, не дозволяв змінювати бібліотеку: слухати можна й так, а для змін треба ввійти ще раз.
+// A sign-in made earlier did not allow changing the library: listening works anyway, but changes need another
+// sign-in.
 const spotifyEditRow = () =>
   h(
     "div",
@@ -45,7 +46,8 @@ const spotifyEditRow = () =>
     h("span", { class: "sp-grow sp-note", text: t("Щоб ставити вподобання, додавати треки в плейлисти й зберігати альбоми, увійди ще раз і дозволь Nota змінювати бібліотеку Spotify. Відтворення працює й без цього.") }),
     h("button", { class: "primary", type: "button", text: t("Увійти ще раз"), onclick: () => (closePlaylists(), spotifyLogin(spotify.clientId, true)) }),
   );
-// true – дії ще не дозволено, пояснення вже на екрані. На телефоні вхід не видно: там відповість сам ПК.
+// true – the action is not allowed yet, the explanation is already on screen. On the phone the sign-in
+// is not visible: there the PC itself answers.
 function needsSpotifyEdit() {
   if (!onSpotify() || onPhone || spotify.edit) return false;
   showPlaylistDialog(t("Потрібен ще один вхід"));
@@ -53,7 +55,7 @@ function needsSpotifyEdit() {
   return true;
 }
 
-// Панель під'єднання; сама перемальовується, коли змінюється стан входу.
+// Connection panel; redraws itself when the sign-in state changes.
 function spotifySetup(forPlayback = false) {
   const box = h("div", { class: "sp-setup", "data-spotify-setup": forPlayback ? "playback" : "import" });
   fillSpotifySetup(box);
@@ -136,7 +138,7 @@ function fillSpotifySetup(box) {
     h("p", { class: "sp-note", text: t("Вхід зберігається лише у Windows Credential Manager на цьому ПК. Nota не пов'язана зі Spotify.") }),
   );
 }
-// Набраний, але ще не використаний Client ID – і в налаштуваннях, і просто на сторінці.
+// A Client ID typed but not used yet – both in the settings and right on the page.
 pageHolds.push(() => [...document.querySelectorAll("[data-spotify-setup] input")].some((input) => input.value && input.value !== spotify.clientId));
 function paintSpotify() {
   for (const box of document.querySelectorAll("[data-spotify-setup]")) fillSpotifySetup(box);

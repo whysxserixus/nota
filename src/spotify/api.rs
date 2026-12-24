@@ -1,5 +1,6 @@
-//! Читання зі Spotify Web API (тариф Personal, схема на грудень 2026): профіль, власні плейлисти, улюблені треки.
-//! Відповіді читаємо через `Value`: зникле поле лишає порожнє місце, а не ламає імпорт.
+//! Reading from the Spotify Web API (Personal tier, schema as of December 2026): profile, own playlists,
+//! liked songs. Answers are read through `Value`: a vanished field leaves an empty place and does not break
+//! the import.
 
 use super::{auth, host, Fault, Spotify};
 use crate::import::Song;
@@ -7,7 +8,7 @@ use crate::*;
 
 const API: &str = "https://api.spotify.com/v1";
 const PAGE: u32 = 50;
-/// Стільки чекаємо самі, коли Spotify просить пригальмувати; довше – кажемо користувачу.
+/// How long we wait ourselves when Spotify asks to slow down; if longer, we tell the user.
 const PATIENCE: u64 = 10;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -17,7 +18,7 @@ pub(crate) struct Playlist {
     pub count: Option<u64>,
 }
 
-/// Сторінка списку: що прочитали, скільки пропустили й звідки читати далі.
+/// A page of a list: what was read, how much was skipped and where to read on.
 #[derive(Debug, Default, PartialEq)]
 struct Page {
     songs: Vec<Song>,
@@ -26,7 +27,7 @@ struct Page {
     total: usize,
 }
 
-/// id Spotify – 22 символи base62.
+/// A Spotify id is 22 base62 characters.
 pub(crate) fn valid_id(id: &str) -> bool {
     id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
@@ -45,7 +46,8 @@ pub(super) fn next(value: &Value) -> Option<u32> {
     (value["next"].is_string() && step > 0).then(|| number("offset").unwrap_or(0) + step)
 }
 
-/// Подкасти й вилучені треки (null) пропускаємо. Локальні файли не мають id, але назва й артист у них є.
+/// Podcasts and removed tracks (null) are skipped. Local files have no id, but they do have a title and
+/// an artist.
 fn song(value: &Value) -> Option<Song> {
     let title = text(&value["name"]);
     if title.is_empty() || value["type"].as_str().is_some_and(|kind| kind != "track") {
@@ -63,12 +65,13 @@ fn song(value: &Value) -> Option<Song> {
 
 fn page(value: &Value) -> Page {
     let raw = list(&value["items"]);
-    // `track` – стара назва `item` у плейлистах і чинна в улюблених.
+    // `track` is the old name of `item` in playlists and the current one in liked songs.
     let songs: Vec<Song> = raw.iter().filter_map(|v| song(if v["item"].is_object() { &v["item"] } else { &v["track"] })).collect();
     Page { skipped: raw.len() - songs.len(), songs, next: next(value), total: value["total"].as_u64().unwrap_or(0) as usize }
 }
 
-/// Лише власні: переносити дозволено дані самого користувача, а не чужі збережені плейлисти (Developer Policy, III.9).
+/// Own ones only: it is allowed to transfer the user's own data, not other people's saved playlists
+/// (Developer Policy, III.9).
 fn own_playlists(value: &Value, user: &str) -> Vec<Playlist> {
     list(&value["items"])
         .iter()
@@ -81,7 +84,7 @@ fn own_playlists(value: &Value, user: &str) -> Vec<Playlist> {
         .collect()
 }
 
-/// Чому Spotify відмовив. Тіло 403 «немає в списку користувачів» приходить звичайним текстом, не JSON.
+/// Why Spotify refused. The 403 body "not in the user list" comes as plain text, not JSON.
 fn fault(status: u16, body: &str, retry_after: Option<u64>) -> Fault {
     let reply: Value = serde_json::from_str(body).unwrap_or_default();
     let reason = reply["error"]["reason"].as_str().unwrap_or_default();
@@ -106,7 +109,7 @@ pub(super) async fn request(app: &AppHandle, method: reqwest::Method, path: &str
     let mut rejected: Option<String> = None;
     let mut waits = 0;
     loop {
-        // Квоту вичерпано: Spotify просить не турбувати його до названого часу.
+        // The quota is used up: Spotify asks not to be disturbed until the given time.
         if let Some(left) = spotify.quota.locked().and_then(|until| until.checked_duration_since(Instant::now())) {
             return Err(Fault::Quota(left.as_secs().max(1)));
         }
@@ -115,13 +118,14 @@ pub(super) async fn request(app: &AppHandle, method: reqwest::Method, path: &str
         if let Some(body) = &body {
             call = call.json(body);
         } else if method != reqwest::Method::GET {
-            // На зміну без тіла й довжини сервери Google, за якими стоїть Spotify, відповідають 411.
+            // Google servers, which stand in front of Spotify, answer 411 to a change
+            // without a body and a length.
             call = call.header(reqwest::header::CONTENT_LENGTH, 0);
         }
         let response = call.send().await.map_err(|_| Fault::Offline)?;
         let status = response.status();
         if status.is_success() {
-            // Команди плеєра відповідають порожнім тілом.
+            // Player commands answer with an empty body.
             let raw = response.text().await.map_err(|_| Fault::Offline)?;
             return Ok(serde_json::from_str(&raw).unwrap_or_default());
         }
@@ -152,7 +156,8 @@ async fn get(app: &AppHandle, path: &str, offset: Option<u32>) -> Result<Value, 
     request(app, reqwest::Method::GET, path, &window, None).await
 }
 
-/// `(id, ім'я)`. Заразом перший справжній запит: саме він показує, чи пускає застосунок цей акаунт.
+/// `(id, name)`. Also the first real request: it is the one that shows whether the app lets this
+/// account in.
 pub(super) async fn profile(app: &AppHandle) -> Result<(String, String), Fault> {
     let me = get(app, "/me", None).await?;
     let id = text(&me["id"]);
@@ -171,7 +176,8 @@ pub(super) async fn playlists(app: &AppHandle, user: &str) -> Result<Vec<Playlis
     Ok(out)
 }
 
-/// Усі треки власного плейлиста або улюблені (`id` порожній). `live` – чи не скасували; `tell` – скільки вже прочитано.
+/// All tracks of an own playlist or the liked ones (empty `id`). `live` – whether it was not cancelled;
+/// `tell` – how many were read already.
 pub(crate) async fn songs(app: &AppHandle, id: &str, live: impl Fn() -> bool, tell: impl Fn(usize, usize)) -> Result<(Vec<Song>, usize), Fault> {
     let path = match id {
         "" => "/me/tracks".to_string(),

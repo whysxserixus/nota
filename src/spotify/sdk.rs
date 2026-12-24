@@ -1,29 +1,32 @@
-//! Звук Spotify: офіційний Web Playback SDK в окремому схованому вікні `spotify` (`ui/spotify.html`).
+//! Spotify sound: the official Web Playback SDK in a separate hidden window `spotify` (`ui/spotify.html`).
 //!
-//! Окреме вікно, а не `main`: сторінка головного вікна в треї засинає (`hide_window`), а чужий скрипт SDK не має
-//! бачити команд Nota. Власний профіль WebView2 потрібен заради прапорця без медіасесії: медіаклавіші ловить `media.rs`,
-//! інакше Windows показував би плеєр SDK, який не знає черги Nota.
+//! A separate window rather than `main`: the main window's page falls asleep in the tray (`hide_window`), and
+//! the third-party SDK script must not see Nota's commands. A separate WebView2 profile is needed for the
+//! flag that turns the media session off: media keys are caught by `media.rs`, otherwise Windows would show
+//! the SDK player, which does not know Nota's queue.
 //!
-//! SDK щоразу отримує рівно один трек, а його стан стає таким самим `EngineState`, як у двигуна YouTube Music, – далі
-//! чергою, позицією, текстом і Discord займається той самий код (`engine::follow`).
+//! The SDK gets exactly one track at a time, and its state becomes the same `EngineState` as the YouTube
+//! Music engine's – from there the queue, position, lyrics and Discord are handled by the same code
+//! (`engine::follow`).
 
 use super::{auth, browse, host, Fault, Spotify};
 use crate::*;
 
 const LABEL: &str = "spotify";
-/// Як у решти вікон, але без медіасесії Chromium.
+/// Same as the other windows, but without Chromium's media session.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling,MediaSessionService \
 --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
 --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
-/// Діє лише на сторінку плеєра: головне вікно чужих скриптів не пускає.
+/// Applies only to the player page: the main window does not let third-party scripts in.
 const CSP: &str = "default-src 'self'; script-src 'self' https://sdk.scdn.co; frame-src https://sdk.scdn.co; \
 connect-src 'self' ipc: http://ipc.localhost https://*.spotify.com wss://*.spotify.com https://*.scdn.co https://*.spotifycdn.com; \
 media-src 'self' blob: https://*.scdn.co https://*.spotifycdn.com; img-src 'self' https://*.scdn.co; style-src 'self' 'unsafe-inline'";
 const SDK: &str = "https://sdk.scdn.co/spotify-player.js";
 const READY_WAIT: Duration = Duration::from_secs(25);
-/// Spotify прийняв команду, але звуку нема.
+/// Spotify accepted the command, but there is no sound.
 const START_WAIT: Duration = Duration::from_secs(15);
-/// Стільки хвилин без звуку зі Spotify – і вікно плеєра закриваємо, щоб не тримати пам'ять.
+/// After this many minutes without sound from Spotify the player window is closed so as not
+/// to hold memory.
 const IDLE_MINUTES: u32 = 15;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -31,17 +34,17 @@ pub(super) enum Link {
     #[default]
     Off,
     Connecting,
-    /// Плеєр на зв'язку; значення – id пристрою для Web API.
+    /// The player is connected; the value is the device id for the Web API.
     Ready(String),
     Failed(Fault),
 }
 
-/// Стан зі сторінки: лише те, що потрібно Nota.
+/// State from the page: only what Nota needs.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 struct Heard {
     id: String,
-    /// Який трек просили, якщо Spotify підставив його двійника з іншого видання.
+    /// Which track was requested, if Spotify substituted its twin from another release.
     linked: String,
     title: String,
     previous: Vec<String>,
@@ -51,16 +54,16 @@ struct Heard {
     duration: f64,
 }
 
-/// Трек, який Nota попросила зіграти.
+/// The track Nota asked to play.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Want {
     id: String,
     title: String,
     duration: f64,
-    /// Уже звучав: до того пауза – це ще завантаження, а не кінець.
+    /// Has already sounded: before that a pause still means loading, not the end.
     seen: bool,
     ended: bool,
-    /// Відтворення забрав інший пристрій Spotify.
+    /// Another Spotify device took over playback.
     lost: bool,
     last: f64,
 }
@@ -69,11 +72,11 @@ pub(super) struct Want {
 struct Reading {
     status: &'static str,
     ours: bool,
-    /// SDK грає те, чого Nota не просила: заглушити.
+    /// The SDK is playing something Nota did not ask for: silence it.
     stray: bool,
 }
 
-/// Секунди до кінця, коли зупинку вважаємо кінцем треку.
+/// Seconds before the end within which a stop counts as the end of the track.
 const TAIL: f64 = 3.0;
 
 fn read(want: &mut Want, heard: Option<&Heard>) -> Reading {
@@ -86,7 +89,7 @@ fn read(want: &mut Want, heard: Option<&Heard>) -> Reading {
     let ours = !want.id.is_empty() && (heard.id == want.id || heard.linked == want.id || same_song);
     let near_end = want.duration > 0.0 && want.last >= want.duration - TAIL;
     if !ours {
-        // Наш трек догравав, і Spotify сам перейшов до схожого.
+        // Our track was finishing, and Spotify moved on to a similar one by itself.
         want.ended |= want.seen && near_end;
         let status = if want.ended { "ended" } else if want.seen { "paused" } else { "idle" };
         return Reading { status, ours: want.seen, stray: !heard.paused };
@@ -114,7 +117,7 @@ fn read(want: &mut Want, heard: Option<&Heard>) -> Reading {
     Reading { status: "paused", ours, stray: false }
 }
 
-/// Той самий вигляд, що й у двигуна YouTube Music.
+/// The same shape as the YouTube Music engine's.
 fn state(want: &Want, reading: &Reading) -> EngineState {
     EngineState {
         ready: true,
@@ -132,24 +135,25 @@ fn cmd(app: &AppHandle, action: &str, value: impl Into<Value>) {
     }
 }
 
-/// Кросфейду з накладанням SDK не вміє: два треки Spotify водночас не звучать. Тож кінець треку стихає, а наступний
-/// наростає – гучністю плеєра (`ui/spotify-player.js`). Тим самим стишує й таймер сну в кінці треку.
+/// The SDK cannot do an overlapping crossfade: two Spotify tracks do not sound at once. So the end of a track
+/// fades out and the next one fades in – with the player's volume (`ui/spotify-player.js`). The sleep timer
+/// fades the end of the track the same way.
 pub(crate) fn push_fade(app: &AppHandle) {
     let seconds = app.state::<Shared>().config.locked().crossfade.max(timer::tail());
     cmd(app, "fade", seconds);
 }
 
-/// Стишити до нуля за `ms`, як перед паузою таймера сну; 0 – повернути гучність.
+/// Fade to zero over `ms`, as before a sleep timer pause; 0 – restore the volume.
 pub(crate) fn doze(app: &AppHandle, ms: u64) {
     cmd(app, "doze", ms);
 }
 
-/// Та сама кубічна крива гучності, що й у двигуна YouTube Music.
+/// The same cubic volume curve as in the YouTube Music engine.
 fn gain(volume: u32) -> f64 {
     (f64::from(volume.min(100)) / 100.0).powi(3)
 }
 
-/// Команди плеєра Spotify – пара до `engine_cmd`.
+/// Spotify player commands – the counterpart of `engine_cmd`.
 pub(crate) fn control(app: &AppHandle, action: &str, value: f64) {
     let shared = app.state::<Shared>();
     let spotify = app.state::<Spotify>();
@@ -184,7 +188,8 @@ pub(crate) fn control(app: &AppHandle, action: &str, value: f64) {
             } else if playing {
                 cmd(app, "pause", Value::Null);
             } else if lost || !started || !matches!(*spotify.link.borrow(), Link::Ready(_)) {
-                // Пристрій зник (вікно закрито через тишу, музику забрав телефон): вмикаємо трек заново з того ж місця.
+                // The device is gone (the window was closed after silence, or the phone took the music
+                // over): start the track again from the same place.
                 shared.playback.locked().started = false;
                 *shared.resume.locked() = Some(Resume { video_id: id, start: last, paused: false, sent: false });
                 resume_session(app, true);
@@ -197,12 +202,13 @@ pub(crate) fn control(app: &AppHandle, action: &str, value: f64) {
     }
 }
 
-/// Відтворення забрав інший пристрій Spotify.
+/// Another Spotify device took over playback.
 pub(crate) fn lost(app: &AppHandle) -> bool {
     app.state::<Spotify>().want.locked().lost
 }
 
-/// Пауза, поки трек ще вмикається: відкликаємо його й чекаємо на «грати» з того ж місця.
+/// A pause while the track is still starting: withdraw it and wait for "play" from the same
+/// place.
 fn hold(app: &AppHandle) {
     let shared = app.state::<Shared>();
     let (id, start) = {
@@ -215,7 +221,7 @@ fn hold(app: &AppHandle) {
     stop_playback(app);
 }
 
-/// Вмикає трек. Спершу під'єднує плеєр, тож відповідь приходить станом або помилкою.
+/// Starts a track. Connects the player first, so the answer comes as a state or an error.
 pub(crate) fn load(app: &AppHandle, track: &Track, start: f64) {
     let shared = app.state::<Shared>();
     let generation = shared.load_generation.load(Ordering::Relaxed);
@@ -237,7 +243,7 @@ async fn start_track(app: &AppHandle, id: &str, start: f64, generation: u64) -> 
     let spotify = app.state::<Spotify>();
     let stale = || shared.load_generation.load(Ordering::Relaxed) != generation;
     {
-        // Команди йдуть по одній: швидкі «далі, далі» не мають наздоганяти одна одну.
+        // Commands go one at a time: a quick "next, next" must not overtake itself.
         let _turn = spotify.turn.lock().await;
         let mut tries = 0;
         loop {
@@ -250,7 +256,8 @@ async fn start_track(app: &AppHandle, id: &str, start: f64, generation: u64) -> 
             }
             match browse::play(app, &device, id, start).await {
                 Ok(()) => break,
-                // Щойно під'єднаний плеєр Spotify бачить не одразу; якщо й далі ні – під'єднуємо заново.
+                // Spotify does not see a freshly connected player at once; if it still does
+                // not later, connect again.
                 Err(Fault::NotFound) if tries < 3 => {
                     tries += 1;
                     if tries == 2 {
@@ -272,7 +279,8 @@ async fn start_track(app: &AppHandle, id: &str, start: f64, generation: u64) -> 
     Ok(())
 }
 
-/// Поки помилка стосується самого треку – пропускаємо його, як недоступний у YouTube Music; решта зупиняє чергу.
+/// While the error concerns the track itself, skip it like an unavailable one in YouTube Music; anything else
+/// stops the queue.
 fn failed(app: &AppHandle, id: &str, fault: Fault) {
     if fault == Fault::Cancelled {
         return;
@@ -286,7 +294,8 @@ fn failed(app: &AppHandle, id: &str, fault: Fault) {
     if fault == Fault::Premium {
         super::set_premium(app, false);
         close(app);
-        // Гостеві відкривати трек у Spotify ні до чого: він має почути те саме, що й хост.
+        // Opening the track in Spotify is no use to a guest: they should hear the same as
+        // the host.
         if !listen::silent_guest(app) {
             explain_premium(app, id);
         }
@@ -298,8 +307,8 @@ fn failed(app: &AppHandle, id: &str, fault: Fault) {
     let _ = app.emit("spotify-error", fault.to_string());
 }
 
-/// Без Premium звуку в Nota не буде. Перше «грати» це пояснює й дає вибір: застосунок Spotify, відкритий одразу,
-/// закрив би собою пояснення. Далі трек одразу відкривається у Spotify.
+/// Without Premium there will be no sound in Nota. The first "play" explains this and gives a choice: the
+/// Spotify app, opened at once, would cover the explanation. After that a track opens in Spotify at once.
 fn explain_premium(app: &AppHandle, id: &str) {
     let seen = app.get_webview_window("main").is_some_and(|main| main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(true));
     if seen && !app.state::<Spotify>().told.swap(true, Ordering::Relaxed) {
@@ -311,7 +320,7 @@ fn explain_premium(app: &AppHandle, id: &str) {
     let _ = app.emit("spotify-error", tr("Без Premium звук є лише в самому Spotify. Відкриваю трек там – натисни відтворення"));
 }
 
-/// id пристрою плеєра Nota; за потреби відкриває його вікно й чекає, поки SDK під'єднається.
+/// Device id of Nota's player; if needed, opens its window and waits for the SDK to connect.
 pub(super) async fn connect(app: &AppHandle) -> Result<String, Fault> {
     let spotify = app.state::<Spotify>();
     let ready = || match &*spotify.link.borrow() {
@@ -337,9 +346,10 @@ pub(super) async fn connect(app: &AppHandle) -> Result<String, Fault> {
             }
         }
         tokio::time::sleep(Duration::from_secs(attempt * 2)).await;
-        // Помилку входу краще сказати одразу, ніж чекати, поки SDK її пережує.
+        // It is better to report a sign-in error at once than to wait until the SDK digests
+        // it.
         auth::access_token(app, None).await?;
-        // Поки чекали, могли повернутись до YouTube Music.
+        // The user may have returned to YouTube Music while we were waiting.
         if !service::is_spotify(&app.state::<Shared>()) {
             return Err(Fault::Cancelled);
         }
@@ -354,7 +364,7 @@ pub(super) async fn connect(app: &AppHandle) -> Result<String, Fault> {
             Some(Link::Ready(device)) => return Ok(device),
             Some(Link::Failed(Fault::Premium)) => return Err(Fault::Premium),
             Some(Link::Failed(other)) => fault = other,
-            // Вікно закрили: вихід з акаунта або інший сервіс.
+            // The window was closed: signed out of the account or another service.
             Some(Link::Off) if app.get_webview_window(LABEL).is_none() => return Err(Fault::Cancelled),
             _ => fault = Fault::Player,
         }
@@ -363,7 +373,7 @@ pub(super) async fn connect(app: &AppHandle) -> Result<String, Fault> {
     Err(fault)
 }
 
-/// У debug-збірці `NOTA_SPOTIFY` підставляє й підроблений SDK.
+/// In a debug build `NOTA_SPOTIFY` also substitutes a fake SDK.
 fn csp_header() -> String {
     #[cfg(debug_assertions)]
     if let Ok(fake) = std::env::var("NOTA_SPOTIFY") {
@@ -372,7 +382,8 @@ fn csp_header() -> String {
     CSP.into()
 }
 
-/// Повторне під'єднання – чиста сторінка: другий `Spotify.Player` на тій самій Spotify не реєструє як пристрій.
+/// Reconnecting means a clean page: Spotify does not register a second `Spotify.Player` on the same page as a
+/// device.
 fn open_page(app: &AppHandle) -> tauri::Result<()> {
     if let Some(page) = app.get_webview_window(LABEL) {
         return page.eval("location.reload()");
@@ -399,7 +410,7 @@ fn open_page(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Закриває плеєр: звук зникає разом зі сторінкою.
+/// Closes the player: the sound disappears together with the page.
 pub(crate) fn close(app: &AppHandle) {
     if let Some(page) = app.get_webview_window(LABEL) {
         let _ = page.destroy();
@@ -424,7 +435,8 @@ fn watch_idle(app: &AppHandle) {
     });
 }
 
-/// Токен для SDK. Команда дозволена лише вікну `spotify` (`capabilities/spotify.json`), пульт її не має.
+/// Token for the SDK. The command is allowed only to the `spotify` window (`capabilities/spotify.json`),
+/// the remote does not have it.
 #[tauri::command]
 pub(crate) async fn spotify_token(app: AppHandle, rejected: Option<String>) -> Result<String, String> {
     auth::access_token(&app, rejected.as_deref()).await.map_err(|fault| fault.to_string())
@@ -454,9 +466,9 @@ pub(crate) fn spotify_event(app: AppHandle, kind: String, data: Value) {
                 "account" => Fault::Premium,
                 "initialization" => Fault::Drm,
                 "authentication" => Fault::Refused,
-                // Підсумок «не під'єднався» приходить слідом за справжньою причиною.
+                // The "did not connect" summary follows the real reason.
                 "connect" if matches!(*link.borrow(), Link::Failed(_)) => return,
-                // Трек не заграв: якщо звуку так і не буде, спрацює `START_WAIT`.
+                // The track did not start: if there is still no sound, `START_WAIT` fires.
                 "playback" | "autoplay" => return,
                 _ => Fault::Player,
             };
@@ -478,13 +490,15 @@ fn heard(app: &AppHandle, heard: Option<Heard>) {
         let state = state(&want, &reading);
         (reading, state)
     };
-    // Трек, якого вже не чекають: чергу очистили, увімкнення скасували або його ще не встигла змінити нова команда.
+    // A track nobody waits for any more: the queue was cleared, the start was cancelled, or a new command has
+    // not replaced it yet.
     let wanted = {
         let pb = shared.playback.locked();
         (pb.started || pb.loading) && pb.current().is_some_and(|t| t.is_spotify() && (state.video_id.is_empty() || t.video_id == state.video_id))
     };
     if let Some(other) = heard.filter(|h| !h.paused && (reading.stray || !wanted)) {
-        // За id: поки команда йде, на його місці вже міг заграти потрібний трек.
+        // By id: while the command was on its way, the needed track may already have
+        // started in its place.
         cmd(app, "hush", other.id);
     }
     if wanted {
@@ -493,7 +507,8 @@ fn heard(app: &AppHandle, heard: Option<Heard>) {
         let stopped = state.status == "paused" && before.status != "paused";
         follow(app, &state);
         if stopped {
-            // На паузі SDK мовчить, тож іншої нагоди запам'ятати місце не буде.
+            // The SDK is silent when paused, so there will be no other chance to remember
+            // the place.
             save_session(app, true);
         }
     }
@@ -547,7 +562,8 @@ mod tests {
         let mut w = want();
         status(&mut w, &heard("A", false, 199.0));
         assert_eq!(read(&mut w, Some(&heard("B", false, 0.2))), Reading { status: "ended", ours: true, stray: true });
-        // Чужий трек посеред нашого (увімкнули з телефона) – глушимо, але нашого не пропускаємо.
+        // A foreign track in the middle of ours (started from the phone) – silence it, but
+        // do not skip ours.
         let mut w = want();
         status(&mut w, &heard("A", false, 40.0));
         assert_eq!(read(&mut w, Some(&heard("B", false, 0.2))), Reading { status: "paused", ours: true, stray: true });

@@ -1,6 +1,7 @@
 "use strict";
 
-// Командна палітра (Ctrl+K): дії керування, навігація й швидкий пошук треків в одному вікні.
+// Command palette (Ctrl+K): playback actions, navigation and quick track search in one
+// window.
 {
   const scrim = $("palette");
   const input = $("palette-input");
@@ -12,7 +13,7 @@
 
   const settings = () => $("settings-open").click();
 
-  // Статичні дії; `when` ховає недоступні (напр. без поточного треку).
+  // Static actions; `when` hides unavailable ones (e.g. without a current track).
   const actions = () => [
     { icon: player.paused ? "play" : "pause", title: player.paused ? t("Відтворити") : t("Пауза"), keys: "play pause відтворити пауза", when: () => player.track, run: () => control("toggle") },
     { icon: "next", title: t("Наступний трек"), keys: "next наступний", when: () => player.track, run: () => control("next") },

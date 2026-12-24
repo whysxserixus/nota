@@ -1,14 +1,14 @@
-//! Еквалайзер, звукові ефекти й спектр. Двигун отримує готові підсилення смуг, а не назву пресету.
+//! Equaliser, sound effects and spectrum. The engine receives ready band gains, not a preset name.
 
 use crate::config::Config;
 use crate::*;
 
-/// Частоти смуг – у `inject.js` (`BAND_HZ`) та `ui/eq.js`.
+/// The band frequencies are in `inject.js` (`BAND_HZ`) and `ui/eq.js`.
 pub(crate) const BANDS: usize = 6;
 const MAX_GAIN: f32 = 12.0;
 const MAX_MINE: usize = 20;
 const MAX_NAME: usize = 30;
-/// Власний пресет у `Config::eq`: `my:<назва>`.
+/// User preset in `Config::eq`: `my:<name>`.
 const MINE: &str = "my:";
 
 const PRESETS: [(&str, [f32; BANDS]); 8] = [
@@ -30,7 +30,7 @@ pub struct EqPreset {
     pub bands: Vec<f32>,
 }
 
-/// Підсилення, які зараз мають звучати; `None` – еквалайзер вимкнено.
+/// Gains that should sound now; `None` – the equaliser is off.
 fn gains(cfg: &Config) -> Option<Vec<f32>> {
     match cfg.eq.as_str() {
         "off" => None,
@@ -53,7 +53,7 @@ fn valid_bands(bands: &[f32]) -> bool {
     bands.len() == BANDS && bands.iter().all(|g| g.is_finite() && g.abs() <= MAX_GAIN)
 }
 
-/// Приводить прочитане з диска до ладу; 4 смуги старого еквалайзера розкладає на 6.
+/// Tidies up what was read from disk; spreads the 4 bands of the old equaliser over 6.
 pub(crate) fn tidy(cfg: &mut Config) {
     if let [low, low_mid, high_mid, high] = cfg.eq_bands[..] {
         cfg.eq_bands = vec![low, low / 2.0, low_mid / 2.0, low_mid, high_mid, high];
@@ -86,7 +86,7 @@ fn save_preset(cfg: &mut Config, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Видалений активний пресет звучить далі як «Свій».
+/// A deleted active preset keeps sounding as "Custom".
 fn delete_preset(cfg: &mut Config, name: &str) {
     if cfg.eq.strip_prefix(MINE) == Some(name) {
         if let Some(bands) = gains(cfg) {
@@ -116,7 +116,8 @@ pub(crate) fn view(cfg: &Config) -> Value {
     })
 }
 
-/// Змінює конфіг, зберігає, передає двигуну й повертає новий стан для інтерфейсу.
+/// Changes the config, saves it, passes it to the engine and returns the new state for the
+/// interface.
 fn update(app: &AppHandle, change: impl FnOnce(&mut Config) -> Result<(), String>) -> Result<Value, String> {
     let shared = app.state::<Shared>();
     let mut cfg = shared.config.locked();
@@ -178,7 +179,8 @@ pub(crate) fn effect_set(app: AppHandle, effect: String) -> Result<Value, String
     })
 }
 
-/// Двигун шле спектр кілька секунд після кожного виклику, тож забуте вікно його не тримає.
+/// The engine sends the spectrum for a few seconds after each call, so a forgotten window
+/// does not hold it.
 #[tauri::command]
 pub(crate) fn spectrum_watch(app: AppHandle) {
     engine_cmd(&app, "spectrum", &Value::Null);

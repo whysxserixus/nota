@@ -22,7 +22,7 @@ object LyricOffset {
         Sync.onOffsetChanged(videoId)
     }
 
-    /** Застосувати офсет, отриманий ззовні (sync) – без зворотного пушу. */
+    /** Applies an offset received from outside (sync) – without pushing it back. */
     fun set(videoId: String?, value: Double) {
         if (videoId.isNullOrEmpty()) return
         val next = Math.round(value * 10) / 10.0

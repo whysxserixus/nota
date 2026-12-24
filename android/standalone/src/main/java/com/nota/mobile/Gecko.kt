@@ -5,7 +5,7 @@ import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import java.io.File
 
-/** Рушій один на процес: ним користуються і YouTube Music, і Spotify – кожен зі своєю сторінкою. */
+/** One engine per process: both YouTube Music and Spotify use it, each with its own page. */
 object Gecko {
     private var made: GeckoRuntime? = null
 

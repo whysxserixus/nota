@@ -66,7 +66,7 @@ const SOLID = {
   next: '<path d="M16 5h2v14h-2zM4 5.500v13a.5.5 0 0 0 .78.42l9.720-6.500a.5.5 0 0 0 0-.82L4.780 5.080A.5.5 0 0 0 4 5.500z"/>',
 };
 
-// Розбір розмітки – раз на значок: у списку на 500 пісень їх кілька тисяч.
+// Markup is parsed once per icon: a list of 500 songs has several thousand of them.
 const iconShapes = new Map();
 function icon(name) {
   let shape = iconShapes.get(name);
@@ -129,12 +129,13 @@ function image(url, px) {
   return img;
 }
 
-// Довгий список стоїть порціями: стилі, розкладку й переходи браузер рахує лише для тих, що біля екрана (`.rows` в app.css),
-// а рядки решти з'являються у вільний час або щойно до порції догорнули.
+// A long list stands in chunks: the browser computes styles, layout and transitions only for those near the
+// screen (`.rows` in app.css), and the rows of the rest appear in idle time or as soon as the chunk is
+// scrolled to.
 const ROWS_PART = 20;
 const ROWS_READY = 40;
 const whenIdle = window.requestIdleCallback ? (run) => requestIdleCallback(run) : (run) => setTimeout(run, 50);
-/** `row(i)` дає рядок; `near` – номер рядка, який буде на екрані першим. */
+/** `row(i)` gives a row; `near` – the number of the row that will be first on screen. */
 function rowParts(count, row, near = 0) {
   const parts = [];
   const later = [];
@@ -191,7 +192,7 @@ function isOpen(el) {
   return !el.hidden && !el.classList.contains("closing");
 }
 
-// Разом для всіх: кожне читання розміру між змінами – ще одна розкладка сторінки.
+// Together for all: each size read between changes means one more layout of the page.
 function replay(nodes, cls) {
   for (const node of nodes) node.classList.remove(cls);
   void document.body.offsetWidth;
@@ -207,10 +208,11 @@ function toast(message) {
   toastTimer = setTimeout(() => hideAnimated(box), 3200);
 }
 
-// Перевірки «сторінку не можна вивантажити» (`rest.js`): робота чи набраний текст, яких потім не відновити.
+// "The page must not be unloaded" checks (`rest.js`): work or typed text that could not be restored later.
 const pageHolds = [];
 
-// Відповіді, з яких складено відкриту сторінку. Після вивантаження (`rest.js`) вона складається з них, а не з мережі.
+// The answers the open page was built from. After unloading (`rest.js`) it is built from them, not from the
+// network.
 const pageData = new Map();
 let savedData = null;
 const pageKey = (command, args) => JSON.stringify([command, args]);
@@ -230,7 +232,7 @@ let lyrics = { key: "", status: "idle", lines: [], plain: "", source: "" };
 let loggedIn = null;
 
 const currentId = () => (player.track ? player.track.videoId : "");
-// Файл із цього ПК: оцінок, радіо, плейлистів і сторінки пісні в YouTube Music для нього немає.
+// A file from this PC: YouTube Music has no ratings, radio, playlists or song page for it.
 const isLocal = (track) => Boolean(track) && track.source === "local";
 
 const position = () => {
@@ -239,7 +241,8 @@ const position = () => {
   return player.duration ? Math.min(p, player.duration) : p;
 };
 
-// radio: грає лише обраний трек, а далі – мікс від нього (як клік по пісні в пошуку YouTube Music).
+// radio: only the chosen track plays, followed by a mix based on it (like clicking a song in
+// YouTube Music search).
 const playTracks = (tracks, start = 0, { radio = false } = {}) => {
   const playable = tracks.filter((t) => (t.type || "track") === "track" && !t.unavailable);
   if (!playable.length) return toast(t("Тут немає треків, які можна ввімкнути"));
@@ -292,7 +295,7 @@ function paintRate(box, status) {
 }
 
 async function rateTrack(videoId, current, wanted) {
-  // Дизлайк у Spotify веде сама Nota, дозволу на нього не треба.
+  // Nota itself keeps the dislikes for Spotify, no permission is needed for that.
   if (wanted === "LIKE" && needsSpotifyEdit()) return current;
   const status = current === wanted ? "INDIFFERENT" : wanted;
   try {
@@ -382,7 +385,8 @@ async function saveToPlaylist(track, playlistId, title) {
   }
 }
 
-// seed_save: будуємо радіо від треку й зберігаємо до 40 треків у новий приватний плейлист YouTube Music.
+// seed_save: build a radio from the track and save up to 40 tracks to a new private YouTube Music
+// playlist.
 async function saveRadioPlaylist(track) {
   const list = $("playlist-list");
   if (list.classList.contains("busy")) return;

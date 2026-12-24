@@ -6,8 +6,9 @@ import java.io.File
 import java.util.concurrent.Executors
 
 /**
- * Останні вдалі відповіді й черга на диску: застосунок відкривається з ними, не чекаючи двигуна.
- * Лежить у `filesDir`, а не в `cacheDir`: систему не стосується, оновлення APK його не чіпає.
+ * The last successful answers and the queue on disk: the app opens with them without waiting
+ * for the engine. Lives in `filesDir`, not `cacheDir`: the system does not clear it, and an APK
+ * update leaves it alone.
  */
 object Store {
     private const val PAGES = 60
@@ -36,7 +37,8 @@ object Store {
     }
 }
 
-/** Блоки екрана ↔ JSON. Картка несе свої підписи, бо вони бувають складені вже тут, а не в YouTube Music. */
+/** Screen blocks ↔ JSON. A card carries its own captions, because they may have been composed here and not
+    in YouTube Music. */
 object Blocks {
     private fun card(item: ShelfItem) = JSONObject(item.raw.toString())
         .put("type", item.type).put(if (item.type == "track") "videoId" else "browseId", item.id)

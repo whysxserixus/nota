@@ -67,8 +67,8 @@ for (const id of ["pb-title", "now-title"]) {
     openSong(player.track);
   });
 }
-// Артист без id (так буває в треках, збережених у черзі й історії раніше): шукаємо його на сторінці альбому,
-// а якщо й там нема – відкриваємо пошук за іменем.
+// An artist without an id (happens in tracks saved in the queue and history earlier): look on the album
+// page, and if there is none there either, open a search by name.
 async function openTrackArtist(track) {
   let artist = (track.artists || []).find((a) => a.id);
   if (!artist && !onSpotify() && track.album && track.album.id) {

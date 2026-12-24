@@ -1,6 +1,7 @@
-//! Імпорт плейлиста в увімкнений сервіс: джерело (власний плейлист Spotify або CSV) → пошук кожної пісні через двигун
-//! → перевірка людиною → новий приватний плейлист. До підтвердження в акаунт нічого не пишемо: це робить лише
-//! `import_write`. Самі списки живуть тільки в пам'яті, поки триває імпорт.
+//! Importing a playlist into the enabled service: source (the user's own Spotify playlist or a CSV) →
+//! searching for each song through the engine → a check by a human → a new private playlist. Nothing is
+//! written to the account before confirmation: only `import_write` does that. The lists themselves live only
+//! in memory while the import lasts.
 
 mod csv;
 mod matching;
@@ -14,39 +15,40 @@ use matching::Verdict;
 use std::future::Future;
 
 const FILE_LIMIT: usize = 20_000_000;
-/// Більше YouTube Music у плейлист не приймає.
+/// YouTube Music does not accept more in a playlist.
 const SONGS_LIMIT: usize = 5000;
-/// Стільки пісень шукаємо водночас і не частіше, ніж раз на `PACE`.
+/// How many songs are searched for at once, and no more often than once per `PACE`.
 const WORKERS: usize = 3;
 const PACE: Duration = Duration::from_millis(350);
-/// Паузи перед повтором невдалого запиту.
+/// Pauses before repeating a failed request.
 const RETRY: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(6)];
-/// Стільки пісень поспіль без відповіді – значить, зв'язку нема, і далі йти марно.
+/// This many songs in a row without an answer mean there is no connection, and going on is
+/// pointless.
 const GIVE_UP: usize = 5;
-/// `playlistCreate` приймає не більше: решту дописуємо по одній.
+/// `playlistCreate` accepts no more: the rest is added one by one.
 const FIRST_BATCH: usize = 500;
 const OPTIONS: usize = 5;
 
-/// Пісня з джерела.
+/// A song from the source.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Song {
     pub title: String,
     pub artists: Vec<String>,
     pub album: String,
-    /// Секунди; 0 – невідомо.
+    /// Seconds; 0 – unknown.
     pub duration: f64,
     pub explicit: bool,
-    /// id треку Spotify для посилання на оригінал; порожній – нема.
+    /// Spotify track id for a link to the original; empty – none.
     pub spotify: String,
 }
 
 #[derive(Serialize)]
 pub(crate) struct Source {
     songs: Vec<Song>,
-    /// Подкасти, вилучені треки, рядки без назви.
+    /// Podcasts, removed tracks, rows without a title.
     skipped: usize,
-    /// Скільки не влізло в `SONGS_LIMIT`.
+    /// How many did not fit into `SONGS_LIMIT`.
     cut: usize,
 }
 
@@ -58,16 +60,17 @@ impl Source {
     }
 }
 
-/// Номер чинного завдання: нове чи скасування робить попереднє неактуальним.
+/// Number of the current job: a new one or a cancellation makes the previous one obsolete.
 #[derive(Default)]
 pub(crate) struct Import {
     job: AtomicU64,
     writing: AtomicBool,
-    /// Невдале створення: плейлист міг таки з'явитись, хоч відповідь і загубилась.
+    /// A failed creation: the playlist may have appeared after all, even though the answer
+    /// was lost.
     attempt: Mutex<Option<Attempt>>,
 }
 
-/// Що ми збирались створити і які плейлисти були до того.
+/// What we were about to create and which playlists existed before that.
 #[derive(Clone, Debug, PartialEq)]
 struct Attempt {
     title: String,
@@ -85,7 +88,7 @@ impl Import {
     }
 }
 
-/// Каталог увімкненого сервісу (`engine_call`); у тестах – підроблений.
+/// Catalogue of the enabled service (`engine_call`); faked in tests.
 trait Engine: Sync {
     fn call(&self, method: &'static str, args: Vec<Value>) -> impl Future<Output = Result<Value, String>> + Send;
 }
@@ -96,7 +99,7 @@ impl Engine for AppHandle {
     }
 }
 
-/// Не дає запитам іти щільніше за `gap`.
+/// Keeps requests at least `gap` apart.
 struct Pace {
     gap: Duration,
     next: tokio::sync::Mutex<Instant>,
@@ -120,12 +123,12 @@ struct Choice {
     score: f64,
 }
 
-/// Що знайшлося для пісні `index`. `verdict: None` – YouTube Music так і не відповів.
+/// What was found for song `index`. `verdict: None` – YouTube Music never answered.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 struct Matched {
     index: usize,
     verdict: Option<Verdict>,
-    /// Від найкращого; перший і пропонуємо.
+    /// Best first; the first one is what we suggest.
     options: Vec<Choice>,
 }
 
@@ -154,7 +157,7 @@ async fn find(engine: &impl Engine, pace: &Pace, waits: &[Duration], live: &(imp
             options.push(Choice { score: matching::score(song, &track), track });
         }
         options.sort_by(|a, b| b.score.total_cmp(&a.score));
-        // Певний збіг уже є – другого запиту не треба.
+        // There is already a certain match – no second request needed.
         if options.first().is_some_and(|best| matching::verdict(best.score) == Verdict::Confident) {
             break;
         }
@@ -164,15 +167,16 @@ async fn find(engine: &impl Engine, pace: &Pace, waits: &[Duration], live: &(imp
     Ok(Matched { index, verdict: Some(verdict), options })
 }
 
-/// Скільки останніх різних треків з історії звіряємо перед пошуком.
+/// How many of the latest distinct tracks from the history are checked before searching.
 const KNOWN: usize = 3000;
 
-/// Та сама пісня в каталозі ввімкненого сервісу – для «Слухати разом». Найкраще спереду; порожньо – нічого не підійшло:
-/// краще тиша, ніж не та пісня. `skip` – id, які вже не підійшли.
+/// The same song in the catalogue of the enabled service – for "Listen along". Best first; empty – nothing
+/// suited: better silence than the wrong song. `skip` – ids that already did not suit.
 pub(crate) async fn counterparts(app: &AppHandle, song: &Song, isrc: &str, skip: &[String]) -> Result<Vec<Found>, String> {
     let mut hunt = room::Hunt::new(song, skip);
     {
-        // Те, що гість уже слухав або має в черзі, не треба й шукати.
+        // What the guest has already listened to or has in the queue need not be searched
+        // for.
         let shared = app.state::<Shared>();
         let (queue, service) = {
             let playback = shared.playback.locked();
@@ -182,7 +186,8 @@ pub(crate) async fn counterparts(app: &AppHandle, song: &Song, isrc: &str, skip:
         hunt.know(queue.into_iter().chain(heard).filter(|track| track.source == service && track.source != playback::Source::Local));
     }
     let (pace, waits) = (Pace::new(Duration::ZERO), [Duration::from_secs(1)]);
-    // ISRC шукає лише Spotify. Коди в каталогах бувають помилкові, тож назву й довжину все одно звіряємо.
+    // Only Spotify searches by ISRC. Codes in catalogues can be wrong, so the title and duration are
+    // checked anyway.
     if !isrc.is_empty() && service::is_spotify(&app.state::<Shared>()) {
         hunt.add(&engine_call(app, "isrc", vec![Value::from(isrc)]).await?);
     }
@@ -201,7 +206,8 @@ fn playable(found: &Value) -> impl Iterator<Item = Track> + '_ {
     tracks.iter().filter(|t| !t["unavailable"].as_bool().unwrap_or(false)).filter_map(|t| serde_json::from_value(t.clone()).ok())
 }
 
-/// Шукає всі пісні; кожен результат одразу йде в `tell`. Окремі збої лише позначаємо. `Ok(false)` – скасовано.
+/// Searches for all songs; each result goes to `tell` at once. Single failures are only marked. `Ok(false)` –
+/// cancelled.
 async fn match_all(
     engine: &impl Engine,
     songs: Vec<(usize, Song)>,
@@ -244,20 +250,23 @@ pub(crate) struct Written {
     playlist_id: String,
     title: String,
     added: usize,
-    /// Ці треки в плейлист не потрапили (відмова, збій або скасування) – їх можна дописати ще раз.
+    /// These tracks did not get into the playlist (refusal, failure or cancellation) – they
+    /// can be added once more.
     failed: Vec<String>,
     cancelled: bool,
 }
 
-/// `(id, назва)` плейлистів акаунта. Заразом перевірка входу – ще до будь-якого запису.
+/// `(id, title)` of the account's playlists. Also a sign-in check – before anything is
+/// written.
 async fn account_playlists(engine: &impl Engine, pace: &Pace, waits: &[Duration], live: &(impl Fn() -> bool + Sync), any_track: &str) -> Result<Vec<(String, String)>, String> {
     let list = ask(engine, pace, waits, live, "playlists", vec![Value::from(any_track)]).await?;
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
     Ok(list.as_array().map(|items| items.iter().map(|p| (text(&p["playlistId"]), text(&p["title"]))).collect()).unwrap_or_default())
 }
 
-/// Створює приватний плейлист і повертає `(id, скільки перших треків у ньому вже є)`. Створення не повторюємо
-/// наосліп: якщо відповідь загубилась, спершу шукаємо в акаунті плейлист, якого до спроби не було.
+/// Creates a private playlist and returns `(id, how many of the first tracks are already in it)`. Creation is
+/// not repeated blindly: if the answer was lost, first look in the account for a playlist that was not there
+/// before the attempt.
 async fn create(
     engine: &impl Engine,
     pace: &Pace,
@@ -298,7 +307,8 @@ async fn create(
     Ok((id, first.len()))
 }
 
-/// Створює плейлист (або дописує в `into`) і додає треки. Помилка тут – лише коли плейлиста так і нема.
+/// Creates a playlist (or appends to `into`) and adds the tracks. An error here only means that there
+/// is still no playlist.
 #[allow(clippy::too_many_arguments)]
 async fn write_all(
     engine: &impl Engine,
@@ -324,7 +334,7 @@ async fn write_all(
             written.cancelled = true;
             break;
         }
-        // Зв'язку нема: решту чесно лишаємо недоданою.
+        // No connection: the rest is honestly left as not added.
         let result = if silent >= GIVE_UP {
             Err(String::new())
         } else {
@@ -359,7 +369,7 @@ fn tell(app: &AppHandle, token: u64, stage: &str, data: Value) {
     let _ = app.emit_to("main", "import", serde_json::json!({ "token": token, "stage": stage, "data": data }));
 }
 
-/// `token` вигадує інтерфейс, щоб відрізнити події цього завдання від запізнілих зі скасованого.
+/// The interface makes up `token` to tell events of this job from late ones of a cancelled job.
 #[tauri::command]
 pub(crate) async fn import_spotify(app: AppHandle, id: String, token: u64) -> Result<Source, String> {
     let import = app.state::<Import>();
@@ -372,7 +382,7 @@ pub(crate) async fn import_spotify(app: AppHandle, id: String, token: u64) -> Re
     }
 }
 
-/// Вміст файлу приходить тілом запиту як є: кодування визначає `csv`.
+/// The file content comes as the request body as is: `csv` determines the encoding.
 #[tauri::command]
 pub(crate) async fn import_csv(request: tauri::ipc::Request<'_>) -> Result<Source, String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
@@ -389,7 +399,8 @@ pub(crate) async fn import_csv(request: tauri::ipc::Request<'_>) -> Result<Sourc
     Ok(Source::new(songs, skipped))
 }
 
-/// Шукає пісні в YouTube Music. `songs` – пари «місце у списку, пісня», тож можна повторити лише частину.
+/// Searches for songs in YouTube Music. `songs` – pairs of "place in the list, song", so only a part can
+/// be repeated.
 #[tauri::command]
 pub(crate) async fn import_match(app: AppHandle, songs: Vec<(usize, Song)>, token: u64) -> Result<bool, String> {
     let import = app.state::<Import>();
@@ -397,11 +408,12 @@ pub(crate) async fn import_match(app: AppHandle, songs: Vec<(usize, Song)>, toke
     match_all(&app, songs, PACE, &RETRY, || import.live(job), |found| tell(&app, token, "match", serde_json::json!(found))).await
 }
 
-/// Єдине місце, де імпорт пише в акаунт: інтерфейс кличе його лише з кнопки підтвердження.
-/// `playlist` – вже створений плейлист, у який треба дописати решту.
+/// The only place where the import writes to the account: the interface calls it only from
+/// the confirmation button. `playlist` – an already created playlist to which the rest must
+/// be added.
 #[tauri::command]
 pub(crate) async fn import_write(app: AppHandle, title: String, playlist: Option<String>, ids: Vec<String>, token: u64) -> Result<Written, String> {
-    // YouTube Music цих дужок у назвах не приймає.
+    // YouTube Music does not accept these brackets in titles.
     let title: String = title.replace(['<', '>'], "").trim().chars().take(150).collect();
     if title.is_empty() {
         return Err(tr("Дай плейлисту назву").into());
@@ -425,7 +437,7 @@ pub(crate) async fn import_write(app: AppHandle, title: String, playlist: Option
     result.map_err(|error| if error.is_empty() { tr("Імпорт скасовано").into() } else { error })
 }
 
-/// Дві пісні з джерела могли вказати на той самий трек; порядок зберігаємо.
+/// Two songs from the source may have pointed to the same track; the order is kept.
 fn unique(ids: Vec<String>) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     ids.into_iter().filter(|id| !id.is_empty() && playback::valid_id(id) && seen.insert(id.clone())).take(SONGS_LIMIT).collect()
@@ -441,7 +453,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Підроблений двигун: відповідає функцією й пам'ятає виклики. Справжнього акаунта тести не торкаються.
+    /// Fake engine: answers with a function and remembers the calls. Tests never touch a real account.
     struct Fake<F> {
         reply: F,
         calls: Mutex<Vec<(&'static str, Vec<Value>)>>,
@@ -589,7 +601,8 @@ mod tests {
 
     #[tokio::test]
     async fn lost_reply_does_not_make_a_second_playlist() {
-        // Плейлист створено, але відповідь загубилась; список акаунта його вже показує.
+        // The playlist was created but the answer was lost; the account's list already
+        // shows it.
         let engine = fake(|method, _, n| match method {
             "playlists" if n == 1 => Ok(json!([{ "playlistId": "OLD", "title": "Мій" }])),
             "playlists" => Ok(json!([{ "playlistId": "NEW", "title": "Мій" }, { "playlistId": "OLD", "title": "Мій" }])),
@@ -603,13 +616,13 @@ mod tests {
     #[tokio::test]
     async fn retry_after_the_connection_returns_adopts_the_playlist() {
         let attempt = Mutex::default();
-        // Зв'язок зник одразу після створення: перевірити нема як.
+        // The connection went away right after creation: there is no way to check.
         let down = fake(|method, _, n| if method == "playlists" && n == 1 { Ok(json!([])) } else { Err("нема зв'язку".into()) });
         assert!(write(&down, &attempt, 3).await.is_err());
         let up = fake(|method, _, _| if method == "playlists" { Ok(json!([{ "playlistId": "NEW", "title": "Мій" }])) } else { Ok(json!({ "added": true })) });
         let written = write(&up, &attempt, 3).await.unwrap();
         assert_eq!((written.playlist_id.as_str(), written.added, up.count("playlistCreate"), up.count("playlistAdd")), ("NEW", 3, 0, 0));
-        // Наступний імпорт із тією ж назвою – вже новий плейлист.
+        // The next import with the same title is already a new playlist.
         assert!(attempt.locked().is_none());
     }
 

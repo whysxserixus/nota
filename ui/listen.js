@@ -1,11 +1,13 @@
 "use strict";
 
-// «Слухати разом»: стан приходить з Rust (`listen_get`, подія `listen`), тут лише показ і кнопки.
+// "Listen along": the state comes from Rust (`listen_get`, the `listen` event), here are only the
+// display and buttons.
 let listenState = { mode: "off" };
 let listenBusy = false;
 let listenAuto = false;
 let listenName = "";
-// Кімната, до якої не пустив Spotify без входу чи Premium: пропонуємо її через YouTube Music.
+// A room Spotify did not let into without a sign-in or Premium: offer it through YouTube
+// Music.
 let listenOffer = null;
 
 function listenAutoSwitch() {
@@ -32,7 +34,7 @@ function listenAutoSwitch() {
   );
 }
 
-// Ім'я для друзів. Без нього друзі бачать ім'я користувача Windows, а в Discord – лише кількість.
+// Name for friends. Without it friends see the Windows user name, and Discord only the number.
 function listenNameRow() {
   const input = h("input", { class: "pl-input", type: "text", maxlength: 32, value: listenName, placeholder: t("Твоє ім'я"), "aria-label": t("Твоє ім'я"), spellcheck: "false" });
   input.addEventListener("change", async () => {
@@ -67,7 +69,8 @@ async function startListen() {
   renderListen();
 }
 
-// Чому в статусі Discord нема кнопки «Слухати разом» і що з цим зробити одним натисканням.
+// Why there is no "Listen along" button in the Discord status and how to fix it with one
+// click.
 function listenButtonNote(s) {
   const open = { text: t("Відкрити кімнату"), run: resumeAutoListen };
   const notes = {
@@ -94,7 +97,7 @@ function listenButtonNote(s) {
   );
 }
 
-// Картка в Discord і кімната для неї – одним натисканням.
+// The Discord card and a room for it – with one click.
 async function showListenCard() {
   try {
     renderPrivacy(await invoke("privacy_set", { key: onSpotify() ? "spotify" : "discord", on: true }));
@@ -129,7 +132,7 @@ async function joinListen(input) {
   }
 }
 
-// Та сама кімната, але через YouTube Music.
+// The same room, but through YouTube Music.
 async function joinThroughYoutube() {
   const { code } = listenOffer;
   listenOffer = null;
@@ -227,8 +230,9 @@ function renderListenDialog() {
   $("listen-actions").replaceChildren(...actions);
 }
 
-// Хост – лише стан кнопки з навушниками вгорі (підсвічена, бейдж з кількістю слухачів);
-// гість – компактна плашка над панеллю плеєра, бо його кнопки керування вимкнено.
+// Host – only the state of the headphones button at the top (highlighted, a badge with the
+// number of listeners); guest – a compact chip above the player bar, because their playback
+// buttons are disabled.
 function renderListen() {
   const s = listenState;
   const note = listenNote(s);
@@ -255,7 +259,8 @@ function renderListen() {
       h("button", { class: "listen-leave", type: "button", title: leave, "aria-label": leave, onclick: stopListen }, icon("close")),
     );
   }
-  // Поки вписують ім'я чи посилання, діалог не перемальовуємо: поле втратило б набране.
+  // While a name or a link is being typed the dialog is not redrawn: the field would lose
+  // the input.
   const typing = $("listen-dialog").contains(document.activeElement) && document.activeElement.matches("input[type=text]");
   if (isOpen($("listen-dialog")) && !typing) renderListenDialog();
 }

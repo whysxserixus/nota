@@ -64,7 +64,8 @@ function applyAccount(next) {
 
 let shownOnce = false;
 
-// Заливка, відсоток поруч (.vol-value) і підказка повзунка; DOM чіпаємо лише при зміні значення чи мови.
+// The fill, the percentage alongside (.vol-value) and the slider tooltip; the DOM is touched only when
+// the value or language changes.
 function paintVolume(slider) {
   const value = slider.value;
   const label = t("Гучність: {value}\u00a0%", { value });
@@ -88,7 +89,7 @@ function applyPlayer(next) {
     markQueue();
   }
 
-  // player-state приходить щосекунди: пишемо в DOM лише змінені значення.
+  // player-state arrives every second: only changed values are written to the DOM.
   const text = (node, value) => node.textContent !== value && (node.textContent = value);
   const attr = (node, name, value) => node.getAttribute(name) !== value && node.setAttribute(name, value);
   const hide = (node, value) => node.hidden !== value && (node.hidden = value);
@@ -109,7 +110,8 @@ function applyPlayer(next) {
   }
   const online = Boolean(track) && !isLocal(track) && next.status !== "ad";
   const spotify = next.service === "spotify";
-  // У Spotify кнопка є й без дозволу на зміни: вона й каже, як його дати.
+  // For Spotify the button is there even without permission to make changes: it tells how
+  // to give it.
   const showRate = online && (spotify || Boolean(next.loggedIn));
   for (const box of document.querySelectorAll(".pb-left [data-rate], .now-rate")) {
     hide(box, !showRate);
@@ -169,7 +171,8 @@ function ratioFromEvent(event, bar) {
 }
 
 const removeFromQueue = (index, track) => invoke("queue_remove", { index, videoId: track.videoId }).catch(() => {});
-// Рядок черги переживає її зміни, тож своє місце знає не сам, а звідси.
+// A queue row survives changes of the queue, so it learns its place from here rather than
+// keeping it.
 const queuePlaces = new WeakMap();
 const queueKey = (track) => [i18n.lang, track.videoId, track.title, track.artist, track.cover].join("\n");
 function queueRow(track) {
@@ -250,7 +253,7 @@ function enableQueueDrag(list) {
     setTimeout(() => (queueDragged = false), 0);
     if (done.to !== null && done.to !== done.from) invoke("queue_move", { from: done.from, to: done.to });
   };
-  // Довгий дотик на телефоні відкрив меню – це вже не перетягування.
+  // A long touch on the phone opened the menu – this is no longer dragging.
   list.addEventListener("contextmenu", () => drag && !drag.active && (drag = null));
   list.addEventListener("pointerup", finish);
   list.addEventListener("pointercancel", finish);
@@ -289,7 +292,7 @@ function renderQueue() {
   }
 }
 
-// Рядки тих самих пісень переставляємо, а не створюємо: їхні обкладинки вже намальовані.
+// Rows of the same songs are moved, not created: their covers are already drawn.
 function fillQueue(list, tracks) {
   const spare = new Map();
   for (const node of list.querySelectorAll(".q-item")) {
@@ -317,12 +320,12 @@ function showCurrent(list) {
   part.fill?.();
   const current = part.children[queue.index % ROWS_PART];
   if (!current) return;
-  // Порція, яку браузер може пропускати, сама є точкою відліку для своїх рядків.
+  // A chunk the browser may skip is itself the reference point for its rows.
   const top = current.offsetTop + (current.offsetParent === part ? part.offsetTop : 0);
   list.scrollTop = Math.max(0, top - list.clientHeight / 3);
 }
 
-// Зміна поточного треку не перебудовує список – лише переставляє позначки.
+// A change of the current track does not rebuild the list – it only moves the marks.
 function markQueue() {
   for (const list of [$("queue-list"), $("now-queue-list")]) {
     for (const node of list.querySelectorAll(".q-item")) markQueued(node);

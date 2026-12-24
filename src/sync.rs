@@ -1,28 +1,30 @@
-//! Синхронізація «де зупинився» між пристроями через той самий relay, що й «Слухати разом».
-//! Один стан на акаунт: останній трек + позиція. Увімкнено, коли задано `config.sync_key`.
+//! "Where you left off" sync between devices through the same relay as "Listen along". One state per
+//! account: the last track + position. On when `config.sync_key` is set.
 //!
-//! Контракт relay (`relay/src/index.js`, клас `Sync`):
-//! - `PUT {relay}/sync`  із `Authorization: Bearer <sync_key>`, тіло
+//! Relay contract (`relay/src/index.js`, class `Sync`):
+//! - `PUT {relay}/sync` with `Authorization: Bearer <sync_key>`, body
 //!   `{videoId, title, artist, cover, positionMs, durationMs, paused, device}` → `{ok:true}`.
-//! - `GET {relay}/sync`  із тим самим ключем → той самий стан плюс `updatedAt`, або `204`.
+//! - `GET {relay}/sync` with the same key → the same state plus `updatedAt`, or `204`.
 //!
-//! ПК публікує стан при зміні треку чи паузи (терміново) і раз на 15 с (дрейф позиції) та на виході,
-//! а на старті тягне стан: якщо його лишив ІНШИЙ пристрій і він свіжіший за локальну сесію —
-//! підхоплює трек і позицію (за налаштуванням «Продовжувати з того ж місця»).
+//! The PC publishes its state on a track change or pause (urgently), every 15 s (position drift) and
+//! on exit, and pulls the state on start: if ANOTHER device left it and it is more recent than the
+//! local session, the track and position are picked up (subject to the "Resume where you left off"
+//! setting).
 
 use crate::*;
 use listen::{relay_url, valid_code};
 use playback::Track;
 use std::time::UNIX_EPOCH;
 
-/// Як часто публікувати позицію (крім термінових PUT на зміну треку/паузи).
+/// How often to publish the position (besides urgent PUTs on a track change/pause).
 const PUSH_EVERY: Duration = Duration::from_secs(15);
-/// GET на старті не повинен тримати запуск: короткий таймаут.
+/// The GET on start must not hold up the launch: a short timeout.
 const PULL_TIMEOUT: Duration = Duration::from_secs(8);
-/// Останній PUT на виході – ще коротший, бо далі застосунок закривається.
+/// The last PUT on exit is even shorter, because the app closes next.
 const FINAL_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Остання опублікована «суть» стану – щоб терміново не слати те саме двічі.
+/// The "essence" of the last published state – so as not to urgently send the same thing
+/// twice.
 #[derive(Clone, Default, PartialEq)]
 struct Mark {
     video_id: String,
@@ -42,7 +44,7 @@ pub(crate) struct Sync {
     last: Mutex<Mark>,
 }
 
-/// Облік того, що треба опублікувати: порожній трек нічого не публікує.
+/// Tracks what has to be published: an empty track publishes nothing.
 struct Snap {
     video_id: String,
     title: String,
@@ -83,12 +85,13 @@ struct Remote {
     updated_at: i64,
 }
 
-/// Ключ коректний для relay: base64url (сюди ж підходить hex із `random_token`), 22–64 символи.
+/// The key is valid for the relay: base64url (hex from `random_token` suits too), 22–64
+/// characters.
 pub(crate) fn valid_key(key: &str) -> bool {
     valid_code(key)
 }
 
-/// Ім'я цього пристрою у полі `device` (щоб на старті відрізнити власне відлуння від чужого стану).
+/// Name of this device in the `device` field (to tell our own echo from another's state on start).
 fn device_name() -> String {
     let raw = std::env::var("COMPUTERNAME")
         .ok()
@@ -99,36 +102,38 @@ fn device_name() -> String {
     raw.chars().take(32).collect()
 }
 
-/// Ключ і relay, якщо синхронізацію ввімкнено.
+/// The key and relay, if sync is on.
 fn creds(shared: &Shared) -> Option<(String, String)> {
     let cfg = shared.config.locked();
     (!cfg.sync_key.is_empty()).then(|| (slot(&cfg.sync_key, cfg.service), relay_url(&cfg.listen_relay)))
 }
 
-/// У relay на ключ припадає один стан, а в кожного сервісу він свій: Spotify має ключ, виведений з основного.
-/// Телефон і старіші Nota про нього не знають, тож трек Spotify за трек YouTube не приймуть.
+/// The relay holds one state per key, and each service has its own: Spotify gets a key derived from the main
+/// one. The phone and older Nota versions do not know about it, so they will not take a Spotify track for a
+/// YouTube one.
 fn slot(key: &str, service: Source) -> String {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
     use sha2::Digest;
     if service == Source::Spotify { URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(format!("spotify:{key}"))) } else { key.to_string() }
 }
 
-/// Що стоїть у `videoId` стану Spotify: сам id – в адресі обкладинки, після `#`.
+/// What stands in `videoId` of a Spotify state: the id itself is in the cover address,
+/// after `#`.
 const SPOTIFY: &str = "spotify";
 
 fn spotify_id(cover: &str) -> Option<(&str, &str)> {
     cover.rsplit_once('#').filter(|(_, id)| playback::valid_spotify_id(id))
 }
 
-/// Що публікувати з поточного стану; `None` – немає треку.
+/// What to publish from the current state; `None` – there is no track.
 fn snap(np: &NowPlaying) -> Option<Snap> {
     let track = np.track.as_ref()?;
     if track.is_local() {
         return None;
     }
     let cover = if track.cover.starts_with("https://") { track.cover.as_str() } else { "" };
-    // Relay не приймає id довших за 20 символів, тож трек Spotify (22) їде в адресі обкладинки. Його стан лежить
-    // окремо (`slot`), і читає його лише Nota в режимі Spotify.
+    // The relay does not accept ids longer than 20 characters, so a Spotify track (22) travels in the cover
+    // address. Its state is stored separately (`slot`), and only Nota in Spotify mode reads it.
     let (video_id, cover) = if track.is_spotify() {
         (SPOTIFY.to_string(), format!("{}#{}", if cover.is_empty() { "https://open.spotify.com/" } else { cover }, track.video_id))
     } else {
@@ -172,8 +177,8 @@ async fn put(http: &reqwest::Client, relay: &str, key: &str, device: &str, snap:
     }
 }
 
-/// Тикер публікації: раз на 15 с шле поточну позицію, поки щось грає й ключ заданий.
-/// Запускається один раз на старті; вимкнена синхронізація просто пропускає такт.
+/// Publishing ticker: every 15 s sends the current position while something plays and the
+/// key is set. Started once at launch; with sync off it simply skips the tick.
 pub(crate) fn start(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -190,8 +195,8 @@ pub(crate) fn start(app: &AppHandle) {
     });
 }
 
-/// Кличеться з `emit_player` на кожну зміну: терміновий PUT лише коли інший трек або змінилась пауза,
-/// решту (дрейф позиції) добирає тикер.
+/// Called from `emit_player` on every change: an urgent PUT only when the track or the pause changed,
+/// the rest (position drift) is left to the ticker.
 pub(crate) fn on_player(app: &AppHandle, np: &NowPlaying) {
     let shared = app.state::<Shared>();
     let Some((key, relay)) = creds(&shared) else { return };
@@ -212,7 +217,7 @@ pub(crate) fn on_player(app: &AppHandle, np: &NowPlaying) {
     });
 }
 
-/// Останній PUT перед виходом – блокуюче, з коротким таймаутом.
+/// The last PUT before exit – blocking, with a short timeout.
 pub(crate) fn push_final(app: &AppHandle) {
     let shared = app.state::<Shared>();
     let Some((key, relay)) = creds(&shared) else { return };
@@ -239,7 +244,8 @@ pub(crate) fn push_final(app: &AppHandle) {
     }
 }
 
-/// Час останньої локальної активності плеєра – за `position.json` свого сервісу (пишеться часто під час гри).
+/// Time of the last local player activity – by `position.json` of its service (written often during
+/// playback).
 fn local_mtime_ms(session: &std::path::Path, service: Source) -> i64 {
     std::fs::metadata(session::spot_path(&session::path(session, service)))
         .and_then(|m| m.modified())
@@ -249,8 +255,9 @@ fn local_mtime_ms(session: &std::path::Path, service: Source) -> i64 {
         .unwrap_or(0)
 }
 
-/// На старті: тягне стан. Якщо його лишив інший пристрій і він свіжіший за локальну сесію —
-/// підхоплює трек і позицію (поки двигун ще не почав грати). Спавниться з `setup`.
+/// On start: pulls the state. If another device left it and it is more recent than the
+/// local session, picks up the track and position (while the engine has not started playing
+/// yet). Spawned from `setup`.
 pub(crate) fn pull(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -288,11 +295,12 @@ pub(crate) fn pull(app: &AppHandle) {
         } else if !playback::valid_video_id(&remote.video_id) || remote.video_id.is_empty() {
             return;
         }
-        // Власне відлуння або локально вже є свіжіше – нічого не підхоплюємо.
+        // Our own echo or something more recent locally – pick up nothing.
         if remote.device == device || remote.updated_at <= local_ms {
             return;
         }
-        // Підхоплюємо й ручний зсув тексту для цього треку (той самий знак, що й усюди).
+        // The manual lyrics offset for this track is picked up too (the same sign as
+        // everywhere).
         if remote.offset_ms.is_finite() {
             offsets::set(&shared, &remote.video_id, remote.offset_ms / 1000.0);
         }
@@ -307,11 +315,13 @@ pub(crate) fn pull(app: &AppHandle) {
             duration: if remote.duration_ms.is_finite() && remote.duration_ms > 0.0 { remote.duration_ms / 1000.0 } else { 0.0 },
             ..Default::default()
         };
-        // Альбом і виконавців поодинці стан не несе, а текст, радіо й сторінка пісні їх потребують.
+        // The state does not carry the album or the individual artists, but the lyrics,
+        // radio and song page need them.
         let track = if spotify { spotify::track(&app, &track.video_id).await.unwrap_or(track) } else { track };
         {
             let mut pb = shared.playback.locked();
-            // Користувач уже щось запустив (або локальний resume встиг спрацювати) – не перебиваємо.
+            // The user has already started something (or the local resume managed to fire)
+            // – do not interrupt.
             if pb.started || !pb.replace(vec![track], 0) {
                 return;
             }
@@ -326,7 +336,8 @@ pub(crate) fn pull(app: &AppHandle) {
         resend_queue(&app);
         emit_player(&app);
         if spotify {
-            // Двигун YouTube Music підхоплює `Resume` сам, а Spotify чекати нема кого.
+            // The YouTube Music engine picks up `Resume` itself, while for Spotify there is
+            // nobody to wait for.
             resume_session(&app, false);
         }
     });
@@ -381,7 +392,7 @@ mod tests {
         assert!(own != key && valid_key(&own));
         let track = Track { source: Source::Spotify, video_id: "4iV5W9uYEdYUVa79Axb7Rh".into(), title: "x".into(), ..Default::default() };
         let snap = snap(&NowPlaying { track: Some(track), ..Default::default() }).unwrap();
-        // Relay приймає id до 20 символів.
+        // The relay accepts ids of up to 20 characters.
         assert!(snap.video_id.len() <= 20 && snap.cover.starts_with("https://"));
         assert_eq!(spotify_id(&snap.cover), Some(("https://open.spotify.com/", "4iV5W9uYEdYUVa79Axb7Rh")));
         assert_eq!(spotify_id("https://i.ytimg.com/a.jpg#x"), None);

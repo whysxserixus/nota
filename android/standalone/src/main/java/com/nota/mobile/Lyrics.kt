@@ -181,9 +181,9 @@ object Lyrics {
     private fun isYtmSynced(l: JSONObject) =
         l.optString("status") == "synced" && l.optString("source").startsWith("YouTube Music")
 
-    /** Чи узгоджений пословний BetterLyrics з треком: останній рядок не виходить за тривалість більше
-     *  ніж на [FITS_GRACE], а перший – у межах треку. Чужий майстеринг дає сталий зсув. Без відомої
-     *  тривалості не судимо. */
+    /** Whether the word-by-word BetterLyrics text matches the track: the last line does not run
+     * past the duration by more than [FITS_GRACE], and the first one is within the track. A
+     * different mastering gives a constant shift. With an unknown duration we do not judge. */
     fun fits(words: JSONObject, duration: Double): Boolean {
         if (duration <= 0) return true
         var last = 0.0
@@ -199,8 +199,9 @@ object Lyrics {
         return last <= duration + FITS_GRACE && first <= duration
     }
 
-    /** Є YTM synced-текст, а пословний не узгоджений з треком – віддаємо перевагу YTM-synced;
-     *  інакше показуємо пословний. Нема пословного – беремо [lines]. */
+    /** There is synced text from YTM and the word-by-word one does not match the track –
+     * prefer the YTM-synced one; otherwise show the word-by-word text. No word-by-word
+     * text – take [lines]. */
     fun prefer(words: JSONObject?, lines: JSONObject, duration: Double): JSONObject =
         if (words != null && (!isYtmSynced(lines) || fits(words, duration))) words else lines
 
@@ -219,7 +220,8 @@ object Lyrics {
     }
 
     private fun pick(records: List<JSONObject>, duration: Double): JSONObject? {
-        // Допуск тривалості ±2 с: у ширші межі (раніше ±6) легко потрапляв інший майстеринг і давав зсув.
+        // Duration tolerance ±2 s: a wider one (±6 before) easily let in a different mastering
+        // and caused a shift.
         fun close(r: JSONObject) = duration <= 0 || abs(r.optDouble("duration", 0.0) - duration) <= 2
         fun diff(r: JSONObject) = abs(r.optDouble("duration", 0.0) - duration)
         fun has(r: JSONObject, key: String) = !r.isNull(key) && r.optString(key).isNotBlank()

@@ -7,7 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 
-/** Web API Spotify з телефона: лише те, що потрібно пробі. */
+/** Spotify Web API from the phone: only what the trial needs. */
 object SpotifyApi {
     private const val API = "https://api.spotify.com/v1"
 
@@ -63,7 +63,7 @@ object SpotifyApi {
         return Page(items.mapNotNull(pick).mapNotNull(::track), if (more) offset + data.optInt("limit", items.size) else null)
     }
 
-    /** Той самий вигляд треку, що й усюди в Nota. Подкасти, локальні файли й вилучене – повз. */
+    /** The same track shape as everywhere in Nota. Podcasts, local files and removed items are skipped. */
     internal fun track(raw: JSONObject): JSONObject? {
         val id = raw.optString("id")
         if (id.length != 22 || raw.optBoolean("is_local") || raw.optString("type", "track") != "track") return null

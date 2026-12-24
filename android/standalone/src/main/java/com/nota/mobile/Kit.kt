@@ -376,7 +376,8 @@ fun WavyProgress(ratio: () -> Float, playing: Boolean, onSeek: (Float) -> Unit, 
     val seek by rememberUpdatedState(onSeek)
     val preview by rememberUpdatedState(onPreview)
     val amplitude by animateFloatAsState(if (playing) 1f else 0f, springStd(), label = "amp")
-    // Хвиля тече весь час, поки грає музика: 30 кадрів на секунду їй досить, а повні 90 займали б процесор даремно.
+    // The wave flows all the time while music plays: 30 frames per second are enough for it, and a full 90
+    // would load the CPU for nothing.
     val phase = remember { mutableFloatStateOf(0f) }
     if (playing) LaunchedEffect(Unit) {
         while (true) {

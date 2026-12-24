@@ -7,7 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-/** Неперевірене на телефонах: вимкнено й ніде не видно, доки не торкнутись заголовка «Налаштування» сім разів. */
+/** Not verified on phones: off and not visible anywhere until the "Settings" title is tapped seven times. */
 object Experiments {
     private const val KEY = "experiments"
     private const val TAPS = 7

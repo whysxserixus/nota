@@ -6,7 +6,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.util.concurrent.Executors
 
-/** ПК відповів 401: ключ цього телефона відкликали на ПК. */
+/** The PC answered 401: the key of this phone was revoked on the PC. */
 class Unpaired : IOException(tr("ПК відключив цей телефон – підключись знову в «Де грати»"))
 
 class Remote(
@@ -43,7 +43,7 @@ class Remote(
         onUnpaired()
     }
 
-    /** ПК недосяжний (не 401): тимчасова втрата зв'язку, пару НЕ розриваємо. */
+    /** The PC is unreachable (not 401): a temporary loss of connection, the pairing is NOT broken. */
     private fun unreachable() {
         if (!running) return
         stop()
@@ -85,9 +85,10 @@ class Remote(
         }
     }
 
-    /** Перепідключення з короткою паузою. На 401 – розрив пари (`onUnpaired`). На стійкій
-     *  недосяжності (не 401): ПК не відповів за дедлайн на старті або кілька спроб поспіль після
-     *  розриву – м'який fallback у локальний режим (`onUnreachable`), пару зберігаємо. */
+    /** Reconnecting with a short pause. On 401 the pairing is broken (`onUnpaired`). On lasting
+     * unreachability (not 401) – the PC did not answer before the deadline on start, or several
+     * attempts in a row failed after a break – a soft fallback to local mode (`onUnreachable`),
+     * the pairing is kept. */
     private fun listen() {
         var everConnected = false
         var pause = 500L
@@ -126,7 +127,8 @@ class Remote(
         stream = connection
         try {
             connection.connectTimeout = 2500
-            // Короткий readTimeout + heartbeat сервера (keep-alive ~3 с) → «мертвий» ПК ловимо за секунди.
+            // A short readTimeout + the server heartbeat (keep-alive ~3 s) → a "dead" PC is
+            // caught within seconds.
             connection.readTimeout = 6_000
             connection.setRequestProperty("Cookie", "${Transfer.COOKIE}=${pc.token}")
             connection.setRequestProperty("Accept", "text/event-stream")

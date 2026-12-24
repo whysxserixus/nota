@@ -18,7 +18,7 @@ object FanReleases {
         if (System.currentTimeMillis() - cached.optLong("at") < 6 * 3600_000L) return objects(cached.optJSONArray("items"))
         val ids = Stats.topArtistIds(30, 8)
         if (ids.isEmpty()) return emptyList()
-        // Без відповіді показуємо попередні й не вважаємо їх свіжими.
+        // Without an answer we show the previous ones and do not treat them as fresh.
         val items = objects(backend.call("artistReleases", JSONArray(ids)) as? JSONArray ?: return objects(cached.optJSONArray("items")))
         prefs.edit().putString("fanReleases", JSONObject().put("at", System.currentTimeMillis()).put("items", JSONArray(items)).toString()).apply()
         notifyNew(context, items)

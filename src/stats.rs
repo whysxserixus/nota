@@ -102,8 +102,8 @@ fn load(path: &Path) -> Vec<Play> {
         .unwrap_or_default()
 }
 
-/// `history.jsonl`, розібраний у пам'яті. Один замок і на дописування, і на злиття з телефоном,
-/// тож запис не загубиться між читанням і перезаписом файлу.
+/// `history.jsonl` parsed in memory. One lock covers both appending and merging with the phone,
+/// so an entry is not lost between reading and rewriting the file.
 pub struct History {
     path: Option<PathBuf>,
     plays: Mutex<Option<Vec<Play>>>,
@@ -169,7 +169,7 @@ pub struct MixSeeds {
 pub fn mix_seeds(plays: &[Play], now: i64) -> MixSeeds {
     const LIMIT: usize = 40;
     let mut by_id: HashMap<&str, (u32, u32, i64, &Track)> = HashMap::new();
-    // Мікси будує радіо YouTube Music, а від локального файлу його немає.
+    // Mixes are built by YouTube Music radio, and a local file has none.
     for play in plays.iter().filter(|p| !p.track.is_local()) {
         let entry = by_id.entry(play.track.video_id.as_str()).or_insert((0, 0, 0, &play.track));
         if play.at >= now - 30 * 86_400 {
@@ -190,7 +190,7 @@ pub fn mix_seeds(plays: &[Play], now: i64) -> MixSeeds {
     MixSeeds { favorites, forgotten, known: by_id.keys().map(|id| id.to_string()).collect() }
 }
 
-/// Прослуховування одного сервісу; копія потрібна, лише коли в історії є обидва.
+/// Plays from one service; a copy is needed only when the history has both.
 pub fn of_service(plays: &[Play], spotify: bool) -> std::borrow::Cow<'_, [Play]> {
     let own = |play: &&Play| play.track.is_spotify() == spotify;
     if plays.iter().all(|play| own(&play)) {

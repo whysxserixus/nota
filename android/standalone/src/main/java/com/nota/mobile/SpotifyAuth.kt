@@ -61,7 +61,7 @@ class SpotifyFault(val trouble: Trouble, val wait: Long = 0) : Exception(
 
 internal class Reply(val code: Int, val body: String, val wait: Long)
 
-/** Блокує потік: викликати лише з `Dispatchers.IO`. */
+/** Blocks the thread: call only from `Dispatchers.IO`. */
 internal fun http(method: String, url: String, headers: Map<String, String>, body: ByteArray?): Reply = try {
     val link = URL(url).openConnection() as HttpURLConnection
     try {
@@ -86,8 +86,9 @@ internal fun http(method: String, url: String, headers: Map<String, String>, bod
 }
 
 /**
- * Вхід у Spotify: Authorization Code + PKCE з власним Client ID, без client secret, у браузері телефона. Відповідь ловить
- * 127.0.0.1. Refresh token лежить зашифрований ключем з Android Keystore там, звідки резервні копії не беруть.
+ * Spotify sign-in: Authorization Code + PKCE with the user's own Client ID, without a client secret, in the
+ * phone's browser. The answer is caught by 127.0.0.1. The refresh token is encrypted with a key from Android
+ * Keystore and stored where backups do not reach.
  */
 object SpotifyAuth {
     const val REDIRECT = "http://127.0.0.1:8898/callback"
@@ -103,7 +104,7 @@ object SpotifyAuth {
     private val lock = Mutex()
     private var restored = false
 
-    /** Ім'я в Spotify; `null` – не ввійшли. */
+    /** Name in Spotify; `null` – not signed in. */
     var name by mutableStateOf<String?>(null)
         private set
 
@@ -161,13 +162,13 @@ object SpotifyAuth {
 
     internal sealed interface Answer {
         data class Code(val code: String) : Answer
-        /** Відмова: вхід скінчено. */
+        /** Refused: the sign-in is over. */
         data object Denied : Answer
-        /** Не відповідь на наш запит: чекаємо далі. */
+        /** Not an answer to our request: keep waiting. */
         data object Foreign : Answer
     }
 
-    /** `target` – шлях із запиту браузера. */
+    /** `target` – the path from the browser request. */
     internal fun answer(target: String, state: String): Answer {
         if (!target.startsWith("/callback?")) return Answer.Foreign
         val uri = Uri.parse("http://127.0.0.1$target")
@@ -198,7 +199,7 @@ object SpotifyAuth {
 
     private fun listen(): ServerSocket {
         val home = InetAddress.getByName("127.0.0.1")
-        // Для PKCE Spotify приймає будь-який порт на 127.0.0.1 з тим самим шляхом.
+        // For PKCE Spotify accepts any port on 127.0.0.1 with the same path.
         return try { ServerSocket(8898, 8, home) } catch (_: IOException) {
             try { ServerSocket(0, 8, home) } catch (_: IOException) { throw SpotifyFault(Trouble.Port) }
         }
@@ -212,7 +213,7 @@ object SpotifyAuth {
         SpotifyLog.add("вхід: чекаю на 127.0.0.1:${server.localPort}")
         val code = try {
             val done = CompletableDeferred<String>()
-            // Браузер відкриває з'єднання й про запас: кожне у своєму потоці.
+            // The browser also opens spare connections: each gets its own thread.
             thread(isDaemon = true) { runCatching { while (true) server.accept().let { socket -> thread(isDaemon = true) { runCatching { serve(socket, state, done) } } } } }
             try {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page(client, redirect, state, challenge(verifier)))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -248,7 +249,8 @@ object SpotifyAuth {
         throw SpotifyFault(refusal(reply.code, error, refreshing), reply.wait)
     }
 
-    /** Лише `invalid_grant` на оновленні закінчує сеанс: збій мережі чи сервера збереженого входу не чіпає. */
+    /** Only `invalid_grant` on refresh ends the session: a network or server failure leaves the saved
+        sign-in alone. */
     internal fun refusal(code: Int, error: String, refreshing: Boolean) = when {
         error == "invalid_grant" && refreshing -> Trouble.SignedOut
         error == "invalid_client" -> Trouble.ClientId
@@ -257,7 +259,7 @@ object SpotifyAuth {
         else -> Trouble.Refused
     }
 
-    /** Чинний токен. `rejected` – той, на який Spotify щойно відповів відмовою. */
+    /** A valid token. `rejected` – the one Spotify has just refused. */
     suspend fun token(rejected: String? = null): String = lock.withLock {
         val now = session ?: throw SpotifyFault(Trouble.SignedOut)
         if (now.access.isNotEmpty() && now.access != rejected && now.until > System.currentTimeMillis()) return now.access
@@ -277,7 +279,7 @@ object SpotifyAuth {
         now.access
     }
 
-    /** Вхід триває; відмова лишається тут, поки не спробують знову. */
+    /** Sign-in is in progress; a refusal stays here until the next attempt. */
     var signing by mutableStateOf<Job?>(null)
         private set
     var refusal by mutableStateOf<String?>(null)
@@ -286,7 +288,8 @@ object SpotifyAuth {
     fun begin(context: Context, client: String) {
         if (signing != null) return
         refusal = null
-        // Поки відкрито браузер, Android міг би приспати застосунок, і відповідь Spotify не було б кому прийняти.
+        // While the browser is open Android could put the app to sleep, and nobody would receive
+        // Spotify's answer.
         SpotifyService.start(context)
         signing = uiScope.launch {
             try {

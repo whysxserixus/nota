@@ -1,15 +1,16 @@
 "use strict";
 
-// Меню правої кнопки (а також клавіші Menu й Shift+F10) для пісень, альбомів, плейлистів і виконавців.
-// Вузол, що показує щось із цього, лише каже через `withMenu`, що саме; пункти складаються тут.
+// Context menu (also the Menu key and Shift+F10) for songs, albums, playlists and artists. A node that
+// shows one of these only tells through `withMenu` what it is; the items are put together here.
 const menuTargets = new WeakMap();
 /**
- * `target` – `{ item, play, queueIndex, playing, here }` або функція, що його повертає (null – меню нема).
- * Без `play` «Грати зараз» вмикає саму пісню: де дотик вмикає її разом із міксом, для міксу є «Радіо від пісні».
+ * `target` – `{ item, play, queueIndex, playing, here }` or a function returning it (null – no menu).
+ * Without `play`, "Play now" starts the song itself: where a click starts it together with a mix, the mix
+ * has "Song radio".
  */
 const withMenu = (node, target) => (menuTargets.set(node, target), node);
 
-// Оцінка коштує запиту, тож ту саму пісню за кілька хвилин удруге не питаємо.
+// A rating costs a request, so the same song is not asked about again within a few minutes.
 const RATING_MS = 5 * 60 * 1000;
 const ratings = new Map();
 const knownRating = (id) => {
@@ -25,7 +26,8 @@ function shareLink(item) {
   const path = { track: `watch?v=${id}`, album: `browse/${id}`, playlist: `playlist?list=${id.replace(/^VL/, "")}`, artist: `channel/${id.replace(/^MPLA/, "")}` }[item.type];
   return `https://music.youtube.com/${path}`;
 }
-// На пульті сторінка відкрита без HTTPS, і браузер не дає їй буфер обміну.
+// On the remote the page is opened without HTTPS, and the browser does not give it the
+// clipboard.
 const copyLinkItem = (item) => navigator.clipboard && { icon: "link", text: t("Копіювати посилання"), run: () => copyText(shareLink(item), t("Посилання скопійовано")) };
 
 function artistItem(track) {
@@ -101,7 +103,7 @@ function closeMenu({ refocus = true } = {}) {
 }
 
 const MENU_EDGE = 8;
-/** Ставить меню в точку; де не влазить – розкриває його в інший бік від неї. */
+/** Puts the menu at a point; where it does not fit, opens it to the other side of the point. */
 function placeMenu(menu, x, y, flipX = x, flipY = y) {
   const { offsetWidth: w, offsetHeight: h } = menu;
   const fit = (at, flip, size, room) => Math.max(MENU_EDGE, Math.min(at + size > room - MENU_EDGE ? flip - size : at, room - MENU_EDGE - size));
@@ -186,7 +188,8 @@ function menuKey(event) {
   else if (inSub && (event.key === "ArrowLeft" || event.key === "Escape")) closeSubmenu(true);
   else if (event.key === "Escape" || event.key === "Tab") closeMenu();
   else if (event.key === "Enter" || event.key === " ") {
-    // Натискання самої кнопки зробить браузер; пробіл і Enter не мають дійти до гарячих клавіш плеєра.
+    // The browser presses the button itself; the space bar and Enter must not reach the player's
+    // hotkeys.
     event.stopPropagation();
     return;
   } else if (!["ArrowLeft", "ArrowRight", "ContextMenu", "F10"].includes(event.key)) return;
@@ -212,10 +215,12 @@ function showMenu(target, x, y, byKey) {
   if (!menu.childElementCount) return;
   const scrim = h("div", { class: "menu-scrim" }, menu);
   const outside = (event) => !event.target.closest(".menu");
-  // Лівий дотик повз меню лише закриває його; правий пропускаємо далі, щоб він відкрив меню під собою.
+  // A left click outside the menu only closes it; a right click is let through, so that it opens the
+  // menu underneath.
   scrim.addEventListener("click", (event) => outside(event) && closeMenu());
   scrim.addEventListener("pointerdown", (event) => outside(event) && event.button === 2 && closeMenu({ refocus: false }));
-  // Саме прокрутка людини: текст пісні їде сам, і від цього меню не зникає.
+  // Scrolling by a person only: the lyrics scroll by themselves, and the menu does not
+  // disappear because of that.
   for (const type of ["wheel", "touchmove"]) scrim.addEventListener(type, (event) => outside(event) && closeMenu(), { passive: true });
   scrim.addEventListener("focusout", (event) => event.relatedTarget && !scrim.contains(event.relatedTarget) && closeMenu({ refocus: false }));
   const focused = document.activeElement;
@@ -236,7 +241,7 @@ function showMenu(target, x, y, byKey) {
 }
 
 document.addEventListener("contextmenu", (event) => {
-  // Клавіша Menu надсилає цю подію вже нашому меню.
+  // The Menu key sends this event to our menu already.
   if (event.target instanceof Element && event.target.closest(".menu-scrim")) return event.preventDefault();
   if (event.target instanceof HTMLInputElement) return;
   event.preventDefault();
@@ -255,7 +260,7 @@ document.addEventListener("keydown", (event) => {
 window.addEventListener("resize", () => closeMenu());
 window.addEventListener("blur", () => closeMenu());
 
-// Пісня, що грає: нижня панель і «Зараз грає».
+// The song that is playing: the bottom bar and "Now playing".
 const playingTarget = () => player.track && { item: player.track, playing: true };
 withMenu(document.querySelector(".pb-left"), playingTarget);
 withMenu(document.querySelector(".now-left"), playingTarget);

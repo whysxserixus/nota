@@ -14,7 +14,7 @@
     if (!ready()) return setTimeout(flush, 150);
     while (waiting.length) run(waiting.shift());
   };
-  // API відповідає, щойно є ключ, – задовго до того, як завантажиться сам застосунок YouTube Music.
+  // The API answers as soon as the key is there – long before the YouTube Music app itself loads.
   const announce = () => (ready() ? tell("engine_ready") : setTimeout(announce, 50));
   announce();
   window.addEventListener("message", (event) => {

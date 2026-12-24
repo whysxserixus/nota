@@ -31,7 +31,8 @@
       dispatch(event, payload);
     } catch (_) {}
   };
-  // CLOSED означає відповідь не 200 (найчастіше 401: ПК відключив пристрій) – перезавантаження покаже сторінку пейрингу.
+  // CLOSED means a non-200 answer (most often 401: the PC disconnected the device) – a reload will show the
+  // pairing page.
   source.onerror = () => {
     if (source.readyState === EventSource.CLOSED) location.reload();
   };

@@ -10,7 +10,7 @@ use std::{
 const API: &str = "https://ws.audioscrobbler.com/2.0/";
 const KEY: &str = "f14c1ef64f998be138fb63b6d48b7cb2";
 const SECRET: &str = "d4074e46e7382c3b26f38773ac31edc0";
-/// Last.fm приймає до 50 скроблів за запит і не старші 14 днів.
+/// Last.fm accepts up to 50 scrobbles per request, no older than 14 days.
 const BATCH: usize = 50;
 const MAX_AGE: i64 = 14 * 86_400;
 const MAX_PENDING: usize = 5000;
@@ -122,7 +122,7 @@ async fn scrobble(http: &reqwest::Client, session: &str, batch: &[Scrobble]) -> 
     call(http, "track.scrobble", params, true).await.map(|_| ())
 }
 
-/// Невідправлені скробли (`scrobbles.json`): переживають обрив мережі й перезапуск.
+/// Unsent scrobbles (`scrobbles.json`): they survive a lost network and a restart.
 pub struct Pending {
     path: Option<PathBuf>,
     items: Mutex<Vec<Scrobble>>,
@@ -169,7 +169,8 @@ impl Pending {
         self.locked().is_empty()
     }
 
-    /// Шле чергу пачками від найстаріших. Помилка зупиняє відправку, решта чекає наступної спроби.
+    /// Sends the queue in batches from the oldest. An error stops sending, the rest waits for
+    /// the next attempt.
     pub async fn flush(&self, http: &reqwest::Client, session: &str) -> Result<(), Error> {
         let Ok(_sending) = self.sending.try_lock() else { return Ok(()) };
         loop {

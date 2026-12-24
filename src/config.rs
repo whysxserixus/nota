@@ -30,7 +30,7 @@ pub struct DiscordButton {
     pub url: String,
 }
 
-/// Спарений пульт. Ключ знає лише пристрій, тут – його SHA-256.
+/// A paired remote. Only the device knows the key; here is its SHA-256.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemoteDevice {
     pub id: String,
@@ -51,60 +51,67 @@ pub struct Config {
     pub discord_client_id: String,
     pub discord_enabled: bool,
     pub discord_lyrics: bool,
-    /// Статус Nota в Discord у режимі Spotify. Типово вимкнено: картку «Listening to Spotify» показує сам Spotify.
+    /// Nota's Discord status in Spotify mode. Off by default: Spotify itself shows the "Listening to Spotify"
+    /// card.
     pub discord_spotify: bool,
     pub private_mode: bool,
     pub lastfm_user: String,
     pub lastfm_session: String,
     pub discord_buttons: Vec<DiscordButton>,
     pub autoplay_radio: bool,
-    /// Минати треки з дизлайком, коли трек вмикається сам.
+    /// Skip disliked tracks when a track starts by itself.
     pub skip_disliked: bool,
     pub volume: u32,
     pub shuffle: bool,
     pub repeat: String,
     pub mini_always_on_top: bool,
-    /// Монітор міні-плеєра: `"same"` – де головне вікно, `""` – де міні-плеєр стояв востаннє, інакше ім'я монітора.
+    /// Monitor of the mini player: `"same"` – where the main window is, `""` – where the mini player was
+    /// last, otherwise the monitor name.
     pub mini_monitor: String,
-    /// Ховати головне вікно, поки відкрито міні-плеєр.
+    /// Hide the main window while the mini player is open.
     pub mini_hides_main: bool,
-    /// Рухати обкладинку на екрані «Зараз грає».
+    /// Animate the cover on the "Now playing" screen.
     pub cover_motion: bool,
     pub user_agent: String,
     pub hotkeys: Hotkeys,
     pub remote_port: u16,
-    /// Старий спільний ключ пульта: лише читається, щоб перенести в `remote_devices`.
+    /// The old shared remote key: only read, to migrate it into `remote_devices`.
     #[serde(skip_serializing)]
     pub remote_token: String,
     pub remote_devices: Vec<RemoteDevice>,
     pub resume: String,
     pub window_monitor: String,
     pub compressor: bool,
-    /// Нормалізація гучності між треками за `loudnessDb` з player-відповіді YouTube.
+    /// Volume normalisation between tracks by `loudnessDb` from YouTube's player response.
     pub normalize: bool,
     pub eq: String,
-    /// Підсилення смуг «Свого» еквалайзера в дБ (`sound::BANDS`), діє коли `eq == "custom"`.
+    /// Band gains of the "Custom" equaliser in dB (`sound::BANDS`), in effect when `eq ==
+    /// "custom"`.
     pub eq_bands: Vec<f32>,
-    /// Власні пресети; активний – `eq == "my:<назва>"`.
+    /// User presets; the active one is `eq == "my:<name>"`.
     pub eq_presets: Vec<crate::sound::EqPreset>,
-    /// Звуковий ефект (`sound::EFFECTS`).
+    /// Sound effect (`sound::EFFECTS`).
     pub effect: String,
     pub crossfade: u32,
     pub language: String,
     pub check_updates: bool,
-    /// Свій relay для «Слухати разом» (`https://…`); порожній → вбудований `listen::DEFAULT_RELAY`.
+    /// The user's own relay for "Listen along" (`https://…`); empty → the built-in
+    /// `listen::DEFAULT_RELAY`.
     pub listen_relay: String,
-    /// Ім'я в «Слухаю разом з …»; порожнє → ім'я користувача Windows.
+    /// Name in "Listening along with …"; empty → the Windows user name.
     pub listen_name: String,
-    /// Самому відкривати кімнату «Слухати разом», щойно грає музика (і закривати після 10 хв тиші). Увімкнено за замовчуванням: кнопка «Listen along» у Discord є завжди, коли щось грає.
+    /// Open a "Listen along" room by itself as soon as music plays (and close it after 10 min of silence). On
+    /// by default: the "Listen along" button in Discord is always there when something plays.
     pub listen_auto_host: bool,
-    /// Спільний ключ синхронізації «де зупинився» між пристроями (той самий relay). Порожній → вимкнено.
+    /// Shared key of the "where you left off" sync between devices (the same relay). Empty → off.
     pub sync_key: String,
-    /// Вивантажувати сторінку головного вікна, коли воно довго в треї. Виграш малий (331 → 311 МБ, поки грає), тож типово вимкнено.
+    /// Unload the main window's page when it stays in the tray for long. The gain is small (331 → 311 MB
+    /// while playing), so off by default.
     pub unload_page: bool,
-    /// Увімкнений сервіс: `youtube` або `spotify`.
+    /// The enabled service: `youtube` or `spotify`.
     pub service: crate::playback::Source,
-    /// Client ID власного застосунку зі Spotify Dashboard (не секрет). Сам вхід – у Windows Credential Manager.
+    /// Client ID of the user's own app from the Spotify Dashboard (not a secret). The sign-in itself is in
+    /// Windows Credential Manager.
     pub spotify_client_id: String,
 }
 
@@ -195,7 +202,7 @@ pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
     bytes
 }
 
-/// 128 випадкових біт з ОС, 32 hex-символи.
+/// 128 random bits from the OS, 32 hex characters.
 pub(crate) fn random_token() -> String {
     hex(&random_bytes::<16>())
 }

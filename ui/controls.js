@@ -42,14 +42,15 @@ function hideSuggestions() {
   for (const row of historyRows()) row.classList.remove("active");
 }
 
-// На порожній сторінці пошуку історія живе в самій сторінці (`searchHome`), а не в підказках поверх плиток.
+// On an empty search page the history lives in the page itself (`searchHome`), not in suggestions over the
+// tiles.
 const historyRows = () => [...document.querySelectorAll("#search-history > *")];
 const onSearchHome = () => {
   const route = historyStack[historyIndex];
   return Boolean(route) && route.name === "search" && !(route.query || "").trim();
 };
 
-// Кожен сервіс пам'ятає свої запити.
+// Each service remembers its own queries.
 const searchKey = () => (onSpotify() ? "searchHistorySpotify" : "searchHistory");
 const searchHistory = () => {
   try {
@@ -149,7 +150,8 @@ function refreshSuggestions() {
     return;
   }
   const past = searchHistory().filter((q) => q.toLowerCase().startsWith(text.toLowerCase()) && q.toLowerCase() !== text.toLowerCase()).slice(0, 3);
-  // Окремих підказок Spotify не має, тож це сам пошук: після паузи в наборі, а відповідь лишається для Enter.
+  // Spotify has no separate suggestions, so this is the search itself: after a pause in typing, and the
+  // answer is kept for Enter.
   if (onSpotify()) {
     const token = ++suggestToken;
     showSuggestions(past, []);
@@ -341,8 +343,8 @@ for (const box of document.querySelectorAll(".pb-left [data-rate], .now-rate")) 
   });
 }
 
-// Власний титлбар: вікно головного застосунку без системної рамки.
-// На пульті (remote.js) модуля window немає – тоді кнопки сховані через CSS .remote.
+// Custom title bar: the main app window has no system frame. On the remote (remote.js)
+// there is no window module – then the buttons are hidden through the CSS class .remote.
 if (window.__TAURI__.window) {
   const appWindow = window.__TAURI__.window.getCurrentWindow();
   const maxBtn = $("win-max");
