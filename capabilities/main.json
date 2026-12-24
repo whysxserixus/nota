@@ -118,6 +118,7 @@
     "allow-local-scan",
     "allow-local-search",
     "allow-local-play",
+    "allow-local-reveal",
     "allow-lyric-offset-get",
     "allow-lyric-offset-set"
   ]

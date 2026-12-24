@@ -168,9 +168,11 @@ function ratioFromEvent(event, bar) {
   return Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
 }
 
+const removeFromQueue = (index, track) => invoke("queue_remove", { index, videoId: track.videoId }).catch(() => {});
 function queueItems() {
-  return queue.tracks.map((track, index) =>
-    h(
+  return queue.tracks.map((track, index) => {
+    const play = () => invoke("queue_play", { index, videoId: track.videoId }).catch(() => {});
+    const node = h(
       "div",
       {
         class: "q-item" + (index === queue.index ? " current" : "") + (queue.index !== null && index < queue.index ? " played" : ""),
@@ -178,8 +180,8 @@ function queueItems() {
         tabindex: "0",
         "data-index": String(index),
         title: t("Перетягни, щоб змінити порядок"),
-        onclick: () => !queueDragged && invoke("queue_play", { index, videoId: track.videoId }).catch(() => {}),
-        onkeydown: (event) => event.key === "Enter" && invoke("queue_play", { index, videoId: track.videoId }).catch(() => {}),
+        onclick: () => !queueDragged && play(),
+        onkeydown: (event) => event.key === "Enter" && play(),
       },
       h("div", { class: "q-art" }, image(track.cover, 96)),
       h("div", null, h("div", { class: "q-title", text: track.title }), h("div", { class: "q-artist", text: track.artist })),
@@ -191,13 +193,14 @@ function queueItems() {
           "aria-label": t("Прибрати з черги"),
           onclick: (event) => {
             event.stopPropagation();
-            invoke("queue_remove", { index, videoId: track.videoId }).catch(() => {});
+            removeFromQueue(index, track);
           },
         },
         icon("close"),
       ),
-    ),
-  );
+    );
+    return withMenu(node, { item: track, play, queueIndex: index, playing: index === queue.index });
+  });
 }
 
 let queueDragged = false;
@@ -240,6 +243,8 @@ function enableQueueDrag(list) {
     setTimeout(() => (queueDragged = false), 0);
     if (done.to !== null && done.to !== done.from) invoke("queue_move", { from: done.from, to: done.to });
   };
+  // Довгий дотик на телефоні відкрив меню – це вже не перетягування.
+  list.addEventListener("contextmenu", () => drag && !drag.active && (drag = null));
   list.addEventListener("pointerup", finish);
   list.addEventListener("pointercancel", finish);
 }

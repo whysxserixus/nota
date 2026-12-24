@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-local-reveal"
+description = "Enables the local_reveal command without any pre-configured scope."
+commands.allow = ["local_reveal"]
+
+[[permission]]
+identifier = "deny-local-reveal"
+description = "Denies the local_reveal command without any pre-configured scope."
+commands.deny = ["local_reveal"]

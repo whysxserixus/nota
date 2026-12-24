@@ -53,6 +53,11 @@ const ICONS = {
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   folder: '<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.700 0l3.500-3.500a4 4 0 0 0-5.700-5.700L12 6.300M14 10a4 4 0 0 0-5.700 0l-3.500 3.500a4 4 0 0 0 5.700 5.700L12 17.700"/>',
+  album: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.500"/>',
+  artist: '<circle cx="12" cy="8" r="4"/><path d="M4.500 20.500a7.500 7.500 0 0 1 15 0"/>',
+  playlist: '<path d="M5 4v16M10 4v16M15 5l4 14"/>',
+  chevron: '<path d="M9 6l6 6-6 6"/>',
 };
 const SOLID = {
   play: '<path d="M8 4.8v14.4a.6.6 0 0 0 .92.5l11.2-7.2a.6.6 0 0 0 0-1L8.920 4.300A.6.6 0 0 0 8 4.800z"/>',
@@ -441,10 +446,14 @@ function libraryButton(kind, library) {
   return button;
 }
 
+async function collectionTracks(item) {
+  const items = onSpotify() ? await spTracks(item) : (await yt("page", item.browseId, { all: item.type === "playlist" })).sections.flatMap((s) => s.items);
+  return items.filter((t) => t.type === "track" && !t.unavailable);
+}
+
 async function playCollection(item, shuffle = false) {
   try {
-    const items = onSpotify() ? await spTracks(item) : (await yt("page", item.browseId, { all: item.type === "playlist" })).sections.flatMap((s) => s.items);
-    let tracks = items.filter((t) => t.type === "track" && !t.unavailable);
+    let tracks = await collectionTracks(item);
     if (!tracks.length) return toast(t("Тут немає треків, які можна ввімкнути"));
     if (shuffle) tracks = shuffled(tracks);
     await invoke("play_tracks", { tracks, start: 0, radio: false });
