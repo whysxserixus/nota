@@ -58,7 +58,7 @@ pub fn file() -> Option<&'static Path> {
 }
 
 /// `2026-12-07 10:15:00Z` з Unix-часу (UTC), без сторонніх крейтів.
-fn stamp(unix: i64) -> String {
+pub(crate) fn stamp(unix: i64) -> String {
     let days = unix.div_euclid(86_400);
     let secs = unix.rem_euclid(86_400);
     let z = days + 719_468;

@@ -49,6 +49,11 @@ pub fn valid_video_id(id: &str) -> bool {
     id.len() <= 20 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// id треку в котромусь із каталогів.
+pub fn valid_id(id: &str) -> bool {
+    valid_video_id(id) || valid_spotify_id(id)
+}
+
 /// id Spotify – рівно 22 символи base62, тож із YouTube (11) не сплутати.
 pub fn valid_spotify_id(id: &str) -> bool {
     id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -120,7 +125,14 @@ impl Track {
 
 /// Черга належить одному сервісу (локальні файли грають разом із YouTube Music): чужі треки сюди не потрапляють.
 fn clean(tracks: Vec<Track>, service: Source) -> Vec<Track> {
-    tracks.into_iter().filter(|t| t.is_spotify() == (service == Source::Spotify)).filter_map(Track::sanitized).collect()
+    let own = |mut track: Track| {
+        // Телефон про джерело не каже, але id Spotify з іншим не сплутати.
+        if service == Source::Spotify && valid_spotify_id(&track.video_id) {
+            track.source = Source::Spotify;
+        }
+        (track.is_spotify() == (service == Source::Spotify)).then_some(track)
+    };
+    tracks.into_iter().filter_map(own).filter_map(Track::sanitized).collect()
 }
 
 /// Черга, яку замінили цілком, – для «Повернути».

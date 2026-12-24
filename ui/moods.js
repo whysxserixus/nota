@@ -1,9 +1,9 @@
 "use strict";
 
-// Плитки настроїв і жанрів YouTube Music на порожній сторінці пошуку та сторінка обраної категорії.
+// Плитки настроїв і жанрів увімкненого сервісу на порожній сторінці пошуку та сторінка обраної категорії.
 const moodGroups = new Map();
 function cachedMoods() {
-  const lang = i18n.lang;
+  const lang = `${service} ${i18n.lang}`;
   if (!moodGroups.has(lang)) {
     moodGroups.set(
       lang,
@@ -32,7 +32,7 @@ async function searchHome() {
 }
 
 VIEWS.mood = async ({ title, params }) => {
-  const { sections } = await yt("moods", params);
-  if (!sections.length) return [h("h1", { text: title }), stateBox(t("Порожньо"), t("YouTube Music не повернув рекомендацій."))];
+  const { sections } = await (onSpotify() ? sp("yt", { method: "moods", args: [params] }, HOURS) : yt("moods", params));
+  if (!sections.length) return [h("h1", { text: title }), stateBox(t("Порожньо"), onSpotify() ? t("Spotify нічого не повернув.") : t("YouTube Music не повернув рекомендацій."))];
   return [h("h1", { text: title }), ...sections.map((s) => renderSection(s, { asGrid: sections.length === 1 }))];
 };

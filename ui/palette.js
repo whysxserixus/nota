@@ -20,12 +20,12 @@
     { icon: "shuffle", title: t("Перемішати"), keys: "shuffle перемішати", run: () => control("shuffle") },
     { icon: "repeat", title: t("Повтор"), keys: "repeat повтор", run: () => control("repeat") },
     { icon: "heart", title: t("Подобається"), keys: "like подобається лайк", when: () => player.track && !isLocal(player.track), run: () => rateTrack(player.track.videoId, player.rating, player.rating === "LIKE" ? "INDIFFERENT" : "LIKE") },
-    { icon: "radio", title: t("Радіо від цього треку"), keys: "radio радіо", when: () => player.track && !onSpotify() && !isLocal(player.track), run: () => playRadio(player.track) },
+    { icon: "radio", title: t("Радіо від цього треку"), keys: "radio радіо", when: () => player.track && !isLocal(player.track), run: () => playRadio(player.track) },
     { icon: "playlistAdd", title: t("Додати в плейлист"), keys: "playlist плейлист", when: () => player.track && !isLocal(player.track), run: () => openPlaylists(player.track) },
     { icon: "home", title: t("Головна"), keys: "home головна", run: () => navigate({ name: "home" }) },
     { icon: "search", title: t("Пошук"), keys: "search пошук", run: () => navigate({ name: "search" }) },
     { icon: "library", title: t("Бібліотека"), keys: "library бібліотека", run: () => navigate({ name: "library" }) },
-    { icon: "playlistAdd", title: t("Імпорт плейлиста"), keys: "import імпорт spotify csv", when: () => !onPhone && !onSpotify(), run: () => navigate({ name: "import" }) },
+    { icon: "playlistAdd", title: t("Імпорт плейлиста"), keys: "import імпорт spotify csv", when: () => !onPhone, run: () => navigate({ name: "import" }) },
     { icon: "chart", title: t("Статистика"), keys: "stats статистика", run: () => navigate({ name: "stats" }) },
     { icon: "fullscreen", title: t("Зараз грає"), keys: "now зараз грає", when: () => player.track, run: () => (isOpen($("now")) ? closeNow() : openNow()) },
     { icon: "phone", title: t("Міні-плеєр"), keys: "mini міні", run: () => invoke("toggle_mini_player").catch(() => {}) },
@@ -91,7 +91,7 @@
     const token = (searchToken += 1);
     searchTimer = setTimeout(async () => {
       try {
-        const data = onSpotify() ? await sp("spotify_search", { query: q, kind: "track", offset: 0 }) : await yt("search", q);
+        const data = onSpotify() ? await spSearch(q, "track") : await yt("search", q);
         if (token === searchToken && isOpen(scrim)) addTracks((onSpotify() ? data.tracks.items : data.tracks) || []);
       } catch (_) {}
     }, onSpotify() ? 700 : 250);

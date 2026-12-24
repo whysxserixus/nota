@@ -1,5 +1,5 @@
 //! Таймер сну: пауза через N хвилин або в кінці треку. Перед паузою звук плавно стихає – це робить
-//! сторінка двигуна (`inject.js`: `doze`, `sleep-tail`), а час і стан тримає Rust, тож усе працює
+//! сторінка двигуна (`inject.js`: `doze`, `sleep-tail`) або плеєр Spotify (`doze`, `fade`), а час і стан тримає Rust, тож усе працює
 //! зі схованими вікнами й однаково видно з ПК і з пульта.
 
 use crate::*;
@@ -91,7 +91,7 @@ pub(crate) fn sleep_set(app: AppHandle, minutes: Option<u32>, track: Option<bool
         (timer.set(mode), fading)
     };
     if was_fading {
-        engine_cmd(&app, "doze", &Value::from(0));
+        doze(&app, 0);
     }
     push(&app);
     if let Mode::Time { until, .. } = mode {
@@ -103,14 +103,27 @@ pub(crate) fn sleep_set(app: AppHandle, minutes: Option<u32>, track: Option<bool
 
 /// Стишення в кінці треку двигун робить сам; перезавантажена сторінка про нього не знає, тож шлемо з кожним треком.
 pub(crate) fn push(app: &AppHandle) {
-    let tail = if TIMER.locked().mode == Mode::TrackEnd { FADE.as_secs() } else { 0 };
-    engine_cmd(app, "sleep-tail", &Value::from(tail));
+    engine_cmd(app, "sleep-tail", &Value::from(tail()));
+    spotify::sdk::push_fade(app);
+}
+
+/// За скільки секунд до кінця треку починати стишення; 0 – не треба.
+pub(crate) fn tail() -> u32 {
+    if TIMER.locked().mode == Mode::TrackEnd { FADE.as_secs() as u32 } else { 0 }
+}
+
+/// Стишує те, що звучить: сторінку двигуна або плеєр Spotify.
+fn doze(app: &AppHandle, ms: u64) {
+    if service::is_spotify(&app.state::<Shared>()) {
+        spotify::sdk::doze(app, ms);
+    } else {
+        engine_cmd(app, "doze", &Value::from(ms));
+    }
 }
 
 async fn run(app: AppHandle, turn: u64, until: Instant) {
     tokio::time::sleep_until((until - FADE).into()).await;
-    // Захищений звук Spotify сторінка двигуна стишити не може: він просто стає на паузу вчасно.
-    let fades = !now_playing(&app.state::<Shared>()).paused && !service::is_spotify(&app.state::<Shared>());
+    let fades = !now_playing(&app.state::<Shared>()).paused;
     {
         let mut timer = TIMER.locked();
         if timer.turn != turn {
@@ -121,7 +134,7 @@ async fn run(app: AppHandle, turn: u64, until: Instant) {
     if fades {
         // Гість повторює за хостом: поки він у кімнаті, пауза не втримається.
         listen::leave_guest(&app);
-        engine_cmd(&app, "doze", &Value::from(FADE.as_millis() as u64));
+        doze(&app, FADE.as_millis() as u64);
         // Після сну ПК `until` уже позаду, а звук усе одно має встигнути стихнути.
         tokio::time::sleep(FADE).await;
     } else {
@@ -157,7 +170,7 @@ pub(crate) fn track_ended(app: &AppHandle) -> bool {
         return false;
     }
     log::info!("таймер сну: пауза в кінці треку");
-    engine_cmd(app, "doze", &Value::from(0));
+    doze(app, 0);
     push(app);
     emit(app);
     listen::leave_guest(app);

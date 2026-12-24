@@ -13,6 +13,43 @@
   let rejected = null;
   let timer = 0;
 
+  // Гучність: власна (`gain`), стишення в кінці треку з наростанням наступного (`fade.over` секунд) і таймер сну.
+  // Два треки SDK разом не грає, тож це не кросфейд: між ними тиша.
+  const STEP = 200;
+  const fade = { gain: 1, over: 0, rise: 1, doze: null, sent: 1, at: 0, state: null, timer: 0 };
+  const clamp = (value) => Math.min(1, Math.max(0, value));
+  function level() {
+    const now = performance.now();
+    // Між треками лічильник стоїть: за час завантаження гучність не має встигнути вирости.
+    const passed = Math.min(2 * STEP, now - fade.at);
+    fade.at = now;
+    const { state } = fade;
+    let volume = 1;
+    if (state && fade.over && state.duration > fade.over * 3000) {
+      const left = (state.duration - state.position - (state.paused ? 0 : now - state.seen)) / 1000;
+      // Трек, що стих, починає наступний з тиші: `rise` лишається там, де його спинив кінець.
+      fade.rise = Math.min(clamp(left / fade.over), fade.rise + passed / (fade.over * 1000));
+      volume = fade.rise;
+    } else {
+      fade.rise = 1;
+    }
+    if (fade.doze) volume *= clamp(1 - (now - fade.doze.from) / fade.doze.ms);
+    return fade.gain * volume * volume;
+  }
+  function applyVolume() {
+    clearTimeout(fade.timer);
+    if (!player) return;
+    const volume = level();
+    if (Math.abs(volume - fade.sent) > 0.002 || (volume === 0 && fade.sent)) player.setVolume((fade.sent = volume));
+    if (fade.state && !fade.state.paused && (fade.over || fade.doze)) fade.timer = setTimeout(applyVolume, STEP);
+  }
+  function hear(state) {
+    fade.state = state && { paused: state.paused, position: state.position, duration: state.duration, seen: performance.now() };
+    // Таймер сну поставив паузу: наступне «грати» звучить на повну.
+    if (fade.doze && (!state || state.paused)) fade.doze = null;
+    applyVolume();
+  }
+
   const brief = (state) => {
     const { current_track: track, previous_tracks: previous } = state.track_window;
     return {
@@ -29,6 +66,7 @@
   // Події приходять лише на зміни, а позиція потрібна щосекунди, поки грає.
   const report = (state) => {
     clearTimeout(timer);
+    hear(state);
     if (state && !state.paused) timer = setTimeout(poll, 1000);
     return send("state", state ? brief(state) : null);
   };
@@ -43,8 +81,22 @@
   const commands = {
     play: () => player.resume(),
     pause: () => player.pause(),
-    seek: (ms) => player.seek(ms),
-    volume: (gain) => player.setVolume(gain),
+    seek: (ms) => {
+      fade.rise = 1;
+      return player.seek(ms);
+    },
+    volume: (gain) => {
+      fade.gain = gain;
+      applyVolume();
+    },
+    fade: (seconds) => {
+      fade.over = seconds;
+      applyVolume();
+    },
+    doze: (ms) => {
+      fade.doze = ms ? { from: performance.now(), ms } : null;
+      applyVolume();
+    },
     // Глушить саме цей трек: якщо вже грає інший, команда запізнилась.
     hush: async (id) => {
       const state = await player.getCurrentState();

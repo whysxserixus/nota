@@ -46,7 +46,7 @@ function hideSuggestions() {
 const historyRows = () => [...document.querySelectorAll("#search-history > *")];
 const onSearchHome = () => {
   const route = historyStack[historyIndex];
-  return Boolean(route) && !onSpotify() && route.name === "search" && !(route.query || "").trim();
+  return Boolean(route) && route.name === "search" && !(route.query || "").trim();
 };
 
 // Кожен сервіс пам'ятає свої запити.
@@ -148,10 +148,17 @@ function refreshSuggestions() {
     return;
   }
   const past = searchHistory().filter((q) => q.toLowerCase().startsWith(text.toLowerCase()) && q.toLowerCase() !== text.toLowerCase()).slice(0, 3);
-  // Підказок Spotify не віддає, а пошук на кожну літеру з'їв би квоту.
+  // Окремих підказок Spotify не має, тож це сам пошук: після паузи в наборі, а відповідь лишається для Enter.
   if (onSpotify()) {
-    suggestToken += 1;
-    return showSuggestions(past, []);
+    const token = ++suggestToken;
+    showSuggestions(past, []);
+    if (text.length < 3) return;
+    suggestTimer = setTimeout(async () => {
+      const found = await spSearch(text).catch(() => null);
+      if (!found || token !== suggestToken || document.activeElement !== searchInput) return;
+      showSuggestions(past, [], [...found.tracks.items.filter((track) => !track.unavailable).slice(0, 3), ...found.artists.items.slice(0, 1), ...found.albums.items.slice(0, 1)]);
+    }, 700);
+    return;
   }
   suggestTimer = setTimeout(async () => {
     const token = ++suggestToken;

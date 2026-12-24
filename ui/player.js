@@ -35,11 +35,11 @@ async function loadRecent() {
     return;
   }
   box.replaceChildren(
-    ...tracks.map((raw, index) => {
+    ...tracks.map((raw) => {
       const track = { ...raw, type: "track" };
       return h(
         "button",
-        { class: "side-recent-item", title: `${track.title} – ${track.artist}`, onclick: () => (onSpotify() ? playTracks(tracks, index) : playRadio(track)) },
+        { class: "side-recent-item", title: `${track.title} – ${track.artist}`, onclick: () => playRadio(track) },
         h("span", { class: "side-recent-cover" }, image(track.cover, 96)),
         h("span", { class: "side-recent-meta" }, h("span", { class: "side-recent-title", text: track.title }), h("span", { class: "side-recent-artist", text: track.artist })),
       );
@@ -116,7 +116,7 @@ function applyPlayer(next) {
     for (const button of box.querySelectorAll("[data-rate-value]")) attr(button, "aria-pressed", String(button.dataset.rateValue === next.rating));
   }
   for (const id of ["pb-playlist", "now-playlist"]) hide($(id), !online);
-  const radioOff = !online || spotify;
+  const radioOff = !online;
   if ($("side-radio").disabled !== radioOff) $("side-radio").disabled = radioOff;
 
   paintSpotifyMark(track);

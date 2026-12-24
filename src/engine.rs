@@ -66,6 +66,9 @@ fn mentions_local(value: &Value) -> bool {
 }
 
 pub(crate) async fn engine_call(app: &AppHandle, method: &str, args: Vec<Value>) -> Result<Value, String> {
+    if service::is_spotify(&app.state::<Shared>()) {
+        return spotify::catalog(app, method, &args).await;
+    }
     const METHODS: [&str; 18] = [
         "page", "search", "moods", "suggestions", "radio", "audioVersion", "library", "releases", "stats", "rating", "rate", "lyrics", "playlists", "playlistAdd", "playlistCreate", "artistReleases", "librarySave", "home",
     ];
@@ -77,9 +80,6 @@ pub(crate) async fn engine_call(app: &AppHandle, method: &str, args: Vec<Value>)
         return Err(tr("Це локальний файл – у YouTube Music його немає").into());
     }
     let shared = app.state::<Shared>();
-    if service::is_spotify(&shared) {
-        return Err(tr("Зараз увімкнено Spotify – перемкнись на YouTube Music").into());
-    }
     wake_engine(app);
 
     let mut waited = 0;

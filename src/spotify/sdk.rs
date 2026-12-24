@@ -132,6 +132,18 @@ fn cmd(app: &AppHandle, action: &str, value: impl Into<Value>) {
     }
 }
 
+/// Кросфейду з накладанням SDK не вміє: два треки Spotify водночас не звучать. Тож кінець треку стихає, а наступний
+/// наростає – гучністю плеєра (`ui/spotify-player.js`). Тим самим стишує й таймер сну в кінці треку.
+pub(crate) fn push_fade(app: &AppHandle) {
+    let seconds = app.state::<Shared>().config.locked().crossfade.max(timer::tail());
+    cmd(app, "fade", seconds);
+}
+
+/// Стишити до нуля за `ms`, як перед паузою таймера сну; 0 – повернути гучність.
+pub(crate) fn doze(app: &AppHandle, ms: u64) {
+    cmd(app, "doze", ms);
+}
+
 /// Та сама кубічна крива гучності, що й у двигуна YouTube Music.
 fn gain(volume: u32) -> f64 {
     (f64::from(volume.min(100)) / 100.0).powi(3)
@@ -242,6 +254,7 @@ async fn start_track(app: &AppHandle, id: &str, start: f64, generation: u64) -> 
             }
         }
         cmd(app, "volume", gain(shared.playback.locked().volume));
+        push_fade(app);
     }
     tokio::time::sleep(START_WAIT).await;
     if !stale() && shared.playback.locked().loading {

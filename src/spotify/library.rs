@@ -12,8 +12,10 @@ const KNOWN_LIMIT: usize = 2000;
 
 #[derive(Debug, PartialEq, Serialize)]
 pub(super) struct Written {
-    title: String,
-    count: usize,
+    #[serde(skip)]
+    pub id: String,
+    pub title: String,
+    pub count: usize,
 }
 
 fn uri(kind: &str, id: &str) -> Result<String, Fault> {
@@ -57,6 +59,53 @@ pub(super) async fn save(app: &AppHandle, kind: &str, id: &str, on: bool) -> Res
     Ok(())
 }
 
+/// «Не подобається» у Spotify нема, тож список веде сама Nota: `spotify_dislikes.json` на цьому ПК.
+pub(crate) struct Dislikes {
+    path: Option<std::path::PathBuf>,
+    ids: Mutex<std::collections::BTreeSet<String>>,
+}
+
+impl Dislikes {
+    pub(crate) fn load(path: Option<std::path::PathBuf>) -> Self {
+        let saved = path.as_deref().and_then(|path| std::fs::read_to_string(path).ok());
+        Self { ids: Mutex::new(saved.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default()), path }
+    }
+
+    pub(crate) fn contains(&self, id: &str) -> bool {
+        self.ids.locked().contains(id)
+    }
+
+    fn set(&self, id: &str, on: bool) {
+        let mut ids = self.ids.locked();
+        let changed = if on { ids.insert(id.to_string()) } else { ids.remove(id) };
+        let (true, Some(path)) = (changed, &self.path) else { return };
+        let saved = serde_json::to_string(&*ids).map_err(std::io::Error::other).and_then(|text| files::write_atomic(path, text));
+        if let Err(err) = saved {
+            log::warn!("не вдалося зберегти дизлайки Spotify: {err}");
+        }
+    }
+}
+
+pub(super) async fn rating(app: &AppHandle, id: &str) -> Result<&'static str, Fault> {
+    if app.state::<Shared>().dislikes.contains(id) {
+        return Ok("DISLIKE");
+    }
+    Ok(if saved(app, "track", id).await? { "LIKE" } else { "INDIFFERENT" })
+}
+
+/// Вподобання – це «Улюблені треки» Spotify, дизлайк – список Nota. Дизлайк прибирає трек з улюблених, якщо можна.
+pub(super) async fn rate(app: &AppHandle, id: &str, status: &str) -> Result<(), Fault> {
+    let on = status == "LIKE";
+    if on || saved(app, "track", id).await.unwrap_or(false) {
+        let done = save(app, "track", id, on).await;
+        if status != "DISLIKE" {
+            done?;
+        }
+    }
+    app.state::<Shared>().dislikes.set(id, status == "DISLIKE");
+    Ok(())
+}
+
 /// Дописує треки в плейлист; з порожнім `playlist` спершу створює приватний з назвою `title`. Якщо обірвалось
 /// посередині, `count` каже, скільки треків справді записано.
 pub(super) async fn add(app: &AppHandle, playlist: &str, title: String, ids: &[String]) -> Result<Written, Fault> {
@@ -82,7 +131,7 @@ pub(super) async fn add(app: &AppHandle, playlist: &str, title: String, ids: &[S
             }
         }
     }
-    Ok(Written { title, count })
+    Ok(Written { id, title, count })
 }
 
 /// Подробиці треку, яких нема в списках.
@@ -90,7 +139,12 @@ pub(super) async fn song(app: &AppHandle, id: &str) -> Result<Value, Fault> {
     if !valid_id(id) {
         return Err(Fault::NotFound);
     }
-    Ok(details(&request(app, Method::GET, &format!("/tracks/{id}"), &[], None).await?))
+    let mut found = details(&request(app, Method::GET, &format!("/tracks/{id}"), &[], None).await?);
+    let (handle, id) = (app.clone(), id.to_string());
+    let plays = move || handle.state::<Shared>().history.read(|plays| plays.iter().filter(|play| play.track.video_id == id).count());
+    // Скільки слухали інші, Spotify більше не каже: показуємо власні прослуховування.
+    found["own"] = tauri::async_runtime::spawn_blocking(plays).await.unwrap_or(0).into();
+    Ok(found)
 }
 
 fn details(track: &Value) -> Value {

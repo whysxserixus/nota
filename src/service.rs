@@ -44,10 +44,11 @@ fn switch(app: &AppHandle, to: Source) {
     write_session(app, true, true);
     // Усе, що старий сервіс ще вантажив, застаріло.
     shared.load_generation.fetch_add(1, Ordering::Relaxed);
+    // Гості шукали в каталозі старого сервісу.
+    remote::party_stop();
     match to {
         Source::Spotify => {
             listen::shut(app);
-            remote::party_stop();
             engine_cmd(app, "pause", &Value::from("now"));
         }
         _ => spotify::sdk::close(app),
@@ -94,4 +95,7 @@ fn switch(app: &AppHandle, to: Source) {
     resend_queue(app);
     emit_player(app);
     refresh_tray(app);
+    if to == Source::Spotify {
+        sync::pull(app);
+    }
 }

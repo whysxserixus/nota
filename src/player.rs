@@ -210,7 +210,10 @@ async fn audio_version(app: &AppHandle, video_id: &str) -> Option<Track> {
 /// Заздалегідь дізнається про наступний трек: аудіоверсію і, якщо треба минати дизлайки, оцінку.
 fn prefetch_next(app: &AppHandle) {
     let shared = app.state::<Shared>();
-    let Some(id) = shared.playback.locked().upcoming().filter(|t| !t.is_spotify()).map(|t| t.video_id.clone()) else { return };
+    if service::is_spotify(&shared) {
+        return prefetch_radio(app);
+    }
+    let Some(id) = shared.playback.locked().upcoming().map(|t| t.video_id.clone()) else { return };
     let rate = shared.config.locked().skip_disliked && shared.engine.locked().logged_in;
     if playback::is_local(&id) || (!rate && shared.audio.locked().contains_key(&id)) {
         return;
@@ -226,6 +229,20 @@ fn prefetch_next(app: &AppHandle) {
         if let Some(status) = rating_of(&handle, &playing).await {
             remember_rating(&handle.state::<Shared>(), &id, &status);
         }
+    });
+}
+
+/// Останній трек черги Spotify: радіо, яке заграє після нього, збираємо зараз – потім буде вже готове.
+fn prefetch_radio(app: &AppHandle) {
+    let shared = app.state::<Shared>();
+    let last = {
+        let pb = shared.playback.locked();
+        pb.current().filter(|_| pb.upcoming().is_none()).map(|t| t.video_id.clone())
+    };
+    let Some(id) = last.filter(|_| shared.config.locked().autoplay_radio && !spotify::silent(app)) else { return };
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = radio_tracks(&handle, id).await;
     });
 }
 
@@ -246,8 +263,11 @@ pub(crate) fn remember_rating(shared: &Shared, video_id: &str, status: &str) {
 
 /// Переводить чергу на наступний трек; автоматично – повз дизлайки, якщо так налаштовано.
 pub(crate) fn next_in_queue(shared: &Shared, auto: bool) -> bool {
-    if !auto || service::is_spotify(shared) || !shared.config.locked().skip_disliked {
+    if !auto || !shared.config.locked().skip_disliked {
         return shared.playback.locked().go_next(auto);
+    }
+    if service::is_spotify(shared) {
+        return shared.playback.locked().go_next_liked(|id| Some(shared.dislikes.contains(id)));
     }
     let disliked = shared.disliked.locked();
     shared.playback.locked().go_next_liked(|id| disliked.get(id).copied())
@@ -469,7 +489,7 @@ fn fetch_rating(app: &AppHandle, video_id: String) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let status = if spotify {
-            spotify::spotify_saved(handle.clone(), "track".into(), video_id.clone()).await.ok().map(|on| if on { "LIKE" } else { "INDIFFERENT" }.to_string())
+            spotify::rating(&handle, &video_id).await
         } else {
             rating_of(&handle, &video_id).await
         };
@@ -503,8 +523,7 @@ fn skip_current(app: &AppHandle, status: &str) -> bool {
 pub(crate) fn advance(app: &AppHandle, auto: bool) {
     let shared = app.state::<Shared>();
     let (moved, last_id) = {
-        // Радіо будує YouTube Music зі свого треку: після Spotify черга просто закінчується.
-        let last = shared.playback.locked().current().filter(|t| !t.is_spotify()).map(|t| t.video_id.clone()).unwrap_or_default();
+        let last = shared.playback.locked().current().map(|t| t.video_id.clone()).unwrap_or_default();
         (next_in_queue(&shared, auto), last)
     };
     if moved {
@@ -545,8 +564,12 @@ pub(crate) fn advance(app: &AppHandle, auto: bool) {
     });
 }
 
-/// Мікс YouTube Music від треку (без нещодавно чутого, якщо лишається з чого вибрати).
+/// Радіо від треку засобами ввімкненого сервісу (без нещодавно чутого, якщо лишається з чого вибрати).
 pub(crate) async fn radio_tracks(app: &AppHandle, seed: String) -> Vec<Track> {
+    // Без Premium черга не зіграє, а радіо коштує запитів із невеликої квоти.
+    if service::is_spotify(&app.state::<Shared>()) && spotify::silent(app) {
+        return Vec::new();
+    }
     let tracks: Vec<Track> = engine_call(app, "radio", vec![Value::from(seed)])
         .await
         .ok()

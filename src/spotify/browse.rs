@@ -49,17 +49,30 @@ pub(super) struct Page {
     header: Option<Card>,
     /// Власний плейлист: прибрати його з бібліотеки означало б видалити.
     own: bool,
-    items: Vec<Item>,
+    pub items: Vec<Item>,
     /// З якого місця просити далі (число або курсор); порожній – це кінець.
     next: Option<Value>,
 }
 
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub(super) struct Found {
-    tracks: Page,
-    artists: Page,
-    albums: Page,
-    playlists: Page,
+    pub tracks: Page,
+    pub artists: Page,
+    pub albums: Page,
+    pub playlists: Page,
+}
+
+impl Page {
+    /// Лише треки, які можна ввімкнути.
+    pub(super) fn playable(self) -> Vec<Track> {
+        self.items.into_iter().filter_map(|item| match item { Item::Track(t) if !t.unavailable => Some(t.track), _ => None }).collect()
+    }
+}
+
+impl Card {
+    pub(super) fn id(&self) -> &str {
+        &self.browse_id
+    }
 }
 
 fn names(artists: &Value) -> Vec<String> {
@@ -190,6 +203,34 @@ pub(super) async fn home(app: &AppHandle, shelf: &str) -> Result<Page, Fault> {
     Ok(page)
 }
 
+/// Найчастіше слухані за `short_term` (місяць), `medium_term` (пів року) або `long_term`.
+pub(super) async fn top(app: &AppHandle, range: &str) -> Result<Vec<Track>, Fault> {
+    let mut args = window(LIBRARY_LIMIT, 0);
+    args.push(("time_range", range.to_string()));
+    Ok(page(&get(app, "/me/top/tracks", &args).await?, |v| track(v, None)).playable())
+}
+
+pub(super) async fn one(app: &AppHandle, id: &str) -> Result<Track, Fault> {
+    if !valid_id(id) {
+        return Err(Fault::NotFound);
+    }
+    match track(&get(app, &format!("/tracks/{id}"), &[]).await?, None) {
+        Some(Item::Track(item)) => Ok(item.track),
+        _ => Err(Fault::NotFound),
+    }
+}
+
+/// Останні власні альбоми й сингли артиста з датами виходу.
+pub(super) async fn albums_of(app: &AppHandle, id: &str, limit: u32) -> Result<Vec<(String, Card)>, Fault> {
+    if !valid_id(id) {
+        return Err(Fault::NotFound);
+    }
+    let mut args = window(limit, 0);
+    args.push(("include_groups", "album,single".into()));
+    let value = get(app, &format!("/artists/{id}/albums"), &args).await?;
+    Ok(list(&value["items"]).iter().filter_map(|album| Some((text(&album["release_date"]), album_card(album)?))).collect())
+}
+
 /// `kind` – лише один тип (кнопка «Показати ще»), інакше все разом.
 pub(super) async fn search(app: &AppHandle, query: &str, kind: Option<&str>, offset: u32) -> Result<Found, Fault> {
     let kind = match kind {
@@ -197,9 +238,14 @@ pub(super) async fn search(app: &AppHandle, query: &str, kind: Option<&str>, off
         Some(kind @ ("track" | "artist" | "album" | "playlist")) => kind,
         Some(_) => return Err(Fault::Refused),
     };
+    search_types(app, query, kind, offset).await
+}
+
+/// `types` – через кому, як їх називає Spotify.
+pub(super) async fn search_types(app: &AppHandle, query: &str, types: &str, offset: u32) -> Result<Found, Fault> {
     let mut args = window(SMALL_LIMIT, offset.min(SEARCH_END - SMALL_LIMIT));
     args.push(("q", query.chars().take(250).collect()));
-    args.push(("type", kind.to_string()));
+    args.push(("type", types.to_string()));
     Ok(found(&get(app, "/search", &args).await?))
 }
 

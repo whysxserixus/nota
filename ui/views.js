@@ -87,7 +87,8 @@ async function render(route, saved) {
 
 const refresh = () => historyStack[historyIndex] && render(historyStack[historyIndex]);
 
-const PERSONAL_SEEDS = 3;
+// У Spotify кожне радіо коштує кілька запитів, а квота невелика.
+const personalSeeds = () => (onSpotify() ? 1 : 3);
 async function personalRadios() {
   let recent;
   try {
@@ -95,7 +96,7 @@ async function personalRadios() {
   } catch (_) {
     return [];
   }
-  const seeds = arranged(recent.filter((track) => !isLocal(track))).slice(0, PERSONAL_SEEDS);
+  const seeds = arranged(recent.filter((track) => !isLocal(track))).slice(0, personalSeeds());
   const radios = await Promise.all(
     seeds.map(async (seed) => {
       try {
@@ -139,7 +140,7 @@ async function quickPicks(siteTracks, radios) {
 }
 
 async function fanReleases() {
-  const KEY = "fanReleases";
+  const KEY = onSpotify() ? "fanReleasesSpotify" : "fanReleases";
   let items;
   try {
     const cached = JSON.parse(localStorage.getItem(KEY) || "null");
@@ -148,7 +149,8 @@ async function fanReleases() {
   if (!items) {
     try {
       const stats = await ask("listening_stats", { days: 30, offsetMinutes: new Date().getTimezoneOffset() });
-      const ids = stats.topArtists.map((a) => a.id).filter(Boolean).slice(0, 8);
+      let ids = stats.topArtists.map((a) => a.id).filter(Boolean).slice(0, 8);
+      if (onSpotify() && ids.length < 4) ids = [...new Set([...ids, ...(await spShelf("artists")).items.map((a) => a.browseId)])].slice(0, 8);
       if (!ids.length) return null;
       items = await yt("artistReleases", ids);
       localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), items }));
@@ -167,6 +169,9 @@ async function mixShelf() {
   } catch (_) {
     return null;
   }
+  // Історія в Nota ще коротка – Spotify сам знає, що слухали цього місяця й раніше.
+  if (onSpotify() && seeds.favorites.length < 5) seeds = await sp("yt", { method: "mixSeeds", args: [] }, HOURS).catch(() => seeds);
+  const few = onSpotify();
   const favorites = seeds.favorites;
   if (favorites.length < 5) return null;
   const known = new Set(seeds.known);
@@ -187,20 +192,21 @@ async function mixShelf() {
       title: t("Мікс дня"),
       sub: t("Улюблене впереміш зі схожим"),
       covers: favorites.slice(0, 4),
-      build: async () => unique(shuffled([...shuffled(favorites).slice(0, 15), ...(await radioOf(favorites, 2)).slice(0, 40)])).slice(0, 40),
+      build: async () => unique(shuffled([...shuffled(favorites).slice(0, 15), ...(await radioOf(favorites, few ? 1 : 2)).slice(0, 40)])).slice(0, 40),
     },
     {
       title: t("Відкриття"),
       sub: t("Нове, схоже на те, що ти слухаєш"),
       covers: favorites.slice(4, 8),
-      build: async () => shuffled(unique((await radioOf(favorites, 4)).filter((t) => !known.has(t.videoId)))).slice(0, 40),
+      build: async () => shuffled(unique((await radioOf(favorites, few ? 2 : 4)).filter((t) => !known.has(t.videoId)))).slice(0, 40),
     },
   ];
   if (seeds.forgotten.length >= 5) {
     mixes.push({ title: t("Давно не слухав"), sub: t("Колись крутив часто, а тепер забув"), covers: seeds.forgotten.slice(0, 4), build: async () => shuffled(seeds.forgotten) });
   }
   // Збираємо мікси у фоні одразу після рендеру головної – клік по картці стає миттєвим (радіо-кеш не дублює двигун).
-  setTimeout(() => {
+  // Квота Spotify невелика, тож там мікс збирається, лише коли його відкрили.
+  if (!few) setTimeout(() => {
     for (const mix of mixes) {
       if (!mix.pending) mix.pending = mix.build().catch(() => []);
     }

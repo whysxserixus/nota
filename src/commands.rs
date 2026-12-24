@@ -86,6 +86,7 @@ pub(crate) fn crossfade_set(app: AppHandle, shared: State<'_, Shared>, seconds: 
         config::save(&app, &cfg);
     }
     engine_cmd(&app, "crossfade", &Value::from(seconds));
+    spotify::sdk::push_fade(&app);
     Ok(())
 }
 
@@ -109,14 +110,13 @@ pub(crate) fn normalize_set(app: AppHandle, shared: State<'_, Shared>, on: bool)
     engine_cmd(&app, "normalize", &Value::from(on));
 }
 
-/// `radio`: грає лише `tracks[start]`, а далі – мікс YouTube Music від нього (як клік по пісні
+/// `radio`: грає лише `tracks[start]`, а далі – радіо від нього (як клік по пісні
 /// в пошуку чи на головній YTM). Інакше – весь перелік по черзі (альбом, плейлист…).
 #[tauri::command]
 pub(crate) fn play_tracks(app: AppHandle, shared: State<'_, Shared>, tracks: Vec<Track>, start: usize, radio: bool) {
     let before = undo_place(&app);
     listen::leave_guest(&app);
-    // Радіо буває лише від треку YouTube Music.
-    if !radio || tracks.get(start).is_some_and(Track::is_spotify) {
+    if !radio {
         if shared.playback.locked().replace(tracks, start) {
             offer_undo(&shared, before);
             load_current(&app);
@@ -188,7 +188,9 @@ pub(crate) fn party_state(app: &AppHandle) -> Value {
 
 pub(crate) fn party_add(app: &AppHandle, track: Value) -> Result<(), String> {
     let track: Track = serde_json::from_value(track).map_err(|_| tr("не той трек").to_string())?;
-    if !playback::valid_video_id(&track.video_id) || track.video_id.is_empty() || playback::is_local(&track.video_id) {
+    let spotify = service::is_spotify(&app.state::<Shared>());
+    let known = if spotify { playback::valid_spotify_id(&track.video_id) } else { playback::valid_video_id(&track.video_id) && !track.video_id.is_empty() && !playback::is_local(&track.video_id) };
+    if !known {
         return Err(tr("не той трек").into());
     }
     let title = format!("{} – {}", track.title, track.artist);
@@ -200,8 +202,10 @@ pub(crate) fn party_add(app: &AppHandle, track: Value) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) fn party_start(shared: State<'_, Shared>) -> Result<RemoteInfo, String> {
-    service::youtube_only(&shared)?;
+pub(crate) fn party_start(app: AppHandle, shared: State<'_, Shared>) -> Result<RemoteInfo, String> {
+    if service::is_spotify(&shared) && spotify::silent(&app) {
+        return Err(tr("Без Spotify Premium слухати в Nota не можна").into());
+    }
     let port = shared.config.locked().remote_port;
     if port == 0 {
         return Err(tr("Сервер пульта вимкнено (remote_port = 0 у config.json)").into());
@@ -579,8 +583,7 @@ pub(crate) async fn rate(app: AppHandle, video_id: String, status: String) -> Re
     if !known {
         return Err(tr("невідомий трек").into());
     }
-    // Дизлайків у Spotify нема.
-    if !matches!(status.as_str(), "LIKE" | "INDIFFERENT") && (spotify || status != "DISLIKE") {
+    if !matches!(status.as_str(), "LIKE" | "DISLIKE" | "INDIFFERENT") {
         return Err(tr("невідома оцінка").into());
     }
     let previous = {
@@ -592,7 +595,7 @@ pub(crate) async fn rate(app: AppHandle, video_id: String, status: String) -> Re
     emit_player(&app);
     let id = video_id.clone();
     let result = if spotify {
-        spotify::save(&app, "track", &video_id, status == "LIKE").await
+        spotify::rate(&app, &video_id, &status).await
     } else {
         engine_call(&app, "rate", vec![Value::from(video_id), Value::from(status)]).await.map(|_| ())
     };

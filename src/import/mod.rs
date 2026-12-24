@@ -1,4 +1,4 @@
-//! Імпорт плейлиста в YouTube Music: джерело (власний плейлист Spotify або CSV) → пошук кожної пісні через двигун
+//! Імпорт плейлиста в увімкнений сервіс: джерело (власний плейлист Spotify або CSV) → пошук кожної пісні через двигун
 //! → перевірка людиною → новий приватний плейлист. До підтвердження в акаунт нічого не пишемо: це робить лише
 //! `import_write`. Самі списки живуть тільки в пам'яті, поки триває імпорт.
 
@@ -7,7 +7,7 @@ mod matching;
 
 use crate::*;
 use futures_util::StreamExt as _;
-pub(crate) use matching::{neutral_aside, title_versions};
+pub(crate) use matching::{neutral_aside, song_key, title_versions};
 use matching::Verdict;
 use std::future::Future;
 
@@ -82,7 +82,7 @@ impl Import {
     }
 }
 
-/// Двигун YouTube Music; у тестах – підроблений.
+/// Каталог увімкненого сервісу (`engine_call`); у тестах – підроблений.
 trait Engine: Sync {
     fn call(&self, method: &'static str, args: Vec<Value>) -> impl Future<Output = Result<Value, String>> + Send;
 }
@@ -147,7 +147,7 @@ async fn find(engine: &impl Engine, pace: &Pace, waits: &[Duration], live: &(imp
         let tracks = found["tracks"].as_array().cloned().unwrap_or_default();
         for track in tracks.into_iter().take(20).filter(|t| !t["unavailable"].as_bool().unwrap_or(false)) {
             let Ok(track) = serde_json::from_value::<Track>(track) else { continue };
-            if track.video_id.is_empty() || !playback::valid_video_id(&track.video_id) || options.iter().any(|o| o.track.video_id == track.video_id) {
+            if track.video_id.is_empty() || !playback::valid_id(&track.video_id) || options.iter().any(|o| o.track.video_id == track.video_id) {
                 continue;
             }
             options.push(Choice { score: matching::score(song, &track), track });
@@ -242,7 +242,11 @@ async fn create(
     *attempt.locked() = Some(before.clone());
     let made = ask(engine, pace, &[], live, "playlistCreate", vec![Value::from(title), serde_json::json!(first)]).await;
     let id = match made {
-        Ok(made) => made["playlistId"].as_str().unwrap_or_default().to_string(),
+        Ok(made) => {
+            attempt.locked().take();
+            let ready = made["count"].as_u64().map_or(first.len(), |count| first.len().min(count as usize));
+            return Ok((made["playlistId"].as_str().unwrap_or_default().to_string(), ready));
+        }
         Err(error) if error.is_empty() => {
             attempt.locked().take();
             return Err(error);
@@ -386,7 +390,7 @@ pub(crate) async fn import_write(app: AppHandle, title: String, playlist: Option
 /// Дві пісні з джерела могли вказати на той самий трек; порядок зберігаємо.
 fn unique(ids: Vec<String>) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
-    ids.into_iter().filter(|id| !id.is_empty() && playback::valid_video_id(id) && seen.insert(id.clone())).take(SONGS_LIMIT).collect()
+    ids.into_iter().filter(|id| !id.is_empty() && playback::valid_id(id) && seen.insert(id.clone())).take(SONGS_LIMIT).collect()
 }
 
 #[tauri::command]

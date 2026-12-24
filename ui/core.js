@@ -175,7 +175,7 @@ async function ask(command, args) {
   pageData.set(key, data);
   return data;
 }
-const PAGE_METHODS = new Set(["home", "releases", "artistReleases", "radio", "search", "moods", "library", "page", "stats"]);
+const PAGE_METHODS = new Set(["home", "releases", "artistReleases", "artistTracks", "mixSeeds", "radio", "search", "moods", "library", "page", "stats"]);
 const yt = (method, ...args) => (PAGE_METHODS.has(method) ? ask : invoke)("yt", { method, args });
 
 let player = { track: null, paused: true, position: 0, duration: 0, status: "idle", volume: 100, repeat: "off" };
@@ -202,7 +202,7 @@ const playTracks = (tracks, start = 0, { radio = false } = {}) => {
   const index = Math.max(0, playable.indexOf(wanted));
   return invoke("play_tracks", { tracks: playable, start: index, radio }).catch(() => {});
 };
-const playRadio = (track) => playTracks([track], 0, { radio: !onSpotify() });
+const playRadio = (track) => playTracks([track], 0, { radio: true });
 const control = (action, value) => invoke("control", { action, value: value ?? null }).catch(() => {});
 const addToQueue = (tracks, next) =>
   invoke("queue_add", { tracks, next })
@@ -247,11 +247,14 @@ function paintRate(box, status) {
 }
 
 async function rateTrack(videoId, current, wanted) {
-  if (needsSpotifyEdit()) return current;
+  // Дизлайк у Spotify веде сама Nota, дозволу на нього не треба.
+  if (wanted === "LIKE" && needsSpotifyEdit()) return current;
   const status = current === wanted ? "INDIFFERENT" : wanted;
   try {
     await invoke("rate", { videoId, status });
+    if (onSpotify()) spChanged();
     if (status === "LIKE") toast(t("Додано в «Улюблені треки»"));
+    else if (status === "DISLIKE" && onSpotify()) toast(t("Дизлайк запам'ятала Nota: у самому Spotify його нема"));
     return status;
   } catch (error) {
     toast(String(error));
@@ -282,10 +285,9 @@ function rateBox(track) {
       ),
     ),
   );
-  const rating = onSpotify() ? invoke("spotify_saved", { kind: "track", id: track.videoId }).then((on) => (on ? "LIKE" : "")) : yt("rating", track.videoId).then((data) => data.status);
-  rating
-    .then((now) => {
-      status = now;
+  yt("rating", track.videoId)
+    .then((data) => {
+      status = data.status;
       paintRate(box, status);
     })
     .catch(() => {});
@@ -398,7 +400,7 @@ async function openPlaylists(track) {
     if (token !== playlistToken) return;
     list.replaceChildren(
       playlistOption({ iconName: "plus", title: t("Новий плейлист"), sub: t("Приватний, з цим треком"), onclick: (event) => newPlaylistForm(track, event.currentTarget) }),
-      onSpotify() ? "" : playlistOption({ iconName: "radio", title: t("Радіо як плейлист"), sub: t("40 схожих треків у новий приватний плейлист"), onclick: () => saveRadioPlaylist(track) }),
+      playlistOption({ iconName: "radio", title: t("Радіо як плейлист"), sub: t("40 схожих треків у новий приватний плейлист"), onclick: () => saveRadioPlaylist(track) }),
       ...items.map((p) =>
         playlistOption({ cover: p.cover, title: p.title, sub: p.contains ? t("Уже є тут") : p.subtitle, done: p.contains, onclick: () => saveToPlaylist(track, p.playlistId, p.title) }),
       ),

@@ -26,8 +26,15 @@ const FINAL_TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Clone, Default, PartialEq)]
 struct Mark {
     video_id: String,
+    cover: String,
     paused: bool,
     offset_ms: i64,
+}
+
+impl Mark {
+    fn of(snap: &Snap) -> Self {
+        Self { video_id: snap.video_id.clone(), cover: snap.cover.clone(), paused: snap.paused, offset_ms: snap.offset_ms }
+    }
 }
 
 #[derive(Default)]
@@ -92,25 +99,47 @@ fn device_name() -> String {
     raw.chars().take(32).collect()
 }
 
-/// Ключ, relay і ім'я пристрою, якщо синхронізацію ввімкнено.
+/// Ключ і relay, якщо синхронізацію ввімкнено.
 fn creds(shared: &Shared) -> Option<(String, String)> {
     let cfg = shared.config.locked();
-    (!cfg.sync_key.is_empty()).then(|| (cfg.sync_key.clone(), relay_url(&cfg.listen_relay)))
+    (!cfg.sync_key.is_empty()).then(|| (slot(&cfg.sync_key, cfg.service), relay_url(&cfg.listen_relay)))
+}
+
+/// У relay на ключ припадає один стан, а в кожного сервісу він свій: Spotify має ключ, виведений з основного.
+/// Телефон і старіші Nota про нього не знають, тож трек Spotify за трек YouTube не приймуть.
+fn slot(key: &str, service: Source) -> String {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use sha2::Digest;
+    if service == Source::Spotify { URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(format!("spotify:{key}"))) } else { key.to_string() }
+}
+
+/// Що стоїть у `videoId` стану Spotify: сам id – в адресі обкладинки, після `#`.
+const SPOTIFY: &str = "spotify";
+
+fn spotify_id(cover: &str) -> Option<(&str, &str)> {
+    cover.rsplit_once('#').filter(|(_, id)| playback::valid_spotify_id(id))
 }
 
 /// Що публікувати з поточного стану; `None` – немає треку.
 fn snap(np: &NowPlaying) -> Option<Snap> {
     let track = np.track.as_ref()?;
-    // Інші пристрої вміють продовжити лише трек YouTube Music.
-    if track.source != Source::Youtube || !playback::valid_video_id(&track.video_id) {
+    if track.is_local() {
         return None;
     }
+    let cover = if track.cover.starts_with("https://") { track.cover.as_str() } else { "" };
+    // Relay не приймає id довших за 20 символів, тож трек Spotify (22) їде в адресі обкладинки. Його стан лежить
+    // окремо (`slot`), і читає його лише Nota в режимі Spotify.
+    let (video_id, cover) = if track.is_spotify() {
+        (SPOTIFY.to_string(), format!("{}#{}", if cover.is_empty() { "https://open.spotify.com/" } else { cover }, track.video_id))
+    } else {
+        (track.video_id.clone(), cover.to_string())
+    };
     let ms = |s: f64| if s.is_finite() && s > 0.0 { (s * 1000.0).round() as i64 } else { 0 };
     Some(Snap {
-        video_id: track.video_id.clone(),
+        video_id,
         title: track.title.clone(),
         artist: track.artist.clone(),
-        cover: if track.cover.starts_with("https://") { track.cover.clone() } else { String::new() },
+        cover,
         position_ms: ms(np.position),
         duration_ms: ms(if np.duration > 0.0 { np.duration } else { track.duration }),
         paused: np.paused,
@@ -156,7 +185,7 @@ pub(crate) fn start(app: &AppHandle) {
             let Some(state) = snap(&np) else { continue };
             let device = device_name();
             put(&shared.http, &relay, &key, &device, &state).await;
-            *app.state::<Sync>().last.locked() = Mark { video_id: state.video_id, paused: state.paused, offset_ms: state.offset_ms };
+            *app.state::<Sync>().last.locked() = Mark::of(&state);
         }
     });
 }
@@ -167,7 +196,7 @@ pub(crate) fn on_player(app: &AppHandle, np: &NowPlaying) {
     let shared = app.state::<Shared>();
     let Some((key, relay)) = creds(&shared) else { return };
     let Some(state) = snap(np) else { return };
-    let mark = Mark { video_id: state.video_id.clone(), paused: state.paused, offset_ms: state.offset_ms };
+    let mark = Mark::of(&state);
     let sync = app.state::<Sync>();
     {
         let mut last = sync.last.locked();
@@ -210,9 +239,9 @@ pub(crate) fn push_final(app: &AppHandle) {
     }
 }
 
-/// Час останньої локальної активності плеєра – за `position.json` (пишеться часто під час гри).
-fn local_mtime_ms(session: &std::path::Path) -> i64 {
-    std::fs::metadata(session.with_file_name("position.json"))
+/// Час останньої локальної активності плеєра – за `position.json` свого сервісу (пишеться часто під час гри).
+fn local_mtime_ms(session: &std::path::Path, service: Source) -> i64 {
+    std::fs::metadata(session::spot_path(&session::path(session, service)))
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -226,15 +255,15 @@ pub(crate) fn pull(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let shared = app.state::<Shared>();
-        let (key, relay, resume_mode, session) = {
+        let (key, relay, resume_mode, session, service) = {
             let cfg = shared.config.locked();
             if cfg.sync_key.is_empty() || cfg.resume == "off" {
                 return;
             }
-            (cfg.sync_key.clone(), relay_url(&cfg.listen_relay), cfg.resume.clone(), shared.session.clone())
+            (slot(&cfg.sync_key, cfg.service), relay_url(&cfg.listen_relay), cfg.resume.clone(), shared.session.clone(), cfg.service)
         };
         let device = device_name();
-        let local_ms = session.as_deref().map(local_mtime_ms).unwrap_or(0);
+        let local_ms = session.as_deref().map(|session| local_mtime_ms(session, service)).unwrap_or(0);
         let fetched = shared
             .http
             .get(format!("{relay}/sync"))
@@ -251,8 +280,12 @@ pub(crate) fn pull(app: &AppHandle) {
                 return;
             }
         };
-        let Ok(remote) = response.json::<Remote>().await else { return };
-        if !playback::valid_video_id(&remote.video_id) || remote.video_id.is_empty() {
+        let Ok(mut remote) = response.json::<Remote>().await else { return };
+        let spotify = service == Source::Spotify;
+        if spotify {
+            let Some((cover, id)) = spotify_id(&remote.cover).map(|(cover, id)| (cover.to_string(), id.to_string())) else { return };
+            (remote.cover, remote.video_id) = (if cover == "https://open.spotify.com/" { String::new() } else { cover }, id);
+        } else if !playback::valid_video_id(&remote.video_id) || remote.video_id.is_empty() {
             return;
         }
         // Власне відлуння або локально вже є свіжіше – нічого не підхоплюємо.
@@ -266,6 +299,7 @@ pub(crate) fn pull(app: &AppHandle) {
         let title = if remote.title.trim().is_empty() { remote.video_id.clone() } else { remote.title.clone() };
         let position = if remote.position_ms.is_finite() && remote.position_ms > 0.0 { remote.position_ms / 1000.0 } else { 0.0 };
         let track = Track {
+            source: service,
             video_id: remote.video_id.clone(),
             title,
             artist: remote.artist.clone(),
@@ -273,6 +307,8 @@ pub(crate) fn pull(app: &AppHandle) {
             duration: if remote.duration_ms.is_finite() && remote.duration_ms > 0.0 { remote.duration_ms / 1000.0 } else { 0.0 },
             ..Default::default()
         };
+        // Альбом і виконавців поодинці стан не несе, а текст, радіо й сторінка пісні їх потребують.
+        let track = if spotify { spotify::track(&app, &track.video_id).await.unwrap_or(track) } else { track };
         {
             let mut pb = shared.playback.locked();
             // Користувач уже щось запустив (або локальний resume встиг спрацювати) – не перебиваємо.
@@ -289,6 +325,10 @@ pub(crate) fn pull(app: &AppHandle) {
         log::info!("синхронізація: підхопив трек з пристрою «{}» на позиції {:.0} с", remote.device, position);
         resend_queue(&app);
         emit_player(&app);
+        if spotify {
+            // Двигун YouTube Music підхоплює `Resume` сам, а Spotify чекати нема кого.
+            resume_session(&app, false);
+        }
     });
 }
 
@@ -327,4 +367,23 @@ pub(crate) fn sync_generate(app: AppHandle, shared: State<'_, Shared>) -> String
     }
     *app.state::<Sync>().last.locked() = Mark::default();
     key
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spotify_state_has_its_own_slot_and_fits_the_relay() {
+        let key = "0123456789abcdef0123456789abcdef";
+        assert_eq!(slot(key, Source::Youtube), key);
+        let own = slot(key, Source::Spotify);
+        assert!(own != key && valid_key(&own));
+        let track = Track { source: Source::Spotify, video_id: "4iV5W9uYEdYUVa79Axb7Rh".into(), title: "x".into(), ..Default::default() };
+        let snap = snap(&NowPlaying { track: Some(track), ..Default::default() }).unwrap();
+        // Relay приймає id до 20 символів.
+        assert!(snap.video_id.len() <= 20 && snap.cover.starts_with("https://"));
+        assert_eq!(spotify_id(&snap.cover), Some(("https://open.spotify.com/", "4iV5W9uYEdYUVa79Axb7Rh")));
+        assert_eq!(spotify_id("https://i.ytimg.com/a.jpg#x"), None);
+    }
 }

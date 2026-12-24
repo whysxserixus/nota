@@ -52,9 +52,9 @@
         <div class="side-quick" aria-label="Швидкі переходи" data-i18n-aria-label>
           <button class="side-link side-quick-item" data-quick="songs" title="Улюблені треки" data-i18n-title><span data-icon="heart"></span><span data-i18n>Улюблені треки</span></button>
           <button class="side-link side-quick-item" data-quick="history" title="Історія прослуховувань" data-i18n-title><span data-icon="history"></span><span data-i18n>Історія</span></button>
-          <button class="side-link side-quick-item yt-only" data-quick="releases" title="Нові релізи" data-i18n-title><span data-icon="sparkle"></span><span data-i18n>Нові релізи</span></button>
+          <button class="side-link side-quick-item" data-quick="releases" title="Нові релізи" data-i18n-title><span data-icon="sparkle"></span><span data-i18n>Нові релізи</span></button>
           <button class="side-link side-quick-item yt-only" data-quick="local" title="Локальні файли" data-i18n-title hidden><span data-icon="folder"></span><span data-i18n>Локальні файли</span></button>
-          <button class="side-link side-quick-item yt-only" id="side-radio" data-quick="radio" title="Радіо від цього треку" data-i18n-title disabled><span data-icon="radio"></span><span data-i18n>Радіо від цього треку</span></button>
+          <button class="side-link side-quick-item" id="side-radio" data-quick="radio" title="Радіо від цього треку" data-i18n-title disabled><span data-icon="radio"></span><span data-i18n>Радіо від цього треку</span></button>
         </div>
         <div class="side-title" data-i18n>Нещодавно слухали</div>
         <div id="side-recent" class="side-recent"></div>
@@ -74,7 +74,7 @@
           </form>
           <button id="private-open" class="icon-btn remote-open" title="Приватний режим" aria-label="Приватний режим" data-i18n-aria-label aria-pressed="false"><span data-icon="private"></span></button>
           <button id="listen-open" class="icon-btn remote-open yt-only" title="Слухати разом" aria-label="Слухати разом" aria-pressed="false"><span data-icon="listen"></span></button>
-          <button id="party-open" class="icon-btn remote-open yt-only" title="Режим вечірки" aria-label="Режим вечірки" data-i18n-title data-i18n-aria-label><span data-icon="party"></span></button>
+          <button id="party-open" class="icon-btn remote-open" title="Режим вечірки" aria-label="Режим вечірки" data-i18n-title data-i18n-aria-label><span data-icon="party"></span></button>
           <button id="remote-open" class="icon-btn remote-open" title="Пульт з телефона" aria-label="Пульт з телефона" data-i18n-title data-i18n-aria-label><span data-icon="phone"></span></button>
           <button id="settings-open" class="icon-btn settings-open" title="Налаштування" aria-label="Налаштування" data-i18n-title data-i18n-aria-label><span data-icon="settings"></span></button>
         </header>
@@ -269,7 +269,7 @@
           <div class="service-switch" role="radiogroup" aria-label="Сервіс" data-i18n-aria-label data-service-switch></div>
         </div>
         <div id="spotify-account" class="spotify-account sp-only"></div>
-        <p class="sp-only sp-note" data-i18n>Звук Spotify захищений, тож еквалайзер, ефекти, вирівнювання гучності, спектр і плавний перехід на нього не діють.</p>
+        <p class="sp-only sp-note" data-i18n>Звук Spotify захищений, тож еквалайзера, ефектів, вирівнювання гучності й спектра для нього нема.</p>
         <label class="switch-row">
           <span><span data-i18n>Запускати разом з Windows</span><small data-i18n>Nota стартує згорнутою в трей</small></span>
           <input id="autostart" class="switch" type="checkbox" role="switch" />
@@ -318,11 +318,11 @@
           <span><span data-i18n>Звуковий ефект</span><small data-i18n>Накладається поверх еквалайзера</small></span>
           <div id="effect-choice"></div>
         </div>
-        <div class="setting-choice yt-only">
-          <span><span data-i18n>Плавний перехід між треками</span><small data-i18n>Кінець треку стихає, наступний наростає – без різких стиків</small></span>
+        <div class="setting-choice">
+          <span><span data-i18n>Плавний перехід між треками</span><small data-i18n>Кінець треку стихає, наступний наростає – без різких стиків</small><small class="sp-only" data-i18n>У Spotify без накладання: два його треки не можуть звучати водночас</small></span>
           <div id="crossfade-choice"></div>
         </div>
-        <label class="switch-row yt-only">
+        <label class="switch-row">
           <span><span data-i18n>Пропускати треки з дизлайком</span><small data-i18n>Коли трек вмикається сам. Те, що ти вибрав, грає завжди</small></span>
           <input id="skip-disliked" class="switch" type="checkbox" role="switch" />
         </label>

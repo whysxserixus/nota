@@ -32,6 +32,7 @@ function applyService(next, { start = false } = {}) {
   for (const dialog of ["listen-dialog", "party-dialog", "playlist-dialog"]) hideAnimated($(dialog));
   loggedIn = null;
   $("account").replaceChildren();
+  $("party-open").setAttribute("aria-pressed", "false");
   $("offline").hidden = true;
   if (privacyState) renderPrivacy(privacyState);
   loadRecent();
@@ -71,12 +72,13 @@ paintServiceSwitch();
 // Сторінки Spotify
 
 const SP_CACHE_MS = 5 * 60 * 1000;
+const HOURS = 6 * 3600 * 1000;
 const spCache = new Map();
 // Квота Spotify невелика: те саме за кілька хвилин удруге не питаємо.
-async function sp(command, args) {
+async function sp(command, args, keep = SP_CACHE_MS) {
   const key = pageKey(command, args);
   const hit = spCache.get(key);
-  if (hit && Date.now() - hit.at < SP_CACHE_MS) {
+  if (hit && Date.now() - hit.at < keep) {
     pageData.set(key, hit.data);
     return hit.data;
   }
@@ -85,6 +87,14 @@ async function sp(command, args) {
   spCache.set(key, { at: Date.now(), data });
   return data;
 }
+// Бібліотека змінилась: забуваємо її сторінки, а пошук, топи й добірки (або з `all` – лише пошук) ще згодяться.
+function spChanged(all = false) {
+  const kept = all ? /^\["spotify_search"/ : /^\["(spotify_search|yt)"|"shelf":"(tracks|artists)"/;
+  for (const key of [...spCache.keys()]) if (!kept.test(key)) spCache.delete(key);
+}
+// Топи міняються раз на добу, решта полиць – від дій користувача.
+const spShelf = (shelf) => sp("spotify_home", { shelf }, ["tracks", "artists"].includes(shelf) ? HOURS : SP_CACHE_MS);
+const spSearch = (query, kind = null, offset = 0) => sp("spotify_search", { query, kind, offset }, HOURS);
 window.addEventListener("spotify", () => {
   const account = spotify.signedIn ? spotify.name + spotify.full : "";
   if (account === sp.account) return;
@@ -181,7 +191,7 @@ const albumTracks = (page, header, id) => page.items.map((track) => ({ ...track,
 
 async function saveToSpotify(playlist, title, ids) {
   const result = await invoke("spotify_playlist_add", { playlist, title, ids });
-  spCache.clear();
+  spChanged();
   if (result.count < ids.length) throw t("Spotify записав лише {n} з {total} треків у «{title}»", { n: result.count, total: ids.length, title });
   return result;
 }
@@ -198,7 +208,7 @@ function spLibraryButton(kind, id, saved) {
     try {
       await invoke("spotify_save", { kind, id, on: !saved });
       saved = !saved;
-      spCache.clear();
+      spChanged();
       paint();
       toast(saved ? (kind === "album" ? t("Альбом додано в бібліотеку") : t("Плейлист додано в бібліотеку")) : t("Прибрано з бібліотеки"));
     } catch (error) {
@@ -213,6 +223,18 @@ function spLibraryButton(kind, id, saved) {
 const spCount = (item) => (item.count === null ? "" : `${item.count} ${plural(item.count, "трек", "треки", "треків")}`);
 
 const SPOTIFY_TABS = () => LIBRARY_TABS().filter(([key]) => ["playlists", "songs", "albums", "artists", "history"].includes(key));
+
+// Last.fm знає схожих лише за назвою: сторінку артиста шукаємо, коли її відкривають.
+async function openSpotifyArtist(name) {
+  try {
+    const found = (await spSearch(`artist:"${name}"`, "artist")).artists.items;
+    const artist = found.find((item) => item.title.toLowerCase() === name.toLowerCase()) || found[0];
+    if (artist) navigate({ name: "page", kind: "artist", id: artist.browseId });
+    else toast(t("Нічого не знайшлося"));
+  } catch (error) {
+    toast(String(error));
+  }
+}
 
 // Акаунт без Premium: про це сказано й на самій головній, а не лише коли натиснуто «грати».
 const spSilent = () =>
@@ -237,10 +259,21 @@ function importFromSpotify() {
 const SPOTIFY_VIEWS = {
   stats: VIEWS.stats,
   wrapped: VIEWS.wrapped,
+  mood: VIEWS.mood,
+  import: async (route) => spGate() || VIEWS.import(route),
 
   async home(route) {
     const gate = spGate();
     if (gate) return gate;
+    const mood = route.mood || "";
+    const groups = await cachedMoods().catch(() => []);
+    const moods = [["", t("Для тебе")], ...(groups[0] ? groups[0].items.map((m) => [m.params, m.title]) : [])];
+    const again = h("button", { class: "secondary home-refresh", title: t("Інші рекомендації"), onclick: () => (spChanged(true), render(route)) }, icon("refresh"), t("Оновити"));
+    const head = [spHead(t("Головна"), again), moodChips(chips(moods, mood, (value) => navigate({ name: "home", mood: value }, { replace: true }))), spSilent()].filter(Boolean);
+    if (mood) {
+      const { sections } = await sp("yt", { method: "moods", args: [mood] }, HOURS);
+      return [...head, ...(sections.length ? sections.map((s) => renderSection(s)) : [stateBox(t("Порожньо"), t("Spotify нічого не повернув."))])];
+    }
     const shelves = [
       ["recent", t("Нещодавно слухали")],
       ["tracks", t("Твої топ-треки")],
@@ -248,27 +281,30 @@ const SPOTIFY_VIEWS = {
       ["playlists", t("Плейлисти")],
       ["albums", t("Збережені альбоми")],
     ];
-    const pages = await Promise.all(shelves.map(([shelf]) => sp("spotify_home", { shelf }).catch((error) => ({ error: String(error), items: [] }))));
+    const pages = await Promise.all(shelves.map(([shelf]) => spShelf(shelf).catch((error) => ({ error: String(error), items: [] }))));
     if (pages.every((page) => page.error)) throw pages[0].error;
     const sections = pages.flatMap((page, i) => {
       if (page.error) return [section(shelves[i][1], h("p", { class: "sp-note", text: page.error }))];
       return page.items.length ? [section(shelves[i][1], h("div", { class: "shelf" }, page.items.map((item) => card(item, page.items))))] : [];
     });
-    const again = h("button", { class: "secondary home-refresh", onclick: () => (spCache.clear(), render(route)) }, icon("refresh"), t("Оновити"));
+    const [mixes, fans, radios] = await Promise.all([mixShelf(), fanReleases(), personalRadios()]);
+    const because = radios.map(({ seed, tracks }) => section(t("Бо ти слухав «{title}»", { title: seed.title }), h("div", { class: "shelf" }, tracks.slice(0, 12).map((item) => card(item, tracks)))));
+    sections.splice(1, 0, ...because);
+    sections.unshift(...[await quickPicks([...pages[1].items, ...pages[0].items], radios), mixes, fans].filter(Boolean));
     if (!sections.length) sections.push(stateBox(t("Порожньо"), t("Послухай щось у Spotify або збережи плейлист – і воно з'явиться тут.")));
-    return [spHead(t("Головна"), again), spSilent(), ...sections].filter(Boolean);
+    return [...head, ...sections];
   },
 
   async search(route) {
     const gate = spGate();
     if (gate) return gate;
     const query = (route.query || "").trim();
-    if (!query) return [spHead(t("Пошук")), stateBox("", t("Введи назву треку, виконавця чи альбому вгорі – або натисни Ctrl+K."))];
-    const data = await sp("spotify_search", { query, kind: null, offset: 0 });
+    if (!query) return searchHome();
+    const data = await spSearch(query);
     const part = (kind, key, title, draw) =>
-      data[key].items.length ? section(title, spList(data[key], async (offset) => (await sp("spotify_search", { query, kind, offset }))[key], draw)) : null;
+      data[key].items.length ? section(title, spList(data[key], async (offset) => (await spSearch(query, kind, offset))[key], draw)) : null;
     const nodes = [
-      part("track", "tracks", t("Треки"), (items) => trackList(items)),
+      part("track", "tracks", t("Треки"), (items) => trackList(items, { radio: true })),
       part("artist", "artists", t("Виконавці"), spGrid),
       part("album", "albums", t("Альбоми"), spGrid),
       part("playlist", "playlists", t("Плейлисти"), spGrid),
@@ -280,7 +316,7 @@ const SPOTIFY_VIEWS = {
     const gate = spGate();
     if (gate) return gate;
     const tab = SPOTIFY_TABS().some(([key]) => key === route.tab) ? route.tab : "playlists";
-    const head = [spHead(t("Бібліотека")), chips(SPOTIFY_TABS(), tab, (value) => navigate({ name: "library", tab: value }, { replace: true }))];
+    const head = [spHead(t("Бібліотека"), importButton() || ""), chips(SPOTIFY_TABS(), tab, (value) => navigate({ name: "library", tab: value }, { replace: true }))];
     const load = (from) => sp("spotify_library", { kind: tab, from });
     const first = await load(0);
     if (!first.items.length && first.next === null) return [...head, stateBox(t("Тут порожньо"), t("Збережи щось у Spotify – і воно з'явиться тут."))];
@@ -298,6 +334,7 @@ const SPOTIFY_VIEWS = {
     const header = first.header || { title: "", subtitle: "", cover: "", count: null };
     const whole = (page) => (kind === "album" ? { ...page, items: albumTracks(page, header, id) } : page);
     const tracks = kind !== "artist";
+    const about = kind === "artist" ? await sp("yt", { method: "artistTracks", args: [id, header.title] }, HOURS).catch(() => null) : null;
     const saved = tracks && !first.own ? await invoke("spotify_saved", { kind, id }).catch(() => null) : null;
     const list = spList(whole(first), async (offset) => whole(await load(offset)), tracks ? (items) => trackList(items, { numbered: true }) : spGrid);
     const kicker = { album: t("Альбом"), playlist: t("Плейлист"), artist: t("Виконавець") }[kind] || "";
@@ -312,11 +349,17 @@ const SPOTIFY_VIEWS = {
         h("div", { class: "hero-kicker", text: kicker }),
         h("div", { class: "hero-title", text: header.title }),
         h("div", { class: "hero-sub", text: [header.subtitle, tracks ? spCount(header) : ""].filter(Boolean).join(" · ") }),
-        h("div", { class: "hero-actions" }, tracks && first.items.length ? spPlayButtons(list) : null, saved === null ? null : spLibraryButton(kind, id, saved), spLink(kind, id)),
+        h("div", { class: "hero-actions" }, tracks && first.items.length ? spPlayButtons(list) : null, about && about.tracks.length ? spPlayButtons({ rest: async () => about.tracks }) : null, saved === null ? null : spLibraryButton(kind, id, saved), spLink(kind, id)),
       ),
     );
-    if (!first.items.length) return [hero, stateBox(t("Тут порожньо"), kind === "playlist" ? t("Або Spotify не показує вміст цього плейлиста іншим застосункам.") : "")];
-    return [hero, tracks ? list : section(t("Альбоми й сингли"), list)];
+    if (!first.items.length && !(about && about.tracks.length)) return [hero, stateBox(t("Тут порожньо"), kind === "playlist" ? t("Або Spotify не показує вміст цього плейлиста іншим застосункам.") : "")];
+    if (tracks) return [hero, list];
+    return [
+      hero,
+      about && about.tracks.length ? section(t("Популярне"), trackList(about.tracks)) : "",
+      first.items.length ? section(t("Альбоми й сингли"), list) : "",
+      about && about.similar.length ? section(t("Схожі виконавці"), h("div", { class: "chips" }, about.similar.map((name) => h("button", { class: "chip", type: "button", text: name, onclick: () => openSpotifyArtist(name) })))) : "",
+    ];
   },
 
   async song({ track }) {
@@ -347,7 +390,7 @@ const SPOTIFY_VIEWS = {
         h(
           "div",
           { class: "hero-actions" },
-          h("button", { class: "primary", onclick: () => playTracks([track]) }, icon("play"), t("Слухати")),
+          h("button", { class: "primary", onclick: () => playRadio(track) }, icon("play"), t("Слухати")),
           h("button", { class: "secondary", onclick: () => addToQueue([track], true) }, icon("addNext"), t("Наступним")),
           h("button", { class: "secondary", onclick: () => addToQueue([track], false) }, icon("queue"), t("В чергу")),
           h("button", { class: "secondary", onclick: () => openPlaylists(track) }, icon("playlistAdd"), t("У плейлист")),
@@ -356,7 +399,27 @@ const SPOTIFY_VIEWS = {
         ),
       ),
     );
-    return others.length > 1 ? [hero, section(t("З цього ж альбому"), trackList(others, { numbered: true }))] : [hero];
+    const more = h("button", { class: "secondary", type: "button" }, icon("radio"), t("Показати схожі треки"));
+    more.addEventListener("click", async () => {
+      more.disabled = true;
+      try {
+        const similar = await cachedRadio(track.videoId);
+        more.replaceWith(similar.length ? section(t("Схожі треки"), trackList(similar)) : stateBox("", t("Поки нічого не знайшлося – послухай ще трохи")));
+        markCurrent();
+      } catch (error) {
+        toast(String(error));
+        more.disabled = false;
+      }
+    });
+    return [hero, others.length > 1 ? section(t("З цього ж альбому"), trackList(others, { numbered: true })) : "", more];
+  },
+
+  async releases() {
+    const gate = spGate();
+    if (gate) return gate;
+    const load = async (offset) => (await spSearch("tag:new", "album", offset)).albums;
+    const [fans, first] = await Promise.all([fanReleases(), load(0)]);
+    return [spHead(t("Нові релізи")), fans || "", section(t("Вийшло за останні два тижні"), spList(first, load, spGrid))];
   },
 };
 

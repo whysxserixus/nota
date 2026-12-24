@@ -27,6 +27,7 @@ function statRows(data) {
   } else if (data.published) {
     rows.push(statRow("calendar", data.published, t("– опубліковано")));
   }
+  if (data.own) rows.push(statRow("headphones", exact.format(data.own), plural(data.own, "твоє прослуховування", "твої прослуховування", "твоїх прослуховувань")));
   if (data.number) rows.push(statRow("queue", data.total ? t("{n} з {total}", { n: data.number, total: data.total }) : String(data.number), t("– номер в альбомі")));
   return rows;
 }

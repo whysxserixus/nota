@@ -258,10 +258,6 @@ html:not([data-service="spotify"]) .sp-only {
 html[data-service="spotify"] {
   --row-actions: 154px;
 }
-/* Дизлайків у Spotify нема. */
-html[data-service="spotify"] [data-rate-value="DISLIKE"] {
-  display: none;
-}
 /* Номер стає позначкою поточного треку, а під мишею – кнопкою «грати». */
 html[data-service="spotify"] .track:is(:hover, .current) .track-num span,
 html[data-service="spotify"] .track.current:hover .track-num svg:last-child {
@@ -280,10 +276,10 @@ html[data-service="spotify"] .track.current:not(:hover) .track-num svg:last-chil
   margin: 12px 0 0;
 }
 /* Без обкладинки (або вона не завантажилась) – нота, а не порожній квадрат. */
-html[data-service="spotify"] :is(.track-art, .card-art, .q-art, .pb-cover, .hero-art, .now-stage, .side-recent-cover):not(:has(img:not([hidden]))) {
+html[data-service="spotify"] :is(.track-art, .card-art, .q-art, .pb-cover, .hero-art, .now-stage, .side-recent-cover, .pick-art, .suggestion-art):not(:has(img:not([hidden]))) {
   position: relative;
 }
-html[data-service="spotify"] :is(.track-art, .card-art, .q-art, .pb-cover, .hero-art, .now-stage, .side-recent-cover):not(:has(img:not([hidden])))::before {
+html[data-service="spotify"] :is(.track-art, .card-art, .q-art, .pb-cover, .hero-art, .now-stage, .side-recent-cover, .pick-art, .suggestion-art):not(:has(img:not([hidden])))::before {
   content: "";
   position: absolute;
   inset: 32%;
@@ -300,8 +296,8 @@ html[data-service="spotify"] :is(.track-art, .card-art, .q-art, .pb-cover, .hero
   height: 48px;
   background: var(--surface-high);
 }
-/* Вузьке вікно: місце потрібне назві, а «Відкрити в Spotify» є на екрані «Зараз грає». */
-@media (max-width: 599px) {
+/* Місце в панелі потрібне назві, а «Відкрити в Spotify» є в рядку треку й на екрані «Зараз грає». */
+@media (max-width: 1399px) {
   .pb-left .spotify-mark {
     display: none;
   }

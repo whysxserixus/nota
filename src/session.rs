@@ -63,7 +63,7 @@ pub fn path(youtube: &Path, service: Source) -> PathBuf {
 }
 
 /// `session.json` → `position.json`, `session-spotify.json` → `position-spotify.json`.
-fn spot_path(path: &Path) -> PathBuf {
+pub fn spot_path(path: &Path) -> PathBuf {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("session.json");
     path.with_file_name(name.replacen("session", "position", 1))
 }

@@ -1,6 +1,6 @@
 "use strict";
 
-// Імпорт плейлиста: джерело (Spotify або CSV) → пошук у YouTube Music → перевірка → новий приватний плейлист.
+// Імпорт плейлиста: джерело (CSV, а для YouTube Music ще й Spotify) → пошук в увімкненому сервісі → перевірка → новий приватний плейлист.
 // Стан живе тут, а не в сторінці: пошук триває, поки гортаєш інше. В акаунт пише лише кнопка «Створити плейлист».
 {
   const PAGE = 100;
@@ -218,7 +218,7 @@
   }
 
   function progress() {
-    const label = { read: t("Читаю список…"), match: t("Шукаю в YouTube Music"), write: t("Додаю в плейлист") }[job.busy];
+    const label = { read: t("Читаю список…"), match: t("Шукаю в {name}", { name: SERVICE_NAMES[service] }), write: t("Додаю в плейлист") }[job.busy];
     return h(
       "div",
       { class: "im-progress" },
@@ -258,14 +258,15 @@
             h("button", { class: "primary", type: "submit", disabled: !picked }, icon("playlistAdd"), t("Створити плейлист ({n})", { n: picked })),
           )
         : null,
-      job.rows.length ? h("p", { class: "sp-note", text: t("До цієї кнопки в акаунт нічого не пишеться. Після неї в YouTube Music з'явиться новий приватний плейлист із позначеними треками.") }) : null,
+      job.rows.length ? h("p", { class: "sp-note", text: t("До цієї кнопки в акаунт нічого не пишеться. Після неї в {name} з'явиться новий приватний плейлист із позначеними треками.", { name: SERVICE_NAMES[service] }) }) : null,
     ].filter(Boolean);
   }
 
   // Запис
 
   async function write(ids, playlist = null) {
-    if (!loggedIn) {
+    if (needsSpotifyEdit()) return;
+    if (!onSpotify() && !loggedIn) {
       showPlaylistDialog(t("Імпорт плейлиста"));
       $("playlist-list").replaceChildren(loginPrompt(t("Плейлист з'явиться в акаунті YouTube Music – щоб його створити, увійди.")));
       return;
@@ -303,7 +304,7 @@
           : h(
               "div",
               { class: "hero-actions" },
-              h("button", { class: "primary", type: "button", onclick: () => navigate({ name: "page", id: `VL${written.playlistId}`, kind: "playlist" }) }, icon("library"), t("Відкрити плейлист")),
+              h("button", { class: "primary", type: "button", onclick: () => navigate({ name: "page", id: onSpotify() ? written.playlistId : `VL${written.playlistId}`, kind: "playlist" }) }, icon("library"), t("Відкрити плейлист")),
               written.failed.length ? h("button", { class: "secondary", type: "button", text: t("Дописати решту"), onclick: () => write(written.failed, written.playlistId) }) : null,
               h("button", { class: "secondary", type: "button", text: t("Імпортувати ще"), onclick: reset }),
             ),
@@ -340,11 +341,12 @@
         "div",
         { class: "im-card" },
         h("h2", { text: t("Файл CSV") }),
-        h("p", { class: "sp-note", text: t("Акаунт Spotify не потрібен. Підійде таблиця з Exportify чи будь-який CSV із колонками назви й виконавця.") }),
+        h("p", { class: "sp-note", text: onSpotify() ? t("Підійде будь-який CSV із колонками назви й виконавця. Кожна пісня – це запит до Spotify, а їх кількість обмежена, тож довгий список може зупинитись.") : t("Акаунт Spotify не потрібен. Підійде таблиця з Exportify чи будь-який CSV із колонками назви й виконавця.") }),
         h("button", { class: "primary", type: "button", onclick: () => file.click() }, icon("plus"), t("Вибрати файл")),
         file,
       ),
-      h("div", { class: "im-card" }, spotifyLogo(), h("p", { class: "sp-note", text: t("Твої власні плейлисти й улюблені треки. Nota лише читає їх назви.") }), ...spotifyBody),
+      // Свій же плейлист Spotify у Spotify переносити нема куди.
+      onSpotify() ? null : h("div", { class: "im-card" }, spotifyLogo(), h("p", { class: "sp-note", text: t("Твої власні плейлисти й улюблені треки. Nota лише читає їх назви.") }), ...spotifyBody),
     ].filter(Boolean);
   }
 
@@ -353,7 +355,7 @@
     const label = (key, text) => [key, `${text} · ${job.rows.filter(inFilter[key]).length}`];
     const notes = [
       job.skipped ? t("Пропущено рядків без пісень: {n}", { n: job.skipped }) : "",
-      job.cut ? t("YouTube Music приймає до 5000 треків, тож {n} останніх не ввійшло", { n: job.cut }) : "",
+      job.cut ? t("{name} приймає до 5000 треків, тож {n} останніх не ввійшло", { name: SERVICE_NAMES[service], n: job.cut }) : "",
     ].filter(Boolean);
     return [
       h(
@@ -389,15 +391,18 @@
 
   window.addEventListener("spotify", () => {
     if (!spotify.signedIn) playlists = { items: null, error: "", loading: false };
-    else if (container() && !playlists.items && !playlists.loading) return loadPlaylists();
+    else if (container() && !onSpotify() && !playlists.items && !playlists.loading) return loadPlaylists();
     if (job.stage === "source" && !job.busy) render();
   });
+
+  // Знайдене в одному сервісі для іншого не годиться.
+  listen("service", reset);
 
   VIEWS.import = async () => {
     const box = h("div", { class: "im", "data-import": "" });
     // Вміст з'явиться, коли сторінка вже в документі: далі її перемальовують події.
-    queueMicrotask(() => requestAnimationFrame(() => (spotify.signedIn && !playlists.items && job.stage === "source" ? loadPlaylists() : render())));
+    queueMicrotask(() => requestAnimationFrame(() => (spotify.signedIn && !onSpotify() && !playlists.items && job.stage === "source" ? loadPlaylists() : render())));
     return [h("h1", { text: t("Імпорт плейлиста") }), box];
   };
 }
-const importButton = () => (onPhone ? null : h("button", { class: "secondary", type: "button", onclick: () => navigate({ name: "import" }) }, icon("playlistAdd"), t("Імпорт зі Spotify або CSV")));
+const importButton = () => (onPhone ? null : h("button", { class: "secondary", type: "button", onclick: () => navigate({ name: "import" }) }, icon("playlistAdd"), onSpotify() ? t("Імпорт з CSV") : t("Імпорт зі Spotify або CSV")));

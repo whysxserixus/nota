@@ -154,8 +154,6 @@ function card(item, siblings) {
   const isTrack = item.type === "track";
   const open = () => {
     if (isTrack && item.unavailable) toast(t("Цей трек зараз недоступний"));
-    // Радіо у Spotify нема: далі грає решта полиці.
-    else if (isTrack && onSpotify()) playTracks(siblings, siblings.indexOf(item));
     else if (isTrack) playRadio(item);
     else navigate({ name: "page", id: item.browseId, kind: item.type });
   };

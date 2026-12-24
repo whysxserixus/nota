@@ -78,6 +78,12 @@ pub(crate) fn title_versions(title: &str) -> Vec<&'static str> {
     title_parts(title).1
 }
 
+/// Одна пісня з різних альбомів і перевидань має той самий ключ, концерт чи ремікс – інший.
+pub(crate) fn song_key(title: &str, artist: &str) -> String {
+    let (core, versions) = title_parts(title);
+    format!("{core}|{}|{}", versions.join(" "), words(artist).join(" "))
+}
+
 /// `(назва без уточнень, позначки версії)`. «(I Can't Get No) Satisfaction» лишається цілою.
 fn title_parts(title: &str) -> (String, Vec<&'static str>) {
     let mut core = String::new();

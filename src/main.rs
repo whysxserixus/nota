@@ -179,6 +179,7 @@ struct Shared {
     spotify: Mutex<EngineState>,
     /// Вхід у Spotify дозволяє змінювати бібліотеку й плейлисти.
     spotify_edit: AtomicBool,
+    dislikes: spotify::Dislikes,
 }
 
 /// Запит тексту для поточного треку: не дублюємо, а після помилки чекаємо дедалі довше.
@@ -420,6 +421,7 @@ fn main() {
                 lyric_offsets: Mutex::new(lyric_offsets),
                 offsets_file,
                 spotify: Mutex::new(EngineState::default()),
+                dislikes: spotify::Dislikes::load(data_dir.as_ref().map(|dir| dir.join("spotify_dislikes.json"))),
                 spotify_edit: AtomicBool::new(app.state::<spotify::Spotify>().can_edit()),
             });
 

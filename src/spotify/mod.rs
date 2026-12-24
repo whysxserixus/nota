@@ -7,11 +7,15 @@
 mod api;
 mod auth;
 mod browse;
+mod catalog;
 mod library;
+mod radio;
 pub(crate) mod sdk;
 mod store;
 
 pub(crate) use api::{songs, valid_id, Playlist};
+pub(crate) use catalog::call as catalog;
+pub(crate) use library::Dislikes;
 pub(crate) use sdk::{control, load};
 
 use crate::*;
@@ -52,6 +56,8 @@ pub(crate) enum Fault {
     Premium,
     Forbidden,
     NotFound,
+    /// Такого у Spotify нема.
+    Absent,
     Limited(u64),
     Quota(u64),
     Server(u16),
@@ -84,6 +90,7 @@ impl std::fmt::Display for Fault {
             Self::Device => tr("Spotify не бачить плеєр Nota – спробуй ще раз"),
             Self::Silent => tr("Spotify не почав грати цей трек"),
             Self::Forbidden => tr("Spotify не дає доступу до цього"),
+            Self::Absent => tr("Зі Spotify це не працює – перемкнись на YouTube Music"),
             Self::NotFound => tr("Spotify цього не знайшов"),
             Self::Limited(seconds) => return f.write_str(&trf("Забагато запитів до Spotify – спробуй за {seconds} с", &[("seconds", seconds)])),
             Self::Quota(seconds) => return f.write_str(&trf("Ліміт запитів Spotify вичерпано – спробуй за {minutes} хв", &[("minutes", &seconds.div_ceil(60))])),
@@ -131,6 +138,8 @@ pub(crate) struct Spotify {
     want: Mutex<sdk::Want>,
     /// Що вже знаємо про бібліотеку: `spotify:track:…` → чи є там.
     saved: Mutex<HashMap<String, bool>>,
+    radio: Mutex<radio::Cache>,
+    radio_turn: tokio::sync::Mutex<()>,
     /// Чому без Premium нема звуку, вже пояснено.
     told: AtomicBool,
 }
@@ -150,6 +159,8 @@ impl Spotify {
             turn: tokio::sync::Mutex::default(),
             want: Mutex::default(),
             saved: Mutex::default(),
+            radio: Mutex::default(),
+            radio_turn: tokio::sync::Mutex::default(),
             told: AtomicBool::default(),
         }
     }
@@ -185,13 +196,19 @@ fn set_premium(app: &AppHandle, premium: bool) {
     }
 }
 
+/// Усе, що дізналися про акаунт.
+fn forget(spotify: &Spotify) {
+    spotify.saved.locked().clear();
+    *spotify.radio.locked() = radio::Cache::default();
+}
+
 /// Сеансу більше нема (вихід або Spotify відкликав доступ): плеєр без входу не грає.
 fn signed_out(app: &AppHandle) {
     if service::is_spotify(&app.state::<Shared>()) {
         stop_playback(app);
     }
     sdk::close(app);
-    app.state::<Spotify>().saved.locked().clear();
+    forget(&app.state::<Spotify>());
     change(app, |status| *status = Status::default());
 }
 
@@ -252,7 +269,7 @@ async fn sign_in(app: &AppHandle, client_id: &str, listen: bool, cancel: oneshot
     // Плеєр попереднього акаунта більше не наш.
     sdk::close(app);
     *spotify.quota.locked() = None;
-    spotify.saved.locked().clear();
+    forget(&spotify);
     spotify.told.store(false, Ordering::Relaxed);
     *spotify.session.lock().await = Some(session);
     // Сторінка входу пускає будь-кого, а чи дозволено акаунту цей застосунок, видно лише з першого запиту.
@@ -350,6 +367,18 @@ pub(crate) async fn save(app: &AppHandle, kind: &str, id: &str, on: bool) -> Res
 #[tauri::command]
 pub(crate) async fn spotify_save(app: AppHandle, kind: String, id: String, on: bool) -> Result<(), String> {
     save(&app, &kind, &id, on).await
+}
+
+pub(crate) async fn rate(app: &AppHandle, id: &str, status: &str) -> Result<(), String> {
+    library::rate(app, id, status).await.map_err(|fault| fault.to_string())
+}
+
+pub(crate) async fn rating(app: &AppHandle, id: &str) -> Option<String> {
+    library::rating(app, id).await.ok().map(str::to_string)
+}
+
+pub(crate) async fn track(app: &AppHandle, id: &str) -> Option<Track> {
+    browse::one(app, id).await.ok()
 }
 
 /// `playlist` порожній – створити новий приватний.

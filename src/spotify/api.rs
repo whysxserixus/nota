@@ -12,9 +12,9 @@ const PATIENCE: u64 = 10;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Playlist {
-    id: String,
-    title: String,
-    count: Option<u64>,
+    pub id: String,
+    pub title: String,
+    pub count: Option<u64>,
 }
 
 /// Сторінка списку: що прочитали, скільки пропустили й звідки читати далі.
