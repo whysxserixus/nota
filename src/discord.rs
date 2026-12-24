@@ -402,29 +402,33 @@ fn image_url(p: &Presence) -> Option<String> {
     (!p.video_id.is_empty() && !p.spotify).then(|| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", p.video_id))
 }
 
+/// Стан і підпис обкладинки. Другий рядок тексту стає на місце компанії й альбому, поки він на картці; без обкладинки
+/// підпису нема, тож текст лишається одним рядком.
+fn state_and_caption(p: &Presence, line: &str) -> (String, String) {
+    let (first, second) = if image_url(p).is_some() { cues::rows(line) } else { (line, "") };
+    let state = if line.is_empty() { p.artist.clone() } else { format!("♪ {first}") };
+    (state, if second.is_empty() { about(p) } else { second.into() })
+}
+
 /// Підпис під обкладинкою: компанія спереду, щоб довга назва альбому її не обрізала.
 fn about(p: &Presence) -> String {
     [p.company.as_str(), &p.album].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
 fn build(p: &Presence, line: &str, buttons: Option<&[DiscordButton]>) -> Activity<'static> {
+    let (state, caption) = state_and_caption(p, line);
     let mut assets = Assets::new();
     if let Some(url) = image_url(p) {
         assets = assets.large_image(url);
-        let about = about(p);
-        if !about.is_empty() {
-            assets = assets.large_text(fit(&about));
+        if !caption.is_empty() {
+            assets = assets.large_text(fit(&caption));
         }
     }
     let mut stamps = Timestamps::new().start(p.started_at);
     if p.duration > 0 {
         stamps = stamps.end(p.started_at + p.duration);
     }
-    let (details, state) = if line.is_empty() {
-        (p.title.clone(), p.artist.clone())
-    } else {
-        (format!("{} – {}", p.title, p.artist), format!("♪ {line}"))
-    };
+    let details = if line.is_empty() { p.title.clone() } else { format!("{} – {}", p.title, p.artist) };
     let mut activity = Activity::new()
         .activity_type(ActivityType::Listening)
         .status_display_type(StatusDisplayType::Details)
@@ -511,6 +515,17 @@ mod tests {
         let with = |company: &str, album: &str| about(&Presence { company: company.into(), album: album.into(), ..presence("") });
         assert_eq!(with("Слухають разом: 2", "IGOR"), "Слухають разом: 2 · IGOR");
         assert_eq!((with("", "IGOR"), with("Слухають разом: 2", "")), ("IGOR".into(), "Слухають разом: 2".into()));
+    }
+
+    #[test]
+    fn the_second_lyrics_row_takes_the_caption_only_while_it_is_shown() {
+        let card = Presence { company: "Слухають разом: 2".into(), album: "IGOR".into(), ..presence("") };
+        let rows = |p: &Presence, line: &str| state_and_caption(p, line);
+        assert_eq!(rows(&card, "перший / другий"), ("♪ перший".into(), "другий".into()));
+        assert_eq!(rows(&card, "один"), ("♪ один".into(), "Слухають разом: 2 · IGOR".into()));
+        assert_eq!(rows(&card, ""), ("a".into(), "Слухають разом: 2 · IGOR".into()));
+        let bare = Presence { video_id: String::new(), ..card };
+        assert_eq!(rows(&bare, "перший / другий").0, "♪ перший / другий");
     }
 
     fn presence(listen: &str) -> Presence {

@@ -10,6 +10,11 @@ pub const PLANNED: usize = 4;
 pub const WINDOW: f64 = 20.0;
 /// Байтів у рядку стану Discord без нашого «♪ ».
 const ROOM: usize = 124;
+/// Текст займає два рядки картки: стан і підпис обкладинки. Discord обіцяє підпис лише при наведенні, а рядком показує
+/// його сам для «Слухає»; якщо десь другого рядка не видно, `false` повертає один рядок «перший / другий».
+const TWO_ROWS: bool = true;
+/// Стільки літер видно в рядку картки, далі Discord обрізає; ієрогліф, кана й хангиль – за дві.
+const WIDTH: usize = 42;
 /// Стільки секунд рядок має побути на екрані, щоб його встигли прочитати.
 const READ: f64 = 4.0;
 /// Довше за це без нових слів – уже програш.
@@ -41,6 +46,51 @@ pub fn cues(lines: &[Line]) -> Vec<Cue> {
     out
 }
 
+fn is_wide(ch: char) -> bool {
+    matches!(ch, '\u{1100}'..='\u{115f}' | '\u{2e80}'..='\u{a4cf}' | '\u{ac00}'..='\u{d7a3}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ff60}' | '\u{1f300}'..='\u{1faff}')
+}
+
+fn width(text: &str) -> usize {
+    text.chars().map(|ch| 1 + usize::from(is_wide(ch))).sum()
+}
+
+/// Два рядки картки. Ділимо між рядками пісні, як ні – між словами, а в письмі без пробілів – між ієрогліфами;
+/// половини якомога рівніші. Друге порожнє – вистачає одного рядка.
+pub fn rows(text: &str) -> (&str, &str) {
+    let total = width(text);
+    if !TWO_ROWS || (total <= WIDTH && !text.contains(" / ")) {
+        return (text, "");
+    }
+    let mut best = None;
+    let mut before = 0;
+    let mut wide = false;
+    for (i, ch) in text.char_indices() {
+        let kind = if text[i..].starts_with(" / ") {
+            Some((0, 3))
+        } else if ch == ' ' {
+            Some((1, 1))
+        } else {
+            (wide && is_wide(ch) && !"、。，！？」』）ー".contains(ch)).then_some((2, 0))
+        };
+        if let Some((kind, gap)) = kind.filter(|_| before <= WIDTH) {
+            let after = total - before - gap;
+            let score = (after.saturating_sub(WIDTH), kind, before.max(after));
+            if best.is_none_or(|(known, _, _)| score < known) {
+                best = Some((score, i, i + gap));
+            }
+        }
+        before += 1 + usize::from(is_wide(ch));
+        wide = is_wide(ch);
+    }
+    best.map_or((text, ""), |(_, end, start)| (&text[..end], &text[start..]))
+}
+
+/// Чи видно весь текст на картці.
+fn fits(text: &str) -> bool {
+    let (first, second) = rows(text);
+    [first, second].iter().all(|row| row.len() <= ROOM && (!TWO_ROWS || width(row) <= WIDTH))
+}
+
 /// Текст групи: цілі рядки, скільки влазить. Друге – скільки рядків не влізло.
 fn join(group: &[Cue]) -> (String, usize) {
     let mut text = String::new();
@@ -48,9 +98,14 @@ fn join(group: &[Cue]) -> (String, usize) {
     for cue in group.iter().filter(|cue| !cue.text.is_empty()) {
         if text.is_empty() {
             text.clone_from(&cue.text);
-        } else if lost == 0 && text.len() + 3 + cue.text.len() <= ROOM {
+        } else if lost == 0 {
+            let whole = text.len();
             text.push_str(" / ");
             text.push_str(&cue.text);
+            if !fits(&text) {
+                text.truncate(whole);
+                lost = 1;
+            }
         } else {
             lost += 1;
         }
@@ -122,9 +177,12 @@ pub fn plan(cues: &[Cue], now: f64, sent: &[f64]) -> (String, Vec<Cue>) {
         let (done, rest) = steps.split_at_mut(i + 1);
         // Однакова історія – однакове майбутнє: з таких лишаємо дешевший варіант.
         let mut known: HashMap<(usize, Vec<u64>), usize> = HashMap::new();
+        // Ціна групи від варіанта не залежить: рахуємо її раз.
+        let tail = if done[i].is_empty() { 0.0 } else { cost(&song[i..], song[i].at, end, None) };
+        let mut costs: Vec<Option<f64>> = vec![None; song.len()];
         for (index, step) in done[i].iter().enumerate() {
             let (start, free) = (song[i].at, allowed(&step.sent));
-            let last = step.cost + cost(&song[i..], start, end, None);
+            let last = step.cost + tail;
             if finish.is_none_or(|(best, _)| last < best) {
                 finish = Some((last, (i, index)));
             }
@@ -141,7 +199,8 @@ pub fn plan(cues: &[Cue], now: f64, sent: &[f64]) -> (String, Vec<Cue>) {
                 let mut sent = step.sent.clone();
                 sent.push(at);
                 sent.drain(..sent.len().saturating_sub(PLANNED));
-                let next = Step { cost: step.cost + cost(&song[i..j], start, at, Some(&song[j])), sent, from: Some((i, index)) };
+                let group = *costs[j].get_or_insert_with(|| cost(&song[i..j], start, at, Some(&song[j])));
+                let next = Step { cost: step.cost + group, sent, from: Some((i, index)) };
                 let key = (j, next.sent.iter().map(|t| t.to_bits()).collect());
                 let list = &mut rest[j - i - 1];
                 match known.get(&key) {
@@ -172,14 +231,14 @@ pub fn plan(cues: &[Cue], now: f64, sent: &[f64]) -> (String, Vec<Cue>) {
 mod tests {
     use super::*;
 
-    /// Справжні часи рядків; замість слів – літери тієї самої довжини.
+    /// Справжні часи рядків; замість слів – літери тієї самої довжини, в японській – кана.
     fn song(name: &str) -> Vec<Cue> {
         let all: serde_json::Value = serde_json::from_str(include_str!("cues_timings.json")).unwrap();
         let lines: Vec<Line> = all[name].as_array().unwrap().iter().enumerate().map(|(i, row)| {
             let (t, bytes) = (row[0].as_f64().unwrap(), row[1].as_u64().unwrap() as usize);
             let mut text = format!("{i}");
             while text.len() < bytes {
-                text.push('x');
+                text.push(if name == "japanese" { 'あ' } else if text.len() % 6 == 5 && text.len() + 1 < bytes { ' ' } else { 'x' });
             }
             if bytes == 0 {
                 text.clear();
@@ -242,7 +301,7 @@ mod tests {
 
     #[test]
     fn real_songs_stay_in_budget_and_never_stall() {
-        for (name, stale, never) in [("rap", 4.5, 30), ("ballad", 0.0, 0), ("uneven", 0.0, 0), ("japanese", 0.0, 0)] {
+        for (name, stale, never) in [("rap", 7.0, 75), ("ballad", 0.0, 0), ("uneven", 4.5, 5), ("japanese", 0.0, 0)] {
             let song = song(name);
             let shows = shown(&song, 0.0, &[]);
             let sent: Vec<f64> = shows.iter().map(|show| show.at).collect();
@@ -307,5 +366,34 @@ mod tests {
         let long = "ї".repeat(50);
         let song: Vec<Cue> = (0..8).map(|i| Cue { at: f64::from(i) * 2.0, text: format!("{long}{i}") }).collect();
         assert!(shown(&song, 0.0, &[]).iter().all(|show| show.text.len() == 101));
+    }
+
+    #[test]
+    fn a_pair_or_a_long_line_takes_two_rows() {
+        assert_eq!(rows("Эй, господи, mamma mia (а-а) / Просто дурки мало"), ("Эй, господи, mamma mia (а-а)", "Просто дурки мало"));
+        assert_eq!(rows("короткий рядок"), ("короткий рядок", ""));
+        // Три рядки пісні: ділимо там, де половини рівніші.
+        assert_eq!(rows("раз / два / і ще один довший рядок"), ("раз / два", "і ще один довший рядок"));
+        assert_eq!(rows("Is this the real life, is this just fantasy, caught in"), ("Is this the real life, is", "this just fantasy, caught in"));
+        // Перший рядок сам не влазить, а разом із другим – так.
+        let (first, second) = rows("one two three four five six seven eight nine ten / eleven twelve");
+        assert!(width(first) <= WIDTH && width(second) <= WIDTH && second.ends_with("/ eleven twelve"), "{first} | {second}");
+        // Без пробілів ділимо між знаками, а не всередині знака; розділовий знак рядка не починає.
+        let (first, second) = rows("夜に駆ける夜に駆ける夜に駆ける夜に駆ける夜に駆ける");
+        assert_eq!((width(first) + width(second), width(first).abs_diff(width(second)) <= 2), (50, true));
+        assert!(!rows(&"あああ、".repeat(8)).1.starts_with('、'));
+        // Задовгий і для двох: перший повний, решту обріже Discord.
+        let (first, second) = rows("слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово");
+        assert_eq!((width(first), width(second)), (41, 53));
+        let solid = "x".repeat(60);
+        assert_eq!(rows(&solid), (solid.as_str(), ""));
+    }
+
+    #[test]
+    fn a_group_holds_only_what_is_visible() {
+        // 30 + 30 літер – два рядки картки; третій рядок уже не видно, хоч байтів і вистачає.
+        let line = |ch: char| ch.to_string().repeat(30);
+        let group: Vec<Cue> = ['a', 'b', 'c'].into_iter().map(|ch| Cue { at: 0.0, text: line(ch) }).collect();
+        assert_eq!(join(&group), (format!("{} / {}", line('a'), line('b')), 1));
     }
 }
