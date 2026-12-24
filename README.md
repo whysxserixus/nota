@@ -19,6 +19,27 @@ Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The inte
 
 ---
 
+<div align="center">
+
+<img src="docs/screenshots/now-playing.webp" width="100%" alt="Now playing: cover, lyrics highlighted word by word and the queue" />
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/home.webp" alt="Home with moods, Quick picks and personal mixes" /></td>
+<td width="50%"><img src="docs/screenshots/playlist-menu.webp" alt="Playlist with the right-click menu of a song open" /></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/equalizer.webp" alt="Equalizer with presets, live spectrum and sound effects" /></td>
+<td width="50%" align="center"><img src="docs/screenshots/mini-player.webp" alt="Mini player with the current lyric line" /></td>
+</tr>
+</table>
+
+<img src="docs/screenshots/android.webp" width="280" alt="Android app: Now playing with lyrics" />
+
+</div>
+
+---
+
 ## Priorities
 
 - **Lyrics first.** Word-by-word timing from BetterLyrics, then YouTube Music and LRCLIB line-synced lyrics, with a per-track offset, translation under every line and a full-screen lyrics mode.
@@ -47,7 +68,7 @@ Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The inte
 - **Sound** – natural (cubic) volume curve, crossfade, volume levelling and an equalizer.
 - **Sleep timer** – pause after a set time or at the end of the track, with a fade; also from the phone remote.
 - **Discord Rich Presence** with an optional current lyric line; **Last.fm** "now playing" and scrobbling; **private mode** turns both off.
-- **Local stats and Wrapped** – minutes, plays, top artists and tracks, monthly / yearly summaries with a shareable story image.
+- **Local stats** – minutes, plays, top artists and tracks, monthly / yearly summaries with a shareable story image.
 - **Phone remote** in the browser and **party mode** – guests on the same Wi-Fi add tracks to the queue by scanning a QR code.
 - **Listen along** – share a link and friends with Nota hear the same track at the same second (pause and seek follow you), each from their own YouTube Music or Spotify; a "Listen along" button appears in your Discord status, and people without Nota land on the download page. Free: a tiny Cloudflare relay, no accounts.
 - **Android app** – background playback, lock screen controls, widget, offline lyrics cache, "Where to play" switching between phone and PC.
@@ -76,7 +97,7 @@ nota/
 │   ├── lyrics.rs            # Lyrics sources (BetterLyrics, YouTube Music, LRCLIB) and parsing
 │   ├── remote.rs            # Phone remote and party mode: HTTP + SSE server for the local network
 │   ├── i18n.rs              # Translations of tray, taskbar, Discord and error texts
-│   ├── stats.rs             # Local listening stats and Wrapped
+│   ├── stats.rs             # Local listening stats
 │   ├── discord.rs           # Discord Rich Presence
 │   ├── lastfm.rs            # Last.fm now playing and scrobbling
 │   ├── taskbar.rs           # Taskbar thumbnail buttons and progress
@@ -89,7 +110,7 @@ nota/
 ├── ui/
 │   ├── index.html           # Main window markup; scripts load in order:
 │   ├── core.js              #   helpers, state, play/queue actions, likes, playlists
-│   ├── components.js        #   track rows, cards, stats and Wrapped widgets
+│   ├── components.js        #   track rows, cards, stats widgets
 │   ├── views.js             #   navigation and pages
 │   ├── moods.js             #   search history, moods and genres on the empty search page
 │   ├── local.js             #   "Local files" page
