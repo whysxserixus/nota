@@ -81,6 +81,8 @@ struct EngineState {
     duration: f64,
     status: String,
     ad: bool,
+    /// Чому `status` – error, словами плеєра; для журналу.
+    reason: String,
 }
 
 impl EngineState {
@@ -92,6 +94,7 @@ impl EngineState {
                 0.0
             }
         }
+        self.reason = self.reason.chars().filter(|c| !c.is_control()).take(200).collect();
         if !playback::valid_video_id(&self.video_id) {
             self.video_id.clear();
         }
@@ -209,14 +212,33 @@ struct Resume {
     sent: bool,
 }
 
+/// Чи це встановлена Nota, а не запасна копія чи тестова збірка: лише вона записує себе в Windows. Інакше стара
+/// копія, запущена раз, перехопила б посилання й автозапуск.
+pub(crate) fn installed() -> bool {
+    let named = std::env::current_exe().is_ok_and(|exe| exe.file_name().is_some_and(|name| name.eq_ignore_ascii_case("Nota.exe")));
+    named && !cfg!(debug_assertions)
+}
+
+/// Автозапуск пам'ятає повний шлях, а portable exe міг переїхати.
+fn refresh_autostart(app: &AppHandle) {
+    let launcher = app.autolaunch();
+    if installed() && launcher.is_enabled().unwrap_or(false) {
+        if let Err(err) = launcher.enable() {
+            log::warn!("автозапуск: {err}");
+        }
+    }
+}
+
 /// `nota://listen/<код>`: схему пишемо в HKCU на кожному старті (portable exe міг переїхати),
 /// посилання з командного рядка – одразу, від другої копії – через single-instance → deep-link.
 fn open_listen_links(app: &AppHandle) {
     use tauri_plugin_deep_link::DeepLinkExt;
     let links = app.deep_link();
     #[cfg(windows)]
-    if let Err(err) = links.register("nota") {
-        log::warn!("не вдалося зареєструвати nota:// у реєстрі: {err}");
+    if installed() {
+        if let Err(err) = links.register("nota") {
+            log::warn!("не вдалося зареєструвати nota:// у реєстрі: {err}");
+        }
     }
     let handle = app.clone();
     links.on_open_url(move |event| {
@@ -331,6 +353,8 @@ fn main() {
             listen::listen_join,
             listen::listen_auto_get,
             listen::listen_auto_set,
+            listen::listen_name_get,
+            listen::listen_name_set,
             listen::listen_auto_resume,
             sync::sync_get,
             sync::sync_set,
@@ -371,7 +395,7 @@ fn main() {
             let handle = app.handle().clone();
             let data_dir = handle.path().app_data_dir().ok();
             logs::init(data_dir.clone());
-            log::info!("Nota {} запущено", env!("CARGO_PKG_VERSION"));
+            log::info!("Nota {} запущено: {}", update::VERSION, std::env::current_exe().map(|exe| exe.display().to_string()).unwrap_or_default());
             let cfg = config::load(&handle);
             i18n::set(&cfg.language);
             let history = stats::History::new(data_dir.as_ref().map(|dir| dir.join("history.jsonl")));
@@ -444,6 +468,7 @@ fn main() {
             }
             retry_scrobbles(&handle);
             open_listen_links(&handle);
+            refresh_autostart(&handle);
             if cfg.service == Source::Spotify {
                 // YouTube Music продовжує трек сам, щойно двигун готовий; Spotify чекати нема кого.
                 resume_session(&handle, false);

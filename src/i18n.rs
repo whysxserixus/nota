@@ -45,7 +45,7 @@ pub fn tr(text: &'static str) -> &'static str {
     tr_in(CURRENT.load(Ordering::Relaxed), text)
 }
 
-fn tr_in(index: usize, text: &'static str) -> &'static str {
+pub(crate) fn tr_in(index: usize, text: &'static str) -> &'static str {
     if index == 0 {
         return text;
     }
@@ -323,6 +323,14 @@ const DICT: &[(&str, [&str; 2])] = &[
         "Spotify заграв на іншому пристрої – ти вийшов із «Слухати разом»",
         ["Spotify started on another device – you left Listen along", "Spotify заиграл на другом устройстве – ты вышел из «Слушать вместе»"],
     ),
+    ("Онови Nota, щоб чути треки зі Spotify", ["Update Nota to hear tracks from Spotify", "Обнови Nota, чтобы слышать треки из Spotify"]),
+    ("Це запасна копія Nota – запусти Nota.exe", ["This is a backup copy of Nota – start Nota.exe", "Это запасная копия Nota – запусти Nota.exe"]),
+    ("Слухати разом", ["Listen along", "Слушать вместе"]),
+    ("Слухати у Spotify", ["Listen on Spotify", "Слушать в Spotify"]),
+    ("Слухати в YouTube Music", ["Listen on YouTube Music", "Слушать в YouTube Music"]),
+    ("Слухають разом: {n}", ["Listening together: {n}", "Слушают вместе: {n}"]),
+    ("Слухає разом з {name}", ["Listening along with {name}", "Слушает вместе с {name}"]),
+    ("Слухає разом з другом", ["Listening along with a friend", "Слушает вместе с другом"]),
 ];
 
 #[cfg(test)]

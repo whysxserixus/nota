@@ -84,6 +84,8 @@
     "allow-listen-join",
     "allow-listen-auto-get",
     "allow-listen-auto-set",
+    "allow-listen-name-get",
+    "allow-listen-name-set",
     "allow-listen-auto-resume",
     "allow-sync-get",
     "allow-sync-set",

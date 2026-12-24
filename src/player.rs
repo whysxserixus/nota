@@ -101,6 +101,8 @@ pub(crate) fn emit_player(app: &AppHandle) {
             duration: np.duration.round() as i64,
             line,
             listen: String::new(),
+            company: String::new(),
+            lang: i18n::current(),
         }),
         (Some(track), false, "playing" | "buffering") => Some(discord::Presence {
             title: track.title.clone(),
@@ -113,6 +115,8 @@ pub(crate) fn emit_player(app: &AppHandle) {
             duration: np.duration.round() as i64,
             line,
             listen: listen::share_url(app).unwrap_or_default(),
+            company: listen::company(app),
+            lang: i18n::current(),
         }),
         _ => None,
     };
@@ -123,6 +127,7 @@ pub(crate) fn emit_player(app: &AppHandle) {
     media::update(app);
     let _ = app.emit("player-state", &np);
     listen::on_player(app, &np);
+    listen::watch_button(app, &np);
     sync::on_player(app, &np);
 }
 

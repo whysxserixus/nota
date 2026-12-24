@@ -636,6 +636,9 @@ pub(crate) fn autostart_get(app: AppHandle) -> bool {
 
 #[tauri::command]
 pub(crate) fn autostart_set(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    if enabled && !installed() {
+        return Err(tr("Це запасна копія Nota – запусти Nota.exe").into());
+    }
     let launcher = app.autolaunch();
     let result = if enabled { launcher.enable() } else { launcher.disable() };
     result.map_err(|err| trf("не вдалося змінити автозапуск: {err}", &[("err", &err)]))?;
@@ -688,6 +691,7 @@ pub(crate) fn language_set(app: AppHandle, shared: State<'_, Shared>, lang: Stri
     }
     let code = i18n::set(&lang);
     refresh_tray(&app);
+    emit_player(&app);
     #[cfg(windows)]
     taskbar::refresh(&app);
     if let Some(engine) = app.get_webview_window("engine") {

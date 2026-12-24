@@ -1,4 +1,19 @@
+/// Коміт збірки: номер версії в тестових збірок однаковий, тож без нього їх не розрізнити.
+fn stamp() {
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").args(args).output().ok().filter(|out| out.status.success())?;
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|text| !text.is_empty())
+    };
+    for name in ["HEAD", "logs/HEAD"] {
+        if let Some(path) = git(&["rev-parse", "--git-path", name]) {
+            println!("cargo:rerun-if-changed={path}");
+        }
+    }
+    println!("cargo:rustc-env=NOTA_BUILD={}", git(&["rev-parse", "--short=7", "HEAD"]).unwrap_or_else(|| "local".into()));
+}
+
 fn main() {
+    stamp();
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
             "engine_state",
@@ -80,6 +95,8 @@ fn main() {
             "listen_join",
             "listen_auto_get",
             "listen_auto_set",
+            "listen_name_get",
+            "listen_name_set",
             "listen_auto_resume",
             "sync_get",
             "sync_set",

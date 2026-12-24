@@ -25,8 +25,8 @@ const HOST_GONE: Duration = Duration::from_secs(180);
 const COOLDOWN: Duration = Duration::from_secs(3);
 /// Автокімната закривається після стількох хвилин без музики, щоб не тримати relay.
 const AUTO_IDLE: Duration = Duration::from_secs(10 * 60);
-/// Relay не створив автокімнату – наступна спроба не раніше.
-const AUTO_RETRY: Duration = Duration::from_secs(5 * 60);
+/// Relay не створив автокімнату: паузи перед наступними спробами, далі – остання з них.
+const AUTO_RETRY: [Duration; 5] = [Duration::from_secs(10), Duration::from_secs(30), Duration::from_secs(60), Duration::from_secs(120), Duration::from_secs(300)];
 /// Ручне «Завершити» призупиняє автокімнату до нового сеансу: тиша не коротша за це, а потім знову грає.
 const AUTO_SESSION_GAP: Duration = Duration::from_secs(2 * 60);
 const BACKOFF_MAX: u64 = 30;
@@ -57,9 +57,13 @@ pub(crate) struct Status {
     listeners: u32,
     connected: bool,
     host_name: String,
+    /// Ім'я, яке хост вписав навмисно (`room_track::Room.name`).
+    host_given: String,
     host_online: bool,
     /// Гість: назва треку хоста, який не вдалося ввімкнути.
     unavailable: String,
+    /// Хост слухає те, чого ця версія Nota ще не знає.
+    outdated: bool,
     /// Гість в іншому сервісі: трек хоста, який саме шукаємо, якого не знайшли або який у нас уже скінчився.
     searching: String,
     unmatched: String,
@@ -68,6 +72,8 @@ pub(crate) struct Status {
     trouble: String,
     /// Автокімнату призупинено ручним «Завершити».
     auto_paused: bool,
+    /// Чому в статусі Discord нема «Listen along»; порожньо – кнопка є. Значення – `Button`.
+    no_button: &'static str,
 }
 
 impl Status {
@@ -81,7 +87,7 @@ impl Status {
 
 impl Default for Status {
     fn default() -> Self {
-        Self { mode: "off", url: String::new(), listeners: 0, connected: false, host_name: String::new(), host_online: false, unavailable: String::new(), searching: String::new(), unmatched: String::new(), ended: String::new(), trouble: String::new(), auto_paused: false }
+        Self { mode: "off", url: String::new(), listeners: 0, connected: false, host_name: String::new(), host_given: String::new(), host_online: false, unavailable: String::new(), outdated: false, searching: String::new(), unmatched: String::new(), ended: String::new(), trouble: String::new(), auto_paused: false, no_button: "" }
     }
 }
 
@@ -231,6 +237,8 @@ struct Auto {
     /// Відколи музика не грає, поки призупинено.
     quiet_since: Option<Instant>,
     retry_at: Option<Instant>,
+    /// Скільки разів поспіль relay не створив автокімнату.
+    refused: usize,
     /// Поточну кімнату відкрито автоматично – її й закриваємо після тиші.
     room: bool,
     idle_since: Option<Instant>,
@@ -244,6 +252,8 @@ pub(crate) struct Listen {
     guest: Mutex<Guest>,
     auto: Mutex<Auto>,
     starting: AtomicBool,
+    /// Що ми востаннє сказали про кнопку в Discord: `None` – ще нічого.
+    button: Mutex<Option<&'static str>>,
     /// Відповідники треків хоста в нашому сервісі (`room_track::match_key`); `None` – певного збігу нема.
     matches: Mutex<HashMap<String, Option<Track>>>,
     /// Що саме шукаємо.
@@ -258,6 +268,7 @@ fn alive(app: &AppHandle, session: u64) -> bool {
 fn current(listen: &Listen) -> Status {
     let mut status = listen.status.locked().clone();
     status.auto_paused = listen.auto.locked().suppressed;
+    status.no_button = listen.button.locked().unwrap_or("silence");
     status
 }
 
@@ -282,11 +293,99 @@ pub(crate) fn is_guest(app: &AppHandle) -> bool {
     app.state::<Listen>().status.locked().mode == "guest"
 }
 
-/// Посилання для друзів, поки ми хост (кнопка в Discord).
+/// Посилання на кімнату для кнопки в Discord: хостова своя, а гостева – та сама, коли хост і сам показує її всім.
 pub(crate) fn share_url(app: &AppHandle) -> Option<String> {
     let listen = app.state::<Listen>();
     let status = listen.status.locked();
-    (status.mode == "host").then(|| status.url.clone())
+    (status.mode == "host" || status.connected && status.host_online).then(|| status.url.clone()).filter(|url| !url.is_empty())
+}
+
+/// Чи показує хост кімнату всім: `card` – його картка Discord увімкнена.
+fn public(app: &AppHandle) -> bool {
+    let shared = app.state::<Shared>();
+    let spotify = service::is_spotify(&shared);
+    let cfg = shared.config.locked();
+    !cfg.private_mode && if spotify { cfg.discord_spotify } else { cfg.discord_enabled }
+}
+
+/// Що гості мають знати про кімнату.
+fn room(app: &AppHandle) -> room_track::Room {
+    let name = host_given_name(&app.state::<Shared>().config.locked().listen_name);
+    let listeners = app.state::<Listen>().status.locked().listeners;
+    room_track::Room { public: public(app), count: listeners + 1, name }
+}
+
+/// Ім'я, вписане навмисно; ім'я користувача Windows сюди не потрапляє: воно буває справжнім, а Discord бачать усі.
+fn host_given_name(configured: &str) -> String {
+    configured.trim().chars().take(32).collect()
+}
+
+/// Рядок для картки Discord, поки в кімнаті є компанія; порожньо – слухаємо самі.
+pub(crate) fn company(app: &AppHandle) -> String {
+    let listen = app.state::<Listen>();
+    let status = listen.status.locked();
+    let count = |n: u32| trf("Слухають разом: {n}", &[("n", &n)]);
+    match status.mode {
+        "host" if status.listeners > 0 => count(status.listeners + 1),
+        "guest" if status.connected && status.host_online => match (status.host_given.as_str(), status.listeners) {
+            ("", 0 | 1) => tr("Слухає разом з другом").into(),
+            ("", n) => count(n),
+            (name, _) => trf("Слухає разом з {name}", &[("name", &name)]),
+        },
+        _ => String::new(),
+    }
+}
+
+/// Чому кнопки «Listen along» зараз нема; порожньо – вона є.
+fn no_button(app: &AppHandle, np: &NowPlaying) -> &'static str {
+    let listen = app.state::<Listen>();
+    let shared = app.state::<Shared>();
+    let (private, auto_host) = {
+        let cfg = shared.config.locked();
+        (cfg.private_mode, cfg.listen_auto_host)
+    };
+    if private {
+        return "private";
+    }
+    if !public(app) {
+        return "card";
+    }
+    if np.paused || !matches!(np.status.as_str(), "playing" | "buffering") {
+        return "silence";
+    }
+    if np.track.as_ref().is_some_and(Track::is_local) {
+        return "local";
+    }
+    if share_url(app).is_some() {
+        return "";
+    }
+    if is_guest(app) {
+        return "guest";
+    }
+    let auto = listen.auto.locked();
+    match () {
+        _ if listen.starting.load(Ordering::Relaxed) => "starting",
+        _ if !auto_host => "manual",
+        _ if auto.suppressed => "paused",
+        _ if auto.retry_at.is_some_and(|at| Instant::now() < at) => "relay",
+        _ => "starting",
+    }
+}
+
+/// Стежить за кнопкою в статусі Discord: зміну видно в діалозі, а причину – в журналі.
+pub(crate) fn watch_button(app: &AppHandle, np: &NowPlaying) {
+    let now = no_button(app, np);
+    let listen = app.state::<Listen>();
+    let before = listen.button.locked().replace(now);
+    if before == Some(now) {
+        return;
+    }
+    if now.is_empty() {
+        log::info!("Discord: кнопка «Listen along» є ({})", if is_guest(app) { "кімната хоста" } else { "своя кімната" });
+    } else if before.is_none_or(str::is_empty) || now != "silence" {
+        log::info!("Discord: кнопки «Listen along» нема: {now}");
+    }
+    emit(app);
 }
 
 /// Завершує будь-який режим: хост закриває кімнату, гість виходить.
@@ -431,6 +530,8 @@ async fn create_room(app: &AppHandle, auto: bool) -> Result<Status, String> {
         state.idle_since = None;
         state.suppressed = false;
         state.quiet_since = None;
+        state.retry_at = None;
+        state.refused = 0;
     }
     let status = Status { mode: "host", url: format!("{LANDING}{}", created.room), ..Default::default() };
     *listen.status.locked() = status.clone();
@@ -466,6 +567,25 @@ pub(crate) async fn listen_auto_resume(app: AppHandle) -> Result<Status, String>
     }
     emit(&app);
     start_host(&app, true).await
+}
+
+#[tauri::command]
+pub(crate) fn listen_name_get(app: AppHandle) -> String {
+    app.state::<Shared>().config.locked().listen_name.clone()
+}
+
+/// Ім'я для друзів; порожнє – друзі бачать ім'я користувача Windows, а Discord – нічого.
+#[tauri::command]
+pub(crate) fn listen_name_set(app: AppHandle, name: String) -> String {
+    let name = host_given_name(&name.replace(char::is_control, " "));
+    {
+        let shared = app.state::<Shared>();
+        let mut cfg = shared.config.locked();
+        cfg.listen_name = name.clone();
+        config::save(&app, &cfg);
+    }
+    emit_player(&app);
+    name
 }
 
 #[tauri::command]
@@ -542,10 +662,19 @@ fn maybe_auto_start(app: &AppHandle, np: &NowPlaying) {
     if listen.auto.locked().retry_at.is_some_and(|t| Instant::now() < t) {
         return;
     }
+    if np.service == Source::Spotify && spotify::mute(app).is_some() {
+        return;
+    }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        if start_host(&handle, true).await.is_err() {
-            handle.state::<Listen>().auto.locked().retry_at = Some(Instant::now() + AUTO_RETRY);
+        // Порожня помилка – кімната вже не потрібна (саме приєднались до чужої), це не відмова relay.
+        if start_host(&handle, true).await.is_err_and(|error| !error.is_empty()) {
+            let listen = handle.state::<Listen>();
+            let mut auto = listen.auto.locked();
+            let pause = AUTO_RETRY[auto.refused.min(AUTO_RETRY.len() - 1)];
+            auto.refused += 1;
+            auto.retry_at = Some(Instant::now() + pause);
+            log::warn!("«Слухати разом»: автокімнати нема, ще одна спроба за {} с", pause.as_secs());
         }
     });
 }
@@ -653,7 +782,7 @@ fn state_message(state: &RoomState) -> Message {
     Message::text(serde_json::json!({ "t": "state", "state": state }).to_string())
 }
 
-fn snapshot(np: &NowPlaying, next: Option<&Track>, seen: Option<Instant>, host: &Host) -> Option<RoomState> {
+fn snapshot(np: &NowPlaying, next: Option<&Track>, seen: Option<Instant>, host: &Host, room: &room_track::Room) -> Option<RoomState> {
     // Локального файлу гості не мають, а після перемикання сервісу черга буває порожня: для них хост на паузі там, де
     // був останній спільний трек.
     let Some(track) = np.track.as_ref().filter(|track| !track.is_local()) else {
@@ -666,11 +795,11 @@ fn snapshot(np: &NowPlaying, next: Option<&Track>, seen: Option<Instant>, host: 
     if np.status == "playing" {
         position += seen.map(|t| t.elapsed().as_secs_f64().min(5.0)).unwrap_or(0.0);
     }
-    let (video_id, cover) = room_track::pack(track, next);
+    let (video_id, artist, cover) = room_track::pack(track, next, room);
     Some(RoomState {
         video_id,
         title: track.title.clone(),
-        artist: track.artist.clone(),
+        artist,
         cover,
         position_ms: (position * 1000.0).round() as i64,
         playing: !np.paused,
@@ -694,8 +823,8 @@ pub(crate) fn on_player(app: &AppHandle, np: &NowPlaying) {
     let mut host = listen.host.locked();
     let Some(tx) = host.tx.clone() else { return };
     let shared = app.state::<Shared>();
-    let Some(next) = snapshot(np, upcoming(&shared).as_ref(), seen(&shared, np.service == Source::Spotify), &host) else { return };
-    if host.sent.as_ref().is_some_and(|(last, at)| !changed(last, at.elapsed().as_millis() as i64, &next)) {
+    let Some(next) = snapshot(np, upcoming(&shared).as_ref(), seen(&shared, np.service == Source::Spotify), &host, &room(app)) else { return };
+    if host.sent.as_ref().is_some_and(|(last, at)| !changed(last, at.elapsed().as_millis() as i64, &next) && last.cover == next.cover) {
         return;
     }
     host.sent = Some((next.clone(), Instant::now()));
@@ -709,7 +838,7 @@ fn publish_now(app: &AppHandle) -> Option<RoomState> {
     let (after, seen) = (upcoming(&shared), seen(&shared, np.service == Source::Spotify));
     let listen = app.state::<Listen>();
     let mut host = listen.host.locked();
-    let next = snapshot(&np, after.as_ref(), seen, &host)?;
+    let next = snapshot(&np, after.as_ref(), seen, &host, &room(app))?;
     host.sent = Some((next.clone(), Instant::now()));
     Some(next)
 }
@@ -820,7 +949,11 @@ fn host_message(app: &AppHandle, session: u64, text: &str) -> Option<RoomState> 
             s.connected = true;
             s.listeners = listeners.unwrap_or(0);
         }),
-        "listeners" => set(app, session, |s| s.listeners = listeners.unwrap_or(0)),
+        "listeners" => {
+            set(app, session, |s| s.listeners = listeners.unwrap_or(0));
+            // Гості теж показують, скільки нас: звідси новий стан іде й до них.
+            emit_player(app);
+        }
         "pong" => {
             let first = {
                 let listen = app.state::<Listen>();
@@ -929,6 +1062,46 @@ fn room_state(value: &Value) -> Option<RoomState> {
     room_track::known(&state).then_some(state)
 }
 
+/// Що хост сказав про кімнату: чи можна кликати в неї з нашої картки, як його звати й скільки нас.
+fn meet(app: &AppHandle, session: u64, state: Option<&RoomState>) {
+    let listen = app.state::<Listen>();
+    let room = state.map(room_track::room).unwrap_or_default();
+    let url = if room.public { format!("{LANDING}{}", listen.guest.locked().room) } else { String::new() };
+    {
+        let status = listen.status.locked();
+        if status.url == url && status.host_given == room.name && status.listeners == room.count {
+            return;
+        }
+    }
+    set(app, session, |s| {
+        s.url = url;
+        if !room.name.is_empty() {
+            s.host_name = room.name.clone();
+        }
+        s.host_given = room.name;
+        s.listeners = room.count;
+    });
+}
+
+/// Трек хоста з сервісу, якого ця Nota не знає: мовчимо й кажемо, що треба оновитись.
+fn too_new(app: &AppHandle, session: u64, value: &Value) {
+    let new = serde_json::from_value::<RoomState>(value.clone()).is_ok_and(|state| room_track::newer(&state));
+    let listen = app.state::<Listen>();
+    if listen.status.locked().outdated == new {
+        return;
+    }
+    if new {
+        {
+            let mut guest = listen.guest.locked();
+            guest.state = None;
+            guest.loaded = None;
+        }
+        log::warn!("«Слухати разом»: хост грає те, чого ця версія не знає");
+        stop_playback(app);
+    }
+    set(app, session, |s| s.outdated = new);
+}
+
 fn guest_message(app: &AppHandle, session: u64, text: &str) -> Option<&'static str> {
     let msg: Value = serde_json::from_str(text).ok()?;
     let listen = app.state::<Listen>();
@@ -936,15 +1109,20 @@ fn guest_message(app: &AppHandle, session: u64, text: &str) -> Option<&'static s
         "welcome" => {
             let name: String = msg["name"].as_str().unwrap_or_default().chars().take(32).collect();
             let online = msg["host"].as_bool().unwrap_or(false);
-            listen.guest.locked().state = room_state(&msg["state"]);
+            let state = room_state(&msg["state"]);
+            too_new(app, session, &msg["state"]);
+            listen.guest.locked().state = state.clone();
             set(app, session, |s| {
                 s.connected = true;
                 s.host_name = name;
             });
+            meet(app, session, state.as_ref());
             online
         }
         "state" => {
+            too_new(app, session, &msg["state"]);
             let state = room_state(&msg["state"])?;
+            meet(app, session, Some(&state));
             listen.guest.locked().state = Some(state);
             true
         }
@@ -1112,11 +1290,13 @@ fn sync(app: &AppHandle) {
         listen.status.locked().fresh_track();
         emit(app);
         let id = track.video_id.clone();
+        let how = if heard.source == service && heard.id == id { "той самий id" } else { "відповідник" };
+        let picked = format!("«{} – {}» [{:?} {id}, {:.0} с, {how}; у хоста {:?} «{}», {:.0} с]", track.title, track.artist, track.source, track.duration, heard.source, heard.song.title, heard.song.duration);
         if !shared.playback.locked().replace(vec![track], 0) {
             return;
         }
         *shared.resume.locked() = Some(Resume { video_id: id, start: target as f64 / 1000.0, paused: !state.playing, sent: false });
-        log::info!("«Слухати разом»: гість вмикає трек хоста з {:.1} с ({})", target as f64 / 1000.0, if state.playing { "грає" } else { "пауза" });
+        log::info!("«Слухати разом»: гість вмикає {picked} з {:.1} с ({})", target as f64 / 1000.0, if state.playing { "грає" } else { "пауза" });
         resume_session(app, false);
         emit_queue(app);
         emit_player(app);
@@ -1276,9 +1456,9 @@ mod tests {
         let track = Track { video_id: "loc-00112233aabbccdd".into(), title: "Файл".into(), source: playback::Source::Local, ..Default::default() };
         let np = NowPlaying { track: Some(track), status: "playing".into(), position: 5.0, ..Default::default() };
         let mut host = Host::default();
-        assert!(snapshot(&np, None, None, &host).is_none());
+        assert!(snapshot(&np, None, None, &host, &Default::default()).is_none());
         host.sent = Some((state(70_000, true, 1), Instant::now()));
-        let seen = snapshot(&np, None, None, &host).unwrap();
+        let seen = snapshot(&np, None, None, &host, &Default::default()).unwrap();
         assert_eq!((seen.video_id.as_str(), seen.playing, seen.position_ms), ("dQw4w9WgXcQ", false, 70_000));
         assert!(room_state(&serde_json::json!({ "videoId": "loc-00112233aabbccdd" })).is_none());
     }

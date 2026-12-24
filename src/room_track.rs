@@ -2,7 +2,7 @@
 //! назву, артиста й адресу обкладинки (до 512), тож решта їде в самій адресі після `#`: браузер і старіші Nota цю
 //! частину не читають, а relay міняти не треба.
 //!
-//! `…обкладинка#nota&s=s&t=<id Spotify>&d=259&i=<ISRC>&nt=<далі: назва>&na=<артист>&nd=<секунди>&al=<альбом>`
+//! `…обкладинка#nota&s=s&t=<id Spotify>&p=1&n=2&d=259&i=<ISRC>&nt=<далі: назва>&na=<артист>&nd=<секунди>&al=<альбом>`
 
 use crate::import::{song_key, Song};
 use crate::listen::RoomState;
@@ -16,6 +16,17 @@ const OLD_LIMIT: usize = 256;
 /// Замість `videoId` у треку Spotify: у кожного свій, але не 11 символів, тож відео YouTube з таким id не існує.
 const SPOTIFY_ID: &str = "sp-";
 const NO_COVER: &str = "https://open.spotify.com/";
+
+/// Що хост каже про саму кімнату. Старіші Nota не кажуть нічого.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Room {
+    /// Хост і сам показує її всім у статусі Discord, тож гість може кликати в неї теж.
+    pub public: bool,
+    /// Скільки слухає разом із хостом; 0 – невідомо.
+    pub count: u32,
+    /// Ім'я, яке хост вписав навмисно: лише таке можна показати в Discord.
+    pub name: String,
+}
 
 /// Трек хоста, як його почув гість.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -64,8 +75,8 @@ fn split(artist: &str) -> Vec<String> {
     artist.split(", ").map(str::trim).filter(|name| !name.is_empty()).map(str::to_string).collect()
 }
 
-/// `(videoId, адреса обкладинки)` для relay. Додаємо від найважливішого, поки влазить.
-pub(crate) fn pack(track: &Track, next: Option<&Track>) -> (String, String) {
+/// `(videoId, артист, адреса обкладинки)` для relay. Додаємо від найважливішого, поки влазить.
+pub(crate) fn pack(track: &Track, next: Option<&Track>, room: &Room) -> (String, String, String) {
     let spotify = track.is_spotify();
     let id = if spotify { format!("{SPOTIFY_ID}{}", track.video_id.get(5..).unwrap_or(&track.video_id)) } else { track.video_id.clone() };
     let cover = match track.cover.as_str() {
@@ -77,12 +88,27 @@ pub(crate) fn pack(track: &Track, next: Option<&Track>) -> (String, String) {
     let list = |names: &[String]| names.iter().map(|name| escape(name)).collect::<Vec<_>>().join(";");
     let artists = names(track);
     let mut parts = vec![if spotify { format!("&s=s&t={}", track.video_id) } else { "&s=y".to_string() }];
+    if room.public {
+        parts.push("&p=1".into());
+    }
+    if room.count > 1 {
+        parts.push(format!("&n={}", room.count));
+    }
     if track.duration > 0.0 {
         parts.push(format!("&d={}", track.duration.round()));
     }
     // «Tyler, The Creator» – один артист, а не двоє.
-    if artists != split(&track.artist) {
-        parts.push(format!("&ar={}", list(&artists)));
+    let mut artist = track.artist.clone();
+    if spotify || artists != split(&track.artist) {
+        let part = format!("&ar={}", list(&artists));
+        // Старіші Nota треку Spotify не зіграють і покажуть лише назву та артиста: хай там буде, що робити.
+        if spotify && cover.len() + MARK.len() + parts.iter().map(String::len).sum::<usize>() + part.len() <= limit {
+            artist = tr("Онови Nota, щоб чути треки зі Spotify").into();
+        }
+        parts.push(part);
+    }
+    if !room.name.is_empty() {
+        parts.push(format!("&hn={}", escape(&room.name)));
     }
     if !track.isrc.is_empty() {
         parts.push(format!("&i={}", escape(&track.isrc)));
@@ -99,10 +125,10 @@ pub(crate) fn pack(track: &Track, next: Option<&Track>) -> (String, String) {
         if out.len() + part.len() <= limit {
             out.push_str(part);
         } else if at == 0 {
-            return (id, cover);
+            return (id, track.artist.clone(), cover);
         }
     }
-    (id, out)
+    (id, artist, out)
 }
 
 /// Старіший хост нічого після `#` не додає: він завжди на YouTube Music.
@@ -134,6 +160,21 @@ pub(crate) fn known(state: &RoomState) -> bool {
         Source::Spotify => true,
         _ => !heard.id.is_empty() && !heard.id.starts_with(SPOTIFY_ID) && playback::valid_video_id(&heard.id) && !playback::is_local(&heard.id),
     }
+}
+
+/// Трек із сервісу, якого ця версія ще не знає: хост позначив його інакше, ніж уміємо читати.
+pub(crate) fn newer(state: &RoomState) -> bool {
+    !state.video_id.is_empty() && !playback::is_local(&state.video_id) && (!known(state) || state.cover.split_once(MARK).is_some_and(|(_, extra)| !matches!(service_mark(extra), "" | "s" | "y")))
+}
+
+pub(crate) fn room(state: &RoomState) -> Room {
+    let extra = state.cover.split_once(MARK).map(|(_, extra)| extra).unwrap_or_default();
+    let field = |name: &str| extra.split('&').find_map(|part| part.strip_prefix(name)).unwrap_or_default();
+    Room { public: field("p=") == "1", count: field("n=").parse().unwrap_or(0), name: unescape(field("hn=")).trim().chars().take(32).collect() }
+}
+
+fn service_mark(extra: &str) -> &str {
+    extra.split('&').find_map(|part| part.strip_prefix("s=")).unwrap_or_default()
 }
 
 impl Heard {
@@ -187,9 +228,13 @@ mod tests {
         }
     }
 
+    fn host() -> Room {
+        Room { public: true, count: 3, name: "Оля & Ко".into() }
+    }
+
     fn sent(track: &Track, next: Option<&Track>) -> RoomState {
-        let (video_id, cover) = pack(track, next);
-        RoomState { video_id, cover, title: track.title.clone(), artist: track.artist.clone(), ..Default::default() }
+        let (video_id, artist, cover) = pack(track, next, &host());
+        RoomState { video_id, cover, title: track.title.clone(), artist, ..Default::default() }
     }
 
     #[test]
@@ -206,6 +251,13 @@ mod tests {
         assert_eq!(heard.cover, spotify().cover);
         let next = heard.next.clone().unwrap();
         assert_eq!((next.title.as_str(), next.artists.clone(), next.duration), ("Обійми / Live", vec!["Океан Ельзи".to_string()], 224.0));
+        // Старіша Nota покаже лише назву й «артиста» – там і сказано, що робити.
+        assert_eq!(state.artist, "Онови Nota, щоб чути треки зі Spotify");
+        assert_eq!(room(&state), host());
+        assert!(!newer(&state));
+        let plain = pack(&spotify(), None, &Room::default()).2;
+        assert_eq!(room(&RoomState { cover: plain, ..state.clone() }), Room::default());
+        assert!(newer(&RoomState { video_id: "xx-4iV5W9uYEdYUVa7".into(), cover: "https://a/b#nota&s=t&t=1".into(), ..Default::default() }));
         assert!(known(&state) && heard.exact().lead_artist() == "Tyler, The Creator");
     }
 
@@ -222,7 +274,7 @@ mod tests {
         assert_eq!(heard.song.artists, ["Гурт", "Гість"]);
         // Задовга адреса лишається як є.
         let long = Track { cover: format!("https://x/{}", "a".repeat(250)), ..track };
-        assert_eq!(pack(&long, None).1, long.cover);
+        assert_eq!(pack(&long, None, &host()).2, long.cover);
     }
 
     #[test]

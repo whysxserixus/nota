@@ -1,4 +1,5 @@
 use crate::config::DiscordButton;
+use crate::i18n::tr;
 use discord_rich_presence::{
     activity::{Activity, ActivityType, Assets, Button, StatusDisplayType, Timestamps},
     DiscordIpc, DiscordIpcClient,
@@ -22,8 +23,12 @@ pub struct Presence {
     pub started_at: i64,
     pub duration: i64,
     pub line: String,
-    /// Посилання «Слухати разом», поки ми хост; порожнє – кнопки нема.
+    /// Посилання на кімнату «Слухати разом»; порожнє – кнопки нема.
     pub listen: String,
+    /// З ким слухаємо: «Слухають разом: 2»; порожньо – самі.
+    pub company: String,
+    /// Мова наших підписів: перемкнули – картку шлемо наново.
+    pub lang: &'static str,
 }
 
 #[derive(Clone)]
@@ -48,22 +53,16 @@ fn client_id(configured: &str) -> String {
     }
 }
 
-/// Порожній `discord_buttons` → одна кнопка на трек у YouTube Music (підпис бачать інші, тож англійською).
-fn default_buttons() -> Vec<DiscordButton> {
-    vec![DiscordButton {
-        label: "Listen on YouTube Music".into(),
-        url: "https://music.youtube.com/watch?v={videoId}".into(),
-    }]
-}
-
-/// Підпис кнопки бачать інші в Discord, тож англійською (≤32 байти).
-const LISTEN_LABEL: &str = "Listen along";
-const SPOTIFY_LABEL: &str = "Listen on Spotify";
+/// Наші підписи – мовою Nota (`tr`). Discord приймає до 32 байтів, а кирилична літера – це два.
+const LISTEN_LABEL: &str = "Слухати разом";
+const SPOTIFY_LABEL: &str = "Слухати у Spotify";
+const YOUTUBE_LABEL: &str = "Слухати в YouTube Music";
 
 impl Handle {
     pub fn start(client_id_override: &str, buttons: &[DiscordButton]) -> Self {
         let client_id = client_id(client_id_override);
-        let buttons = if buttons.is_empty() { default_buttons() } else { valid_buttons(buttons) };
+        // Порожній `discord_buttons` → наша кнопка на трек; свої кнопки користувача лишаються, як він їх написав.
+        let buttons = (!buttons.is_empty()).then(|| valid_buttons(buttons));
         let (tx, rx) = mpsc::channel::<Msg>();
         thread::Builder::new()
             .name("nota-discord".into())
@@ -78,11 +77,8 @@ impl Handle {
                 // від зміни треку чи появи кнопок (кластер швидких оновлень).
                 let mut last_shown: Option<Presence> = None;
                 loop {
-                    let burst = match (&pending, &last_shown) {
-                        (Some(Msg::Show(p)), Some(prev)) => !line_only(prev, p),
-                        _ => true,
-                    };
-                    let wait = match (&pending, next_send(&sent, burst)) {
+                    let pace = pending.as_ref().map_or(Pace::Burst, |msg| pace(last_shown.as_ref(), msg));
+                    let wait = match (&pending, next_send(&sent, pace)) {
                         (Some(_), Some(at)) if client.is_some() => at.saturating_duration_since(Instant::now()).max(Duration::from_millis(50)),
                         _ => RETRY,
                     };
@@ -100,14 +96,17 @@ impl Handle {
                     if std::env::var_os("NOTA_DISCORD").is_some() {
                         match &msg {
                             Msg::Clear => log::info!("Discord: картки нема"),
-                            Msg::Show(p) => log::info!("Discord: {} – {} | {} | {}", p.title, p.artist, p.line, p.listen),
+                            Msg::Show(p) => {
+                                let labels: Vec<_> = links(p, buttons.as_deref()).into_iter().map(|(label, _)| label).collect();
+                                log::info!("Discord: {} – {} | {} | {} | {} | {}", p.title, p.artist, p.line, about(p), labels.join(", "), p.listen);
+                            }
                         }
                         pending = None;
                         continue;
                     }
                     // Прибрати картку треба одразу, навіть коли ліміт оновлень вичерпано: Discord стирає її, щойно
                     // закрито з'єднання. Без з'єднання нічого й не показано.
-                    if matches!(msg, Msg::Clear) && (client.is_none() || next_send(&sent, true).is_some_and(|at| Instant::now() < at)) {
+                    if matches!(msg, Msg::Clear) && (client.is_none() || next_send(&sent, Pace::Burst).is_some_and(|at| Instant::now() < at)) {
                         if let Some(mut open) = client.take() {
                             let _ = open.close();
                             last_attempt = None;
@@ -116,11 +115,7 @@ impl Handle {
                         continue;
                     }
                     // Міг надійти новіший pending, поки чекали – класифікуємо саме той стан, що шлемо.
-                    let burst = match (&msg, &last_shown) {
-                        (Msg::Show(p), Some(prev)) => !line_only(prev, p),
-                        _ => true,
-                    };
-                    if next_send(&sent, burst).is_some_and(|at| Instant::now() < at) {
+                    if next_send(&sent, self::pace(last_shown.as_ref(), &msg)).is_some_and(|at| Instant::now() < at) {
                         continue;
                     }
                     if client.is_none() {
@@ -137,7 +132,7 @@ impl Handle {
                     let Some(active) = client.as_mut() else { continue };
                     let result = match &msg {
                         Msg::Clear => active.clear_activity(),
-                        Msg::Show(p) => active.set_activity(build(p, &buttons)),
+                        Msg::Show(p) => active.set_activity(build(p, buttons.as_deref())),
                     }
                     .and_then(|()| active.recv());
                     match result {
@@ -185,6 +180,8 @@ impl Handle {
                     && a.line == b.line
                     && a.video_id == b.video_id
                     && a.listen == b.listen
+                    && a.company == b.company
+                    && a.lang == b.lang
                     && a.cover == b.cover
                     && a.duration == b.duration
                     && (a.started_at - b.started_at).abs() <= 3
@@ -245,15 +242,35 @@ const RETRY: Duration = Duration::from_secs(15);
 /// з інтервалом від 1 с, щоб кнопка з'явилася одразу. Проста зміна рядка тексту того самого треку
 /// йде eager – мінімальний зазор `QUICK_GAP`, щоб презенс вирівнювався на реальний старт рядка.
 const QUICK_GAP: Duration = Duration::from_secs(1);
+const CALM_GAP: Duration = Duration::from_secs(8);
 const BURST: usize = 3;
 const BURST_WINDOW: Duration = Duration::from_secs(8);
 const WINDOW: Duration = Duration::from_secs(20);
 const WINDOW_SENDS: usize = 5;
 
-/// Чи однакові всі поля, крім рядка тексту (і `started_at`): тоді оновлення – лише зміна `line`.
+/// Наскільки поспішає оновлення.
+#[derive(Clone, Copy, PartialEq)]
+enum Pace {
+    /// Інший трек або кнопки.
+    Burst,
+    /// Лише рядок тексту.
+    Line,
+    /// Лише хто слухає разом: почекає, щоб не забрати місце в зміни треку.
+    Company,
+}
+
+fn pace(shown: Option<&Presence>, next: &Msg) -> Pace {
+    match (shown, next) {
+        (Some(prev), Msg::Show(next)) if line_only(prev, next) => if prev.line == next.line { Pace::Company } else { Pace::Line },
+        _ => Pace::Burst,
+    }
+}
+
+/// Чи однакові всі поля, крім рядка тексту й компанії (і `started_at`).
 fn line_only(prev: &Presence, next: &Presence) -> bool {
     prev.video_id == next.video_id
         && prev.listen == next.listen
+        && prev.lang == next.lang
         && prev.title == next.title
         && prev.artist == next.artist
         && prev.cover == next.cover
@@ -262,12 +279,19 @@ fn line_only(prev: &Presence, next: &Presence) -> bool {
 
 /// Коли можна слати наступне оновлення; `sent` – час останніх відправлень (не більше `WINDOW_SENDS`).
 /// Базовий зазор – завжди `QUICK_GAP`: зміна рядка тексту йде eager, вирівнюючись на реальний старт
-/// рядка. `burst == true` (зміна треку / поява кнопок) додає кластер – до `BURST` за `BURST_WINDOW`.
+/// рядка. `Pace::Burst` (зміна треку / поява кнопок) додає кластер – до `BURST` за `BURST_WINDOW`, а `Pace::Company`
+/// чекає `CALM_GAP` і завжди лишає одне оновлення вільним.
 /// Жорсткий ліміт Discord – `WINDOW_SENDS` за `WINDOW` – діє завжди, в обох режимах.
-fn next_send(sent: &VecDeque<Instant>, burst: bool) -> Option<Instant> {
+fn next_send(sent: &VecDeque<Instant>, pace: Pace) -> Option<Instant> {
     let nth_last = |n: usize| (sent.len() >= n).then(|| sent[sent.len() - n]);
     let mut at = *sent.back()? + QUICK_GAP;
-    if burst {
+    if pace == Pace::Company {
+        at += CALM_GAP - QUICK_GAP;
+        if let Some(t) = nth_last(WINDOW_SENDS - 1) {
+            at = at.max(t + WINDOW);
+        }
+    }
+    if pace == Pace::Burst {
         if let Some(t) = nth_last(BURST) {
             at = at.max(t + BURST_WINDOW);
         }
@@ -286,12 +310,18 @@ fn image_url(p: &Presence) -> Option<String> {
     (!p.video_id.is_empty() && !p.spotify).then(|| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", p.video_id))
 }
 
-fn build<'a>(p: &Presence, buttons: &'a [DiscordButton]) -> Activity<'a> {
+/// Підпис під обкладинкою: компанія спереду, щоб довга назва альбому її не обрізала.
+fn about(p: &Presence) -> String {
+    [p.company.as_str(), &p.album].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
+fn build(p: &Presence, buttons: Option<&[DiscordButton]>) -> Activity<'static> {
     let mut assets = Assets::new();
     if let Some(url) = image_url(p) {
         assets = assets.large_image(url);
-        if !p.album.is_empty() {
-            assets = assets.large_text(fit(&p.album));
+        let about = about(p);
+        if !about.is_empty() {
+            assets = assets.large_text(fit(&about));
         }
     }
     let mut stamps = Timestamps::new().start(p.started_at);
@@ -317,11 +347,13 @@ fn build<'a>(p: &Presence, buttons: &'a [DiscordButton]) -> Activity<'a> {
     activity
 }
 
-/// «Listen along» – першою, далі кнопки з конфігу (або на YouTube Music); Discord показує максимум дві.
+/// «Слухати разом» – першою, далі кнопки з конфігу (`None` – на YouTube Music); Discord показує максимум дві.
 /// Party secrets (кнопка «Join» самого Discord) несумісні з buttons, тому їх не шлемо.
-fn links(p: &Presence, buttons: &[DiscordButton]) -> Vec<(String, String)> {
-    let listen = (!p.listen.is_empty() && p.listen.len() <= 512).then(|| (LISTEN_LABEL.to_string(), p.listen.clone()));
-    let spotify = p.spotify.then(|| (SPOTIFY_LABEL.to_string(), format!("https://open.spotify.com/track/{}", p.video_id)));
+fn links(p: &Presence, buttons: Option<&[DiscordButton]>) -> Vec<(String, String)> {
+    let ours = [DiscordButton { label: tr(YOUTUBE_LABEL).into(), url: "https://music.youtube.com/watch?v={videoId}".into() }];
+    let buttons = buttons.unwrap_or(&ours);
+    let listen = (!p.listen.is_empty() && p.listen.len() <= 512).then(|| (tr(LISTEN_LABEL).to_string(), p.listen.clone()));
+    let spotify = p.spotify.then(|| (tr(SPOTIFY_LABEL).to_string(), format!("https://open.spotify.com/track/{}", p.video_id)));
     listen
         .into_iter()
         .chain(spotify)
@@ -372,8 +404,35 @@ mod tests {
     }
 
     #[test]
-    fn default_button_is_valid() {
-        assert_eq!(valid_buttons(&default_buttons()), default_buttons());
+    fn our_labels_fit_in_every_language() {
+        for label in [LISTEN_LABEL, SPOTIFY_LABEL, YOUTUBE_LABEL] {
+            for (index, lang) in crate::i18n::LANGS.iter().enumerate() {
+                let text = crate::i18n::tr_in(index, label);
+                assert!(text.len() <= 32, "{lang}: {text}");
+                assert_eq!(text == label, *lang == "uk", "{lang}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn company_stands_before_the_album() {
+        let with = |company: &str, album: &str| about(&Presence { company: company.into(), album: album.into(), ..presence("") });
+        assert_eq!(with("Слухають разом: 2", "IGOR"), "Слухають разом: 2 · IGOR");
+        assert_eq!((with("", "IGOR"), with("Слухають разом: 2", "")), ("IGOR".into(), "Слухають разом: 2".into()));
+    }
+
+    #[test]
+    fn company_waits_and_leaves_room_for_the_next_track() {
+        let t = Instant::now();
+        let at = |s: u64| Some(t + Duration::from_secs(s));
+        let alone = presence("https://a/listen#x");
+        let two = Msg::Show(Presence { company: "Слухають разом: 2".into(), ..alone.clone() });
+        assert!(pace(Some(&alone), &two) == Pace::Company);
+        assert!(pace(Some(&alone), &Msg::Show(Presence { line: "ля".into(), company: "x".into(), ..alone.clone() })) == Pace::Line);
+        assert!(pace(Some(&alone), &Msg::Show(Presence { video_id: "x".into(), company: "x".into(), ..alone.clone() })) == Pace::Burst);
+        assert_eq!(next_send(&sends(t, &[0]), Pace::Company), at(8));
+        assert_eq!(next_send(&sends(t, &[0, 5, 8, 9]), Pace::Company), at(20));
+        assert_eq!(next_send(&sends(t, &[0, 5, 8, 9]), Pace::Burst), at(13));
     }
 
     fn presence(listen: &str) -> Presence {
@@ -388,6 +447,8 @@ mod tests {
             duration: 0,
             line: String::new(),
             listen: listen.into(),
+            company: String::new(),
+            lang: "uk",
         }
     }
 
@@ -396,18 +457,17 @@ mod tests {
         let url = "https://whysxserixus.github.io/nota/listen/#AbCdEfGhIjKlMnOpQrSt_-";
         let custom = [button("me", "https://example.com/me"), button("b", "https://b.example")];
         let labels = |list: Vec<(String, String)>| list.into_iter().map(|(label, _)| label).collect::<Vec<_>>();
-        assert_eq!(labels(links(&presence(url), &custom)), [LISTEN_LABEL, "me"]);
-        assert_eq!(labels(links(&presence(""), &custom)), ["me", "b"]);
-        let with_default = links(&presence(url), &default_buttons());
+        assert_eq!(labels(links(&presence(url), Some(&custom))), [tr(LISTEN_LABEL), "me"]);
+        assert_eq!(labels(links(&presence(""), Some(&custom))), ["me", "b"]);
+        let with_default = links(&presence(url), None);
         assert_eq!(with_default[0].1, url);
         assert_eq!(with_default[1].1, "https://music.youtube.com/watch?v=dQw4w9WgXcQ");
-        assert!(LISTEN_LABEL.len() <= 32);
     }
 
     #[test]
     fn spotify_track_links_to_spotify_only() {
         let track = Presence { spotify: true, video_id: "4iV5W9uYEdYUVa79Axb7Rh".into(), ..presence("") };
-        assert_eq!(links(&track, &default_buttons()), [(SPOTIFY_LABEL.to_string(), "https://open.spotify.com/track/4iV5W9uYEdYUVa79Axb7Rh".to_string())]);
+        assert_eq!(links(&track, None), [(tr(SPOTIFY_LABEL).to_string(), "https://open.spotify.com/track/4iV5W9uYEdYUVa79Axb7Rh".to_string())]);
         assert_eq!(image_url(&track), None);
     }
 
@@ -419,13 +479,13 @@ mod tests {
     fn short_burst_then_at_most_five_updates_in_20_s() {
         let t = Instant::now();
         let at = |s: u64| Some(t + Duration::from_secs(s));
-        assert_eq!(next_send(&VecDeque::new(), true), None);
-        assert_eq!(next_send(&sends(t, &[0]), true), at(1));
-        assert_eq!(next_send(&sends(t, &[0, 1]), true), at(2));
-        assert_eq!(next_send(&sends(t, &[0, 1, 2]), true), at(8));
-        assert_eq!(next_send(&sends(t, &[0, 30, 31]), true), at(32));
-        assert_eq!(next_send(&sends(t, &[0, 1, 2, 8, 9]), true), at(20));
-        assert_eq!(next_send(&sends(t, &[0, 4, 8, 12, 16]), true), at(20));
+        assert_eq!(next_send(&VecDeque::new(), Pace::Burst), None);
+        assert_eq!(next_send(&sends(t, &[0]), Pace::Burst), at(1));
+        assert_eq!(next_send(&sends(t, &[0, 1]), Pace::Burst), at(2));
+        assert_eq!(next_send(&sends(t, &[0, 1, 2]), Pace::Burst), at(8));
+        assert_eq!(next_send(&sends(t, &[0, 30, 31]), Pace::Burst), at(32));
+        assert_eq!(next_send(&sends(t, &[0, 1, 2, 8, 9]), Pace::Burst), at(20));
+        assert_eq!(next_send(&sends(t, &[0, 4, 8, 12, 16]), Pace::Burst), at(20));
     }
 
     #[test]
@@ -433,10 +493,10 @@ mod tests {
         let t = Instant::now();
         let at = |s: u64| Some(t + Duration::from_secs(s));
         // Зміна рядка – eager: наступна дозволена через QUICK_GAP=1 с, без кластера й сітки STEP.
-        assert_eq!(next_send(&sends(t, &[0]), false), at(1));
-        assert_eq!(next_send(&sends(t, &[0, 1, 2]), false), at(3));
+        assert_eq!(next_send(&sends(t, &[0]), Pace::Line), at(1));
+        assert_eq!(next_send(&sends(t, &[0, 1, 2]), Pace::Line), at(3));
         // Жорсткий ліміт 5 за 20 с лишається і без кластера: 6-та блокується до звільнення вікна.
-        assert_eq!(next_send(&sends(t, &[0, 1, 2, 8, 9]), false), at(20));
-        assert_eq!(next_send(&sends(t, &[0, 4, 8, 12, 16]), false), at(20));
+        assert_eq!(next_send(&sends(t, &[0, 1, 2, 8, 9]), Pace::Line), at(20));
+        assert_eq!(next_send(&sends(t, &[0, 4, 8, 12, 16]), Pace::Line), at(20));
     }
 }

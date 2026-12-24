@@ -6,8 +6,25 @@
   const COLUMN = { en: 0, ru: 1 };
 
   const D = {
+    "Твоє ім'я": ["Your name", "Твоё имя"],
+    "Друзі бачитимуть: {name}": ["Friends will see: {name}", "Друзья увидят: {name}"],
+    "Ім'я прибрано": ["Name removed", "Имя убрано"],
+    "Його побачать друзі в кімнаті, а поки слухаєте разом – і всі в Discord. Порожнє – у Discord буде лише кількість.": ["Friends in the room see it, and while you listen together, so does everyone on Discord. Leave it empty to show only the number on Discord.", "Его увидят друзья в комнате, а пока слушаете вместе – и все в Discord. Пустое – в Discord будет только количество."],
+    "Відкрити кімнату": ["Open the room", "Открыть комнату"],
+    "Увімкнути картку": ["Turn the card on", "Включить карточку"],
+    "Кнопки «Слухати разом» у Discord нема: картку Nota для Spotify вимкнено.": ["No “Listen along” button in Discord: Nota's card for Spotify is off.", "Кнопки «Слушать вместе» в Discord нет: карточка Nota для Spotify выключена."],
+    "Кнопки «Слухати разом» у Discord нема: статус Nota вимкнено.": ["No “Listen along” button in Discord: Nota's status is off.", "Кнопки «Слушать вместе» в Discord нет: статус Nota выключен."],
+    "Кнопки «Слухати разом» у Discord нема: увімкнено приватний режим.": ["No “Listen along” button in Discord: private mode is on.", "Кнопки «Слушать вместе» в Discord нет: включён приватный режим."],
+    "Кнопка «Слухати разом» у Discord з'явиться, щойно заграє музика.": ["The “Listen along” button appears in Discord as soon as music plays.", "Кнопка «Слушать вместе» появится в Discord, как только заиграет музыка."],
+    "Кнопки «Слухати разом» у Discord нема: грає файл із комп'ютера, друзям його не чути.": ["No “Listen along” button in Discord: a file from this PC is playing, friends can't hear it.", "Кнопки «Слушать вместе» в Discord нет: играет файл с компьютера, друзьям его не слышно."],
+    "Кнопки «Слухати разом» у Discord нема: хост не показує цю кімнату всім.": ["No “Listen along” button in Discord: the host doesn't show this room to everyone.", "Кнопки «Слушать вместе» в Discord нет: хост не показывает эту комнату всем."],
+    "Кнопки «Слухати разом» у Discord нема: кімнату завершено. Сама відкриється, коли знову почнеш слухати.": ["No “Listen along” button in Discord: the room was ended. It reopens when you start listening again.", "Кнопки «Слушать вместе» в Discord нет: комната завершена. Сама откроется, когда снова начнёшь слушать."],
+    "Кнопки «Слухати разом» у Discord нема: кімнату не відкрито.": ["No “Listen along” button in Discord: no room is open.", "Кнопки «Слушать вместе» в Discord нет: комната не открыта."],
+    "Кнопки «Слухати разом» у Discord нема: сервер не створив кімнату. Скоро спробую ще раз.": ["No “Listen along” button in Discord: the server didn't create a room. I'll try again soon.", "Кнопки «Слушать вместе» в Discord нет: сервер не создал комнату. Скоро попробую ещё раз."],
+    "Відкриваю кімнату для кнопки «Слухати разом»…": ["Opening a room for the “Listen along” button…", "Открываю комнату для кнопки «Слушать вместе»…"],
+    "Щоб чути цей трек, онови Nota: ця версія ще не знає сервісу хоста": ["To hear this track, update Nota: this version doesn't know the host's service yet", "Чтобы слышать этот трек, обнови Nota: эта версия ещё не знает сервиса хоста"],
     "Слухати разом: скопіювати посилання": ["Listen along: copy the link", "Слушать вместе: скопировать ссылку"],
-    "У Spotify – лише коли ввімкнено «Статус Nota в Discord для Spotify»: кнопка «Listen along» живе в цій картці": ["In Spotify – only while “Nota's Discord status for Spotify” is on: the “Listen along” button lives in that card", "В Spotify – только когда включён «Статус Nota в Discord для Spotify»: кнопка «Listen along» живёт в этой карточке"],
+    "У Spotify – лише коли ввімкнено «Статус Nota в Discord для Spotify»: кнопка «Слухати разом» живе в цій картці": ["In Spotify – only while “Nota's Discord status for Spotify” is on: the “Listen along” button lives in that card", "В Spotify – только когда включён «Статус Nota в Discord для Spotify»: кнопка «Слушать вместе» живёт в этой карточке"],
     "{error} – скоро спробую ще раз": ["{error} – I'll try again soon", "{error} – скоро попробую ещё раз"],
     "Шукаю в {name}: {title}": ["Searching {name}: {title}", "Ищу в {name}: {title}"],
     "Зараз грає {title}. У {name} певного збігу нема – чекаю наступного": ["Now playing: {title}. {name} has no certain match – waiting for the next track", "Сейчас играет {title}. В {name} точного совпадения нет – жду следующий"],
@@ -17,7 +34,7 @@
     "Приєднатися через YouTube Music": ["Join through YouTube Music", "Присоединиться через YouTube Music"],
     "Друзі з Nota чутимуть те саме, що й ти, в ту саму секунду – кожен зі свого YouTube Music або Spotify. Хто ще без Nota, за посиланням отримає сторінку завантаження.": ["Friends with Nota hear the same as you at the same second – each from their own YouTube Music or Spotify. Those without Nota get a download page from the link.", "Друзья с Nota услышат то же, что и ты, в ту же секунду – каждый из своего YouTube Music или Spotify. Кто ещё без Nota, по ссылке получит страницу загрузки."],
     "Надішли посилання друзям: вони почують те саме, кожен зі свого YouTube Music або Spotify.": ["Send the link to your friends: they'll hear the same, each from their own YouTube Music or Spotify.", "Отправь ссылку друзьям: они услышат то же самое, каждый из своего YouTube Music или Spotify."],
-    "Поки ти ведеш, у статусі Discord є кнопка «Listen along».": ["While you host, your Discord status has a “Listen along” button.", "Пока ты ведёшь, в статусе Discord есть кнопка «Listen along»."],
+    "Поки ти ведеш, у статусі Discord є кнопка «Слухати разом».": ["While you host, your Discord status has a “Listen along” button.", "Пока ты ведёшь, в статусе Discord есть кнопка «Слушать вместе»."],
     "Треки зі Spotify чують лише друзі з цією версією Nota або новішою.": ["Tracks from Spotify are heard only by friends with this version of Nota or newer.", "Треки из Spotify слышат только друзья с этой версией Nota или новее."],
     "Імпорт з CSV": ["Import from CSV", "Импорт из CSV"],
     "Підійде будь-який CSV із колонками назви й виконавця. Кожна пісня – це запит до Spotify, а їх кількість обмежена, тож довгий список може зупинитись.": ["Any CSV with title and artist columns works. Every song is a request to Spotify and their number is limited, so a long list may stop.", "Подойдёт любой CSV с колонками названия и исполнителя. Каждая песня – это запрос к Spotify, а их количество ограничено, поэтому длинный список может остановиться."],
@@ -523,15 +540,10 @@
     "Від'єднатися": ["Disconnect", "Отключиться"],
     "Приєднався слухач – разом: {n}": ["A listener joined – {n} listening along", "Присоединился слушатель – вместе: {n}"],
     "Відкривати кімнату самому": ["Open a room automatically", "Открывать комнату самому"],
-    "Щойно заграє музика – у статусі Discord з'являється «Listen along». Після 10 хв тиші кімната закривається": [
+    "Щойно заграє музика – у статусі Discord з'являється «Слухати разом». Після 10 хв тиші кімната закривається": [
       "As soon as music plays, your Discord status gets “Listen along”. After 10 minutes of silence the room closes",
-      "Как только заиграет музыка – в статусе Discord появляется «Listen along». После 10 мин тишины комната закрывается",
+      "Как только заиграет музыка – в статусе Discord появляется «Слушать вместе». После 10 мин тишины комната закрывается",
     ],
-    "Автокімнату призупинено – відкриється, коли знову почнеш слухати": [
-      "Auto room paused – it opens when you start listening again",
-      "Автокомната приостановлена – откроется, когда снова начнёшь слушать",
-    ],
-    "Відкрити зараз": ["Open now", "Открыть сейчас"],
   };
 
   const P = {

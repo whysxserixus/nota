@@ -379,7 +379,11 @@
       // Трек завантажено, але сторінка так і не впізнала його й нічого не почала грати (не грає,
       // не буферизує, без тривалості) – це помилка завантаження, а не пауза користувача.
       const stalled = want.id && !base.ad && !isWanted(now.id) && !want.lastDuration && code !== 1 && code !== 3 && Date.now() - want.loadedAt > 12000;
-      if (stuck || stalled) base.status = "error";
+      if (stuck || stalled) {
+        base.status = "error";
+        const told = ((p.getPlayerResponse && p.getPlayerResponse()) || {}).playabilityStatus || {};
+        base.reason = [stuck ? "не почав грати" : "сторінка не прийняла трек", `код ${code}`, `на сторінці ${now.id || "нічого"}`, told.status, told.reason].filter(Boolean).join(", ");
+      }
     } catch (_) {}
     return base;
   };

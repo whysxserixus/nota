@@ -233,6 +233,7 @@ pub(crate) fn follow(app: &AppHandle, state: &EngineState) {
                 pb.failed = track.video_id.clone();
                 pb.errors += 1;
                 step = if pb.errors <= 3 { Step::Skip } else { Step::Failed };
+                log::warn!("трек не заграв: «{}» [{:?} {}] – {}", track.title, track.source, track.video_id, state.reason);
             }
         }
         (step, lyrics_for, pb.started)

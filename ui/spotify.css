@@ -290,6 +290,17 @@ html[data-service="spotify"] :is(.track-art, .card-art, .q-art, .pb-cover, .hero
 .sp-more {
   margin-top: 24px;
 }
+.listen-name {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+}
+.listen-name small {
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  line-height: 1.4;
+}
 .listen-link {
   width: 100%;
   border: 0;

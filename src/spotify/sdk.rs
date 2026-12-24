@@ -279,7 +279,7 @@ fn failed(app: &AppHandle, id: &str, fault: Fault) {
     }
     log::warn!("трек Spotify не заграв: {fault}");
     if fault == Fault::Silent || (fault == Fault::Forbidden && listen::is_guest(app)) {
-        follow(app, &EngineState { ready: true, status: "error".into(), ..Default::default() });
+        follow(app, &EngineState { ready: true, status: "error".into(), reason: fault.to_string(), ..Default::default() });
         return;
     }
     stop_playback(app);

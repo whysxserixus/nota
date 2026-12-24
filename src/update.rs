@@ -63,8 +63,11 @@ pub struct Status {
     checked: bool,
 }
 
+/// Версія разом із комітом – для людини й журналу.
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("NOTA_BUILD"), ")");
+
 static STATE: Mutex<Status> =
-    Mutex::new(Status { current: env!("CARGO_PKG_VERSION"), available: None, error: None, checking: false, checked: false });
+    Mutex::new(Status { current: VERSION, available: None, error: None, checking: false, checked: false });
 
 fn client() -> reqwest::Client {
     reqwest::Client::builder()

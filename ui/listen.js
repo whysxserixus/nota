@@ -4,6 +4,7 @@
 let listenState = { mode: "off" };
 let listenBusy = false;
 let listenAuto = false;
+let listenName = "";
 // Кімната, до якої не пустив Spotify без входу чи Premium: пропонуємо її через YouTube Music.
 let listenOffer = null;
 
@@ -24,11 +25,27 @@ function listenAutoSwitch() {
     h("span", {}, h("span", { text: t("Відкривати кімнату самому") }), h("small", {
       text:
         onSpotify() && !(privacyState && privacyState.spotify)
-          ? t("У Spotify – лише коли ввімкнено «Статус Nota в Discord для Spotify»: кнопка «Listen along» живе в цій картці")
-          : t("Щойно заграє музика – у статусі Discord з'являється «Listen along». Після 10 хв тиші кімната закривається"),
+          ? t("У Spotify – лише коли ввімкнено «Статус Nota в Discord для Spotify»: кнопка «Слухати разом» живе в цій картці")
+          : t("Щойно заграє музика – у статусі Discord з'являється «Слухати разом». Після 10 хв тиші кімната закривається"),
     })),
     input,
   );
+}
+
+// Ім'я для друзів. Без нього друзі бачать ім'я користувача Windows, а в Discord – лише кількість.
+function listenNameRow() {
+  const input = h("input", { class: "pl-input", type: "text", maxlength: 32, value: listenName, placeholder: t("Твоє ім'я"), "aria-label": t("Твоє ім'я"), spellcheck: "false" });
+  input.addEventListener("change", async () => {
+    try {
+      listenName = await invoke("listen_name_set", { name: input.value });
+      input.value = listenName;
+      toast(listenName ? t("Друзі бачитимуть: {name}", { name: listenName }) : t("Ім'я прибрано"));
+    } catch (error) {
+      toast(String(error));
+    }
+  });
+  input.addEventListener("keydown", (event) => event.key === "Enter" && input.blur());
+  return h("label", { class: "listen-name" }, input, h("small", { text: t("Його побачать друзі в кімнаті, а поки слухаєте разом – і всі в Discord. Порожнє – у Discord буде лише кількість.") }));
 }
 
 const copyListenLink = () =>
@@ -48,6 +65,43 @@ async function startListen() {
   }
   listenBusy = false;
   renderListen();
+}
+
+// Чому в статусі Discord нема кнопки «Слухати разом» і що з цим зробити одним натисканням.
+function listenButtonNote(s) {
+  const open = { text: t("Відкрити кімнату"), run: resumeAutoListen };
+  const notes = {
+    card: [
+      onSpotify() ? t("Кнопки «Слухати разом» у Discord нема: картку Nota для Spotify вимкнено.") : t("Кнопки «Слухати разом» у Discord нема: статус Nota вимкнено."),
+      { text: t("Увімкнути картку"), run: showListenCard },
+    ],
+    private: [t("Кнопки «Слухати разом» у Discord нема: увімкнено приватний режим.")],
+    silence: [t("Кнопка «Слухати разом» у Discord з'явиться, щойно заграє музика.")],
+    local: [t("Кнопки «Слухати разом» у Discord нема: грає файл із комп'ютера, друзям його не чути.")],
+    guest: [t("Кнопки «Слухати разом» у Discord нема: хост не показує цю кімнату всім.")],
+    paused: [t("Кнопки «Слухати разом» у Discord нема: кімнату завершено. Сама відкриється, коли знову почнеш слухати."), open],
+    manual: [t("Кнопки «Слухати разом» у Discord нема: кімнату не відкрито."), { text: open.text, run: startListen }],
+    relay: [t("Кнопки «Слухати разом» у Discord нема: сервер не створив кімнату. Скоро спробую ще раз."), open],
+    starting: [t("Відкриваю кімнату для кнопки «Слухати разом»…")],
+  };
+  const [text, action] = notes[s.noButton] || [];
+  if (!text) return null;
+  return h(
+    "div",
+    { class: "listen-count listen-paused" },
+    h("span", { text }),
+    action ? h("button", { class: "secondary", type: "button", text: action.text, disabled: listenBusy, onclick: action.run }) : null,
+  );
+}
+
+// Картка в Discord і кімната для неї – одним натисканням.
+async function showListenCard() {
+  try {
+    renderPrivacy(await invoke("privacy_set", { key: onSpotify() ? "spotify" : "discord", on: true }));
+  } catch (error) {
+    return toast(String(error));
+  }
+  if (listenState.mode === "off") await resumeAutoListen();
 }
 
 async function resumeAutoListen() {
@@ -96,6 +150,7 @@ function listenNote(s) {
   if (s.searching) return t("Шукаю в {name}: {title}", { name, title: s.searching });
   if (s.unmatched) return t("Зараз грає {title}. У {name} певного збігу нема – чекаю наступного", { name, title: s.unmatched });
   if (s.ended) return t("{title}: у {name} ця версія коротша – чекаю наступного", { name, title: s.ended });
+  if (s.outdated) return t("Щоб чути цей трек, онови Nota: ця версія ще не знає сервісу хоста");
   if (s.unavailable) return t("Трек недоступний: {title} – чекаю наступного", { title: s.unavailable });
   return "";
 }
@@ -135,10 +190,9 @@ function renderListenDialog() {
     input.addEventListener("keydown", (event) => event.key === "Enter" && joinListen(input));
     body.push(h("div", { class: "listen-join" }, input, h("button", { class: "secondary", type: "button", text: t("Приєднатися"), onclick: () => joinListen(input) })));
   } else if (s.mode === "host") {
-    const card = privacyState && !privacyState.private && (onSpotify() ? privacyState.spotify : privacyState.discord);
     text.textContent = [
       t("Надішли посилання друзям: вони почують те саме, кожен зі свого YouTube Music або Spotify."),
-      card ? t("Поки ти ведеш, у статусі Discord є кнопка «Listen along».") : "",
+      !s.noButton ? t("Поки ти ведеш, у статусі Discord є кнопка «Слухати разом».") : "",
       onSpotify() ? t("Треки зі Spotify чують лише друзі з цією версією Nota або новішою.") : "",
     ].filter(Boolean).join(" ");
     body.push(
@@ -151,19 +205,12 @@ function renderListenDialog() {
     text.textContent = listenTitle(s);
     const note = listenNote(s);
     if (note) body.push(h("div", { class: "listen-count", text: note }));
+    if (s.url) body.push(h("button", { class: "primary listen-start", type: "button", text: t("Скопіювати посилання"), onclick: copyListenLink }));
     actions.push(h("button", { class: "text-btn", type: "button", text: t("Від'єднатися"), onclick: stopListen }));
   }
-  if (s.mode !== "guest") body.push(listenAutoSwitch());
-  if (s.mode === "off" && listenAuto && s.autoPaused) {
-    body.push(
-      h(
-        "div",
-        { class: "listen-count listen-paused" },
-        h("span", { text: t("Автокімнату призупинено – відкриється, коли знову почнеш слухати") }),
-        h("button", { class: "secondary", type: "button", text: t("Відкрити зараз"), disabled: listenBusy, onclick: resumeAutoListen }),
-      ),
-    );
-  }
+  if (s.mode !== "guest") body.push(listenNameRow(), listenAutoSwitch());
+  const why = listenButtonNote(s);
+  if (why) body.push(why);
   actions.push(h("button", { class: "text-btn", type: "button", text: t("Готово"), onclick: closeListenDialog }));
   $("listen-body").replaceChildren(...body);
   $("listen-actions").replaceChildren(...actions);
@@ -194,7 +241,9 @@ function renderListen() {
       h("button", { class: "listen-leave", type: "button", title: leave, "aria-label": leave, onclick: stopListen }, icon("close")),
     );
   }
-  if (isOpen($("listen-dialog"))) renderListenDialog();
+  // Поки вписують ім'я чи посилання, діалог не перемальовуємо: поле втратило б набране.
+  const typing = $("listen-dialog").contains(document.activeElement) && document.activeElement.matches("input[type=text]");
+  if (isOpen($("listen-dialog")) && !typing) renderListenDialog();
 }
 
 $("listen-open").addEventListener("click", () => {
@@ -221,6 +270,9 @@ listen("listen-offer", (event) => {
 listen("service", () => renderListen());
 listen("listen-notice", (event) => toast(event.payload));
 i18n.onChange(renderListen);
+invoke("listen_name_get")
+  .then((name) => (listenName = String(name)))
+  .catch(() => {});
 invoke("listen_auto_get")
   .then((on) => (listenAuto = Boolean(on)))
   .catch(() => {});
