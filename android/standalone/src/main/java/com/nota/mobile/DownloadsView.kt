@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
@@ -207,7 +208,8 @@ private fun Swipe(onRemove: () -> Unit, modifier: Modifier, content: @Composable
     SwipeToDismissBox(
         state, modifier = modifier, enableDismissFromStartToEnd = false, onDismiss = { onRemove() },
         backgroundContent = {
-            Row(
+            // У спокої тло не малюємо: воно визирало б з-під круглих кутів рядка.
+            if (state.dismissDirection == SwipeToDismissBoxValue.EndToStart) Row(
                 Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)).background(tone.secondaryContainer).padding(end = 24.dp),
                 horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically,
             ) { Text(tr("Прибрати"), style = type(14f, 650), color = tone.onSecondaryContainer) }

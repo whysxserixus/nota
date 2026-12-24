@@ -100,9 +100,13 @@ object Downloads {
     var plays by mutableStateOf<Map<String, Int>>(emptyMap())
         private set
     val tracks: List<TrackUi> get() = copies.values.filter { it.ready }.map { TrackUi.from(it.track) }.asReversed()
-        .sortedByDescending { maxOf(plays[it.videoId] ?: 0, plays[Stats.songKey(it.raw)] ?: 0) }
+        .sortedByDescending { played(it.raw) }
+    private fun played(track: JSONObject) = maxOf(plays[Player.id(track)] ?: 0, plays[Stats.songKey(track)] ?: 0)
 
-    suspend fun countPlays() { plays = withContext(Dispatchers.IO) { Stats.counts() } }
+    suspend fun countPlays() {
+        plays = withContext(Dispatchers.IO) { Stats.counts() }
+        save()
+    }
     val bytes get() = copies.values.sumOf { it.bytes }
     val expires: Long? get() = copies.values.filter { it.ready && it.expires > 0 }.minOfOrNull { it.expires }
     val daysLeft: Int? get() = expires?.let { ((it * 1000 - System.currentTimeMillis()) / 86_400_000L).toInt() }
@@ -121,6 +125,8 @@ object Downloads {
             val copy = Copy(item.optJSONObject("track") ?: JSONObject(), item.optString("state"), item.optLong("bytes"), item.optLong("total"), item.optLong("expires"))
             copy.id to copy
         }
+        // Доки статистику не прочитано, порядок – як минулого разу.
+        plays = objects(saved.optJSONArray("copies")).associate { Player.id(it.optJSONObject("track") ?: JSONObject()) to it.optInt("plays") }
         waiting = objects(saved.optJSONArray("waiting"))
         failed = objects(saved.optJSONArray("failed"))
         batch = maxOf(saved.optInt("batch"), waiting.size)
@@ -134,7 +140,7 @@ object Downloads {
 
     private val saver = Runnable {
         val list = copies.values.map {
-            JSONObject().put("track", it.track).put("state", it.state).put("bytes", it.bytes).put("total", it.total).put("expires", it.expires)
+            JSONObject().put("plays", played(it.track)).put("track", it.track).put("state", it.state).put("bytes", it.bytes).put("total", it.total).put("expires", it.expires)
         }
         val sets = groups.map { JSONObject().put("id", it.id).put("type", it.type).put("title", it.title).put("cover", it.cover).put("ids", JSONArray(it.ids)) }
         Store.write(
