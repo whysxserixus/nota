@@ -105,8 +105,8 @@ function showSuggestions(past, queries, entities = []) {
   const rows = [
     ...pastRows(past),
     ...queries.filter((label) => !past.some((q) => q.toLowerCase() === label.toLowerCase())).map((label) => h("button", { class: "suggestion", type: "button", text: label, onmousedown: (event) => event.preventDefault(), onclick: () => runSearch(label) })),
-    ...entities.map((item) =>
-      h(
+    ...entities.map((item) => {
+      const row = h(
         "button",
         {
           class: "suggestion suggestion-item",
@@ -127,8 +127,9 @@ function showSuggestions(past, queries, entities = []) {
           item.title,
           h("span", { class: "suggestion-sub", text: item.type === "track" ? `${t("Пісня")} • ${item.artist}` : item.type === "artist" ? `${t("Виконавець")} • ${item.subtitle || ""}`.replace(/ • $/, "") : item.subtitle || "" }),
         ),
-      ),
-    ),
+      );
+      return withMenu(row, { item });
+    }),
   ];
   openSuggestions(rows);
 }

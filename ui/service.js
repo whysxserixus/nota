@@ -177,6 +177,8 @@ function spPlayButtons(list) {
 const spGrid = (items) => h("div", { class: "grid" }, items.map((item) => card(item, items)));
 // Усі треки альбому чи плейлиста (до 500), щоб увімкнути їх просто з картки.
 async function spTracks({ type, browseId, cover, title }) {
+  // Сторінка виконавця у Spotify – це його альбоми, а популярне віддає окремий запит.
+  if (type === "artist") return (await sp("yt", { method: "artistTracks", args: [browseId, title] }, HOURS)).tracks;
   const items = [];
   let offset = 0;
   for (let pages = 0; offset !== null && pages < 10; pages++) {
@@ -357,6 +359,7 @@ const SPOTIFY_VIEWS = {
         h("div", { class: "hero-actions" }, tracks && first.items.length ? spPlayButtons(list) : null, about && about.tracks.length ? spPlayButtons({ rest: async () => about.tracks }) : null, saved === null ? null : spLibraryButton(kind, id, saved), spLink(kind, id)),
       ),
     );
+    withMenu(hero, { item: { type: kind, browseId: id, title: header.title, cover: header.cover }, here: true });
     if (!first.items.length && !(about && about.tracks.length)) return [hero, stateBox(t("Тут порожньо"), kind === "playlist" ? t("Або Spotify не показує вміст цього плейлиста іншим застосункам.") : "")];
     if (tracks) return [hero, list];
     return [
@@ -406,6 +409,7 @@ spMore(t("Показати схожих виконавців"), t("Схожі в
         ),
       ),
     );
+    withMenu(hero, { item: track });
     const more = spMore(t("Показати схожі треки"), t("Схожі треки"), () => cachedRadio(track.videoId), (tracks) => trackList(tracks));
     return [hero, others.length > 1 ? section(t("З цього ж альбому"), trackList(others, { numbered: true })) : "", more];
   },

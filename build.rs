@@ -131,6 +131,7 @@ fn main() {
             "local_scan",
             "local_search",
             "local_play",
+            "local_reveal",
             "lyric_offset_get",
             "lyric_offset_set",
         ])),

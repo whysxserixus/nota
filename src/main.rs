@@ -390,6 +390,7 @@ fn main() {
             local::local_scan,
             local::local_search,
             local::local_play,
+            local::local_reveal,
             lyric_offset_get,
             lyric_offset_set
         ])

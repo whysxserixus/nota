@@ -378,6 +378,76 @@ body:has(#now:not([hidden])) .win-resize {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Меню правої кнопки (menu.js): прозора плівка на все вікно ловить дотик повз меню. */
+.menu-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+}
+.menu {
+  position: fixed;
+  min-width: 220px;
+  max-width: min(320px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  border-radius: var(--r-lg);
+  background: var(--surface-highest);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 0.45);
+  outline: 0;
+  user-select: none;
+  animation: fade-in var(--t-effects) var(--effects);
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: var(--r-md);
+  text-align: left;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--on-surface);
+}
+.menu-item:focus {
+  outline: 0;
+  background: var(--hover);
+}
+.menu-item:focus-visible {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+.menu-item [data-icon],
+.menu-item svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.menu-item svg {
+  color: var(--on-surface-variant);
+}
+.menu-item[aria-checked="true"] svg {
+  fill: currentColor;
+  color: var(--primary);
+}
+.menu-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu-line {
+  height: 1px;
+  margin: 6px 12px;
+  background: color-mix(in oklch, var(--outline) 35%, transparent);
+}
+html.remote .menu-item {
+  min-height: 48px;
+}
 html.remote .shell {
   margin-top: 0;
   height: calc(100dvh - var(--bar-h) - var(--nav-h));

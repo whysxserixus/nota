@@ -88,8 +88,8 @@ function trackRow(track, list, index, { numbered = false, radio = false, play = 
         "button",
         {
           class: "icon-btn",
-          title: t("Грати наступним"),
-          "aria-label": t("Грати наступним"),
+          title: t("Грати наступною"),
+          "aria-label": t("Грати наступною"),
           onclick: (event) => {
             event.stopPropagation();
             addToQueue([track], true);
@@ -143,7 +143,7 @@ function trackRow(track, list, index, { numbered = false, radio = false, play = 
     h("div", { class: "track-time", text: track.duration ? formatTime(track.duration) : "" }),
   );
   if (track.videoId === currentId()) row.classList.add("current");
-  return row;
+  return withMenu(row, { item: track, play: radio ? undefined : play });
 }
 
 function trackList(tracks, options) {
@@ -200,7 +200,7 @@ function card(item, siblings) {
     h("span", { class: "card-sub", text: subtitle }),
   );
   if (isTrack && item.videoId === currentId()) node.classList.add("current");
-  return node;
+  return isTrack || ["album", "playlist", "artist"].includes(item.type) ? withMenu(node, { item }) : node;
 }
 
 function section(title, body, extra) {
@@ -405,13 +405,14 @@ function listenerPersona(byHour) {
 function statArtist(artist, index) {
   const open = artist.id ? () => navigate({ name: "page", id: artist.id, kind: "artist" }) : null;
   const minutes = `${exact.format(artist.minutes)} ${t("хв")}`;
-  return h(
+  const node = h(
     "div",
     { class: "card card-artist" + (open ? "" : " static"), role: open ? "button" : null, tabindex: open ? "0" : null, onclick: open },
     h("span", { class: "card-art" }, image(artist.cover, 360), h("span", { class: "rank", text: String(index + 1) })),
     h("span", { class: "card-title", text: artist.name }),
     h("span", { class: "card-sub", text: `${artist.plays} ${plural(artist.plays, "прослуховування", "прослуховування", "прослуховувань")} · ${minutes}` }),
   );
+  return open ? withMenu(node, { item: { type: "artist", browseId: artist.id, title: artist.name } }) : node;
 }
 
 function hoursChart(byHour) {

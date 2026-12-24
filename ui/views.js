@@ -38,6 +38,7 @@ function arranged(items) {
 }
 
 function navigate(route, { push = true, replace = false, saved } = {}) {
+  closeMenu({ refocus: false });
   if (replace && historyIndex >= 0) {
     historyStack[historyIndex] = route;
   } else if (push) {
@@ -125,12 +126,12 @@ async function quickPicks(siteTracks, radios) {
         "div",
         { class: "picks-page" },
         tracks.slice(i, i + PICKS_PAGE).map((track) =>
-          h(
+          withMenu(h(
             "button",
             { class: `pick${track.videoId === currentId() ? " current" : ""}`, type: "button", title: `${track.title} – ${track.artist}`, onclick: () => playRadio(track) },
             h("span", { class: "pick-art" }, image(track.cover, 120)),
             h("span", { class: "pick-text" }, h("span", { class: "pick-title", text: track.title }), h("span", { class: "pick-artist", text: track.artist })),
-          ),
+          ), { item: track }),
         ),
       ),
     );
@@ -524,6 +525,7 @@ const VIEWS = {
         ),
       ),
     );
+    withMenu(hero, { item: track });
     const nodes = [hero];
     if (similar.length) nodes.push(section(t("Схожі треки"), trackList(similar.slice(0, 30))));
     return nodes;
@@ -540,7 +542,7 @@ const VIEWS = {
       const library = header.library && !header.library.own && (route.kind === "album" || isPlaylist) ? header.library : null;
       const kicker = { album: t("Альбом"), playlist: t("Плейлист"), artist: t("Виконавець") }[route.kind] || "";
       nodes.push(
-        h(
+        withMenu(h(
           "div",
           { class: `hero ${route.kind}` },
           h("div", { class: "hero-art" }, image(header.cover, 480)),
@@ -565,7 +567,7 @@ const VIEWS = {
                 )
               : null,
           ),
-        ),
+        ), { item: { ...item, title: header.title }, here: true }),
       );
     }
     if (!data.sections.length) nodes.push(stateBox(t("Тут порожньо"), loggedIn ? "" : t("Можливо, цей список видно лише після входу в акаунт.")));

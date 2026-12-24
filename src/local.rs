@@ -740,6 +740,20 @@ pub(crate) async fn local_search(app: AppHandle, query: String, offset: usize, l
     Ok(serde_json::json!({ "total": hits.len(), "tracks": tracks }))
 }
 
+/// Показує файл у Провіднику. Інтерфейс знає лише id, тож шлях береться з індексу й нікуди не йде; з пульта команди нема.
+#[tauri::command]
+pub(crate) fn local_reveal(app: AppHandle, id: String) -> Result<(), String> {
+    let index = open_library(&app)?;
+    let path = index.get(&id).map(|file| Path::new(&file.path)).filter(|path| path.is_file()).ok_or(tr("Файл не знайдено"))?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Лапки лише навколо шляху: інакше Провідник не розбирає шляхів із пробілами. У самих іменах їх не буває.
+        std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn().map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
 /// Грає все, що знайшов `query`, з треку `id`. Довший за чергу перелік – вікном навколо цього треку.
 #[tauri::command]
 pub(crate) async fn local_play(app: AppHandle, query: String, id: Option<String>, shuffle: bool) -> Result<(), String> {

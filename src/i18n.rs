@@ -144,6 +144,7 @@ const DICT: &[(&str, [&str; 2])] = &[
         ["Check that the PC shows the same code and press “Allow” there", "Проверь, что на ПК тот же код, и нажми там «Разрешить»"],
     ),
     ("Або попроси доступ з цього браузера", ["Or request access from this browser", "Или запроси доступ из этого браузера"]),
+    ("Файл не знайдено", ["The file was not found", "Файл не найден"]),
     ("Один гість може додати до {count} пісень", ["One guest can add up to {count} songs", "Один гость может добавить до {count} песен"]),
     ("Вечірку завершено або посилання застаріло.", ["The party is over or the link has expired.", "Вечеринка завершена или ссылка устарела."]),
     ("Попроси господаря показати новий QR-код.", ["Ask the host to show a new QR code.", "Попроси хозяина показать новый QR-код."]),

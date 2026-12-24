@@ -110,9 +110,6 @@ document.addEventListener("keydown", (event) => {
     closeNow();
   }
 });
-document.addEventListener("contextmenu", (event) => {
-  if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
-});
 
 let playerLive = false;
 let lyricsLive = false;
