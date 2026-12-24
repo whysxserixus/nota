@@ -178,7 +178,7 @@ fun DownloadsView(ctx: Ctx, route: Route.Downloads) {
         val raws = tracks.map { it.raw }
         itemsIndexed(tracks, key = { _, t -> "copy:${t.videoId}" }) { i, t ->
             Swipe({ Downloads.remove(listOf(t.videoId)) }, Modifier.animateItem().padding(horizontal = 16.dp, vertical = 1.dp)) {
-                TrackRow(t, first = i == 0, last = i == tracks.lastIndex, current = t.videoId == currentId, onPlay = { ctx.backend.play(raws, i) }, menu = ctx.trackMenu(t))
+                TrackRow(t, first = i == 0, last = i == tracks.lastIndex, current = t.videoId == currentId, onPlay = { ctx.backend.play(raws, i) })
             }
         }
         if (group != null) item(key = "drop") {

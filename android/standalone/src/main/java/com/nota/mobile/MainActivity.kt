@@ -1,6 +1,7 @@
 package com.nota.mobile
 
 import android.Manifest
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.ui.draw.blur
@@ -400,6 +401,7 @@ internal fun NotaApp(
                 if (picked == tab) navs.getValue(picked).reset(picked.root) else tab = picked
             }
         }
+        SongMenuSheet(ctx) { nowOpen = false; settingsOpen = false }
         if (devicesOpen) DevicesSheet(ctx, onDismiss = { devicesOpen = false }, onSwitched = { devicesOpen = false; onSwitched() })
         if (remoteMode) VolumeHint(Modifier.align(Alignment.TopCenter))
     }
@@ -605,7 +607,8 @@ private fun PlayerBar(backend: Backend, onDevices: () -> Unit, onOpen: () -> Uni
                     Modifier.weight(1f).graphicsLayer {
                         translationX = slide.value * 0.6f
                         alpha = 1f - (kotlin.math.abs(slide.value) / (threshold * 2.5f)).coerceIn(0f, 0.6f)
-                    }.clip(RoundedCornerShape(16.dp)).clickable(onClick = onOpen).padding(end = 8.dp),
+                    }.clip(RoundedCornerShape(16.dp))
+                        .combinedClickable(onLongClick = { track?.let { SongMenu.show(it) } }, onClick = onOpen).padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Art(track?.cover.orEmpty(), 112, Modifier.size(48.dp), RoundedCornerShape(14.dp))
@@ -632,7 +635,7 @@ private fun PlayerBar(backend: Backend, onDevices: () -> Unit, onOpen: () -> Uni
                 IconBtn(Icons.Rounded.SkipNext, tr("Наступний"), { backend.control("next") }, size = 44.dp, width = 52.dp, tint = tone.onSurface)
             }
             val durationMs = UiState.durationMs
-            Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.height(48.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 BarTime { clock(UiState.displayedPositionMs()) }
                 WavyProgress(
                     ratio = { if (durationMs > 0) UiState.displayedPositionMs().toFloat() / durationMs else 0f },
@@ -642,6 +645,7 @@ private fun PlayerBar(backend: Backend, onDevices: () -> Unit, onOpen: () -> Uni
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 )
                 BarTime { if (durationMs > 0) clock(durationMs) else "–:––" }
+                if (track != null) MenuButton({ SongMenu.show(track) }) else Spacer(Modifier.width(16.dp))
             }
         }
     }
