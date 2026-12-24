@@ -1180,7 +1180,7 @@ html.remote .shell {
 }
 .track {
   display: grid;
-  grid-template-columns: 28px 48px minmax(0, 5fr) minmax(0, 3fr) 116px 52px;
+  grid-template-columns: 28px 48px minmax(0, 5fr) minmax(0, 3fr) var(--row-actions, 116px) 52px;
   align-items: center;
   gap: 12px;
   min-height: 68px;
@@ -1188,6 +1188,10 @@ html.remote .shell {
   border-radius: var(--r-xs);
   background: var(--surface-low);
   transition: background-color var(--t-effects) var(--effects), border-radius var(--t-fast) var(--spring-fast);
+}
+.track.no-num {
+  grid-template-columns: 48px minmax(0, 5fr) minmax(0, 3fr) var(--row-actions, 116px) 52px;
+  padding-left: 16px;
 }
 .track:first-child {
   border-top-left-radius: var(--r-xl);
@@ -1221,6 +1225,12 @@ html.remote .shell {
 }
 .track.current .track-num {
   color: var(--primary);
+}
+.track-num svg {
+  display: none;
+  width: 18px;
+  height: 18px;
+  margin: auto;
 }
 .track-art {
   width: 48px;
@@ -3455,7 +3465,10 @@ html.remote #pb-mini {
     box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
   }
   .track {
-    grid-template-columns: 28px 48px minmax(0, 1fr) 116px 52px;
+    grid-template-columns: 28px 48px minmax(0, 1fr) var(--row-actions, 116px) 52px;
+  }
+  .track.no-num {
+    grid-template-columns: 48px minmax(0, 1fr) var(--row-actions, 116px) 52px;
   }
   .track-album {
     display: none;
@@ -3681,7 +3694,8 @@ html.remote #pb-mini {
   .grid {
     grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   }
-  .track {
+  .track,
+  .track.no-num {
     grid-template-columns: 48px minmax(0, 1fr) 40px;
     gap: 12px;
     padding: 0 8px;
@@ -3748,6 +3762,9 @@ html.remote #pb-mini {
     grid-template-rows: auto minmax(0, 1fr);
     gap: 8px;
     padding: 84px 16px 0;
+  }
+  .now[data-queue="off"]:not(.no-lyrics) .now-body {
+    grid-template-columns: 1fr;
   }
   .now-left {
     display: grid;

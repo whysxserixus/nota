@@ -321,7 +321,7 @@ const VIEWS = {
           h("button", { class: "secondary", onclick: () => playTracks(shuffled(playable), 0) }, icon("shuffle"), t("Перемішати")),
           h("span", { class: "library-count", text: `${tracks.length} ${plural(tracks.length, "трек", "треки", "треків")}` }),
         ),
-        trackList(tracks),
+        trackList(tracks, { numbered: true }),
       ];
     }
 
@@ -564,7 +564,7 @@ const VIEWS = {
     }
     if (!data.sections.length) nodes.push(stateBox(t("Тут порожньо"), loggedIn ? "" : t("Можливо, цей список видно лише після входу в акаунт.")));
     data.sections.forEach((s, index) => {
-      nodes.push(renderSection(s, { numbered: route.kind === "album" && index === 0 }));
+      nodes.push(renderSection(s, { numbered: (route.kind === "album" || isPlaylist) && index === 0 }));
     });
     return nodes;
   },
