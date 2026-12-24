@@ -120,10 +120,12 @@ object Engine {
         val web = GeckoSession(settings)
         web.permissionDelegate = object : GeckoSession.PermissionDelegate {
             override fun onContentPermissionRequest(session: GeckoSession, perm: GeckoSession.PermissionDelegate.ContentPermission): GeckoResult<Int> {
-                val autoplay = perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE ||
-                    perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE
+                // Постійне сховище: без нього рушій може викинути завантажені пісні, коли бракує місця.
+                val allowed = perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE ||
+                    perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE ||
+                    perm.permission == GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE
                 return GeckoResult.fromValue(
-                    if (autoplay) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW else GeckoSession.PermissionDelegate.ContentPermission.VALUE_PROMPT,
+                    if (allowed) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW else GeckoSession.PermissionDelegate.ContentPermission.VALUE_PROMPT,
                 )
             }
         }
@@ -212,7 +214,7 @@ object Engine {
 
     private fun gone(detail: String) {
         Log.w(TAG, detail)
-        val urgent = Player.wanted || foreground()
+        val urgent = Player.wanted || Downloads.running || foreground()
         lost()
         val now = android.os.SystemClock.elapsedRealtime()
         when {
@@ -248,7 +250,7 @@ object Engine {
                 if (silence >= STUCK) fail(stuckReason(), "тиша $silence с, порт ${port != null}, $here")
                 return
             }
-            if (!foreground() && !Player.wanted) { silence = 0; return }
+            if (!foreground() && !Player.wanted && !Downloads.running) { silence = 0; return }
             withoutPlayer = if (playerReady) 0 else withoutPlayer + 1
             when {
                 withoutPlayer >= NO_PLAYER -> fail(tr("Плеєр YouTube Music не завантажився"), here)
@@ -261,6 +263,8 @@ object Engine {
     private fun keepAwakeInBackground() {
         val restore = Runnable {
             org.mozilla.gecko.GeckoThread.onResume()
+            // Рушій на паузі глухне до мережі: сторінка у фоні не знала б, що інтернет зник чи повернувся.
+            org.mozilla.gecko.GeckoNetworkManager.getInstance().start(app)
             session?.setActive(true)
         }
         fun schedule() {
@@ -319,6 +323,11 @@ object Engine {
         if (playerReady) port?.postMessage(command(action, value))
     }
 
+    /** Дії із завантаженими копіями (`src/engine_offline.js`). */
+    fun copies(action: String, value: Any? = null) {
+        if (playerReady) port?.postMessage(command(action, value).put("type", "copies"))
+    }
+
     private fun command(action: String, value: Any?) =
         JSONObject().put("type", "cmd").put("action", action).put("value", value ?: JSONObject.NULL)
 
@@ -368,6 +377,8 @@ object Engine {
                 onState?.invoke(it)
             }
             "engine_media" -> onMedia?.invoke(data.optString("action"))
+            "engine_downloads" -> Downloads.onPage(data)
+            "engine_storage" -> Downloads.onStorage(data)
             "engine_reply" -> {
                 val result = data.opt("data")
                 pending.remove(data.optLong("id"))?.done?.invoke(data.optBoolean("ok"), if (result == JSONObject.NULL) null else result)

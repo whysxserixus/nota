@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -289,6 +290,7 @@ fun TrackRow(
     }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 68.dp)
+            .graphicsLayer { alpha = if (UiState.remote || track.local || Downloads.playable(track.videoId)) 1f else 0.4f }
             .clip(RoundedCornerShape(topStart = top.coerceAtLeast(0.dp), topEnd = top.coerceAtLeast(0.dp), bottomStart = bottom.coerceAtLeast(0.dp), bottomEnd = bottom.coerceAtLeast(0.dp)))
             .background(bg)
             .clickable(source, LocalIndication.current, onClick = onPlay)
@@ -307,7 +309,12 @@ fun TrackRow(
                 color = if (current) tone.primary else tone.onSurface,
             )
             val sub = listOfNotNull(track.artist.ifEmpty { null }, extra).joinToString(" • ")
-            if (sub.isNotEmpty()) Text(sub, style = type(13f), color = tone.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!UiState.remote && Downloads.has(track.videoId)) Icon(
+                    Icons.Rounded.DownloadDone, tr("Завантажено"), tint = tone.primary, modifier = Modifier.padding(end = 4.dp).size(14.dp),
+                )
+                Text(sub, style = type(13f), color = tone.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         if (trailing != null) trailing()
         else if (menu.isNotEmpty()) {

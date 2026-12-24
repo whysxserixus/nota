@@ -1,6 +1,8 @@
 package com.nota.mobile
 
 import android.Manifest
+import androidx.compose.material.icons.outlined.DownloadForOffline
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.graphicsLayer
 import android.content.Context
@@ -92,6 +94,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        Net.watch()
+        Downloads.init()
         val crash = prefs().getString("lastCrash", null)
         if (crash != null) {
             setContent { CrashScreen(crash) { prefs().edit().remove("lastCrash").apply(); recreate() } }
@@ -156,6 +160,8 @@ class MainActivity : ComponentActivity() {
         pcWatch = null
         val remotePc = if (prefs().getString("mode", "local") == "remote") savedPc() else null
         if (remotePc == null) { bind(null); return }
+        // Без мережі ПК нема де шукати: телефон показуємо одразу.
+        if (!Net.online && session == null) bind(null)
         pcWatch = uiScope.launch {
             // Вимкнений ПК відповідає лише таймаутом: на старті чекаємо його мить, а далі вже показуємо телефон.
             val probe = async(Dispatchers.IO) { Discovery.reachable(remotePc) }
@@ -270,6 +276,7 @@ private enum class Tab(val root: Route, val icon: ImageVector, val activeIcon: I
     HOME(Route.Home(), Icons.Outlined.Home, Icons.Rounded.Home),
     SEARCH(Route.Search(), Icons.Rounded.Search, Icons.Rounded.Search),
     LIBRARY(Route.Library(), Icons.Outlined.LibraryMusic, Icons.Rounded.LibraryMusic),
+    DOWNLOADS(Route.Downloads(), Icons.Outlined.DownloadForOffline, Icons.Rounded.DownloadForOffline),
     STATS(Route.Stats(), Icons.Outlined.BarChart, Icons.Rounded.BarChart);
 
     val label: String
@@ -277,6 +284,7 @@ private enum class Tab(val root: Route, val icon: ImageVector, val activeIcon: I
             HOME -> tr("Головна")
             SEARCH -> tr("Пошук")
             LIBRARY -> tr("Бібліотека")
+            DOWNLOADS -> tr("Завантажене")
             STATS -> tr("Статистика")
         }
 }
@@ -292,7 +300,7 @@ internal fun NotaApp(
     val cover = UiState.track?.cover.orEmpty()
     LaunchedEffect(cover) { UiState.seed = if (cover.isEmpty()) Seed.DEFAULT else seedFromCover(context, cover) }
 
-    var tab by remember { mutableStateOf(Tab.HOME) }
+    var tab by remember { mutableStateOf(if (!remoteMode && !Net.online && Downloads.any) Tab.DOWNLOADS else Tab.HOME) }
     val navs = remember { Tab.values().associateWith { Nav(it.root) } }
     val nav = navs.getValue(tab)
     var nowOpen by remember { mutableStateOf(false) }
@@ -342,8 +350,9 @@ internal fun NotaApp(
                         onSearch = { query ->
                             settingsOpen = false
                             nowOpen = false
-                            tab = Tab.SEARCH
-                            navs.getValue(Tab.SEARCH).reset(Route.Search(query))
+                            // Без мережі шукаємо серед завантаженого.
+                            tab = if (!remoteMode && !Net.online && Downloads.any) Tab.DOWNLOADS else Tab.SEARCH
+                            navs.getValue(tab).reset(if (tab == Tab.DOWNLOADS) Route.Downloads(query = query) else Route.Search(query))
                         },
                         onOpen = { item ->
                             settingsOpen = false
@@ -352,7 +361,7 @@ internal fun NotaApp(
                         },
                         onSettings = { settingsOpen = true; nowOpen = false },
                     ) { Column(Modifier.fillMaxSize()) {
-                        ConnectionBar(backend)
+                        if (nav.route !is Route.Downloads) ConnectionBar(backend)
                         if (settingsOpen) {
                             SettingsView(
                                 ctx, hasEngine = hasEngine,
@@ -362,7 +371,7 @@ internal fun NotaApp(
                             val route = nav.route
                             key(tab, nav.stack.size, route::class) {
                                 // Статистика спільна з ПК і від увімкненого сервісу не залежить.
-                                if (UiState.spotify && route !is Route.Stats && route !is Route.Wrapped) {
+                                if (UiState.spotify && route !is Route.Stats && route !is Route.Wrapped && route !is Route.Downloads) {
                                     StateBox(tr("На ПК увімкнено Spotify"), tr("Звідси можна керувати музикою й чергою. Пошук і бібліотека Spotify – у Nota на ПК."))
                                 } else when (route) {
                                     is Route.Home -> HomeView(ctx, route)
@@ -371,6 +380,7 @@ internal fun NotaApp(
                                     is Route.Stats -> StatsView(ctx, route)
                                     is Route.Wrapped -> WrappedView(ctx, route)
                                     is Route.Page -> PageView(ctx, route)
+                                    is Route.Downloads -> DownloadsView(ctx, route)
                                 }
                             }
                         }

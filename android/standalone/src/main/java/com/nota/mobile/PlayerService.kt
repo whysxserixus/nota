@@ -97,6 +97,11 @@ class PlayerService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            Intent.ACTION_MEDIA_BUTTON -> {
+                // Процесу могло не бути: черга й двигун піднімаються тут, без екрана.
+                if (Backends.active == null) Backends.obtain("local") { LocalBackend(applicationContext) }
+                androidx.media.session.MediaButtonReceiver.handleIntent(session, intent)
+            }
             ACTION_PREVIOUS -> Player.previous()
             ACTION_TOGGLE -> Player.control("toggle", null)
             ACTION_NEXT -> Player.next()

@@ -67,6 +67,12 @@
 
   const site = { store: null, tidying: false };
 
+  /** Копію, завантажену самим YouTube Music, вмикає `engine_offline.js` (є лише в телефонній Nota). */
+  const begin = (p, start = 0) => {
+    if (want.local && window.__notaOffline) window.__notaOffline.play(want.id, start);
+    else p.loadVideoById(want.id, start);
+  };
+
   const tidyQueue = () => {
     const store = site.store;
     if (!store || site.tidying || !want.id) return;
@@ -298,6 +304,7 @@
     if (!p || !want.id) return;
     try {
       const now = playing(p);
+      if (want.local && window.__notaOffline && window.__notaOffline.busy(now.id)) return;
       if (!now.id || isAd(p)) return;
       const state = p.getPlayerState();
 
@@ -338,7 +345,7 @@
       mute(p);
       if (fresh && want.reloads < 1) {
         want.reloads += 1;
-        p.loadVideoById(want.id);
+        begin(p);
         return;
       }
       if (state !== 2) p.pauseVideo();
@@ -407,9 +414,9 @@
     }
   };
 
-  const load = (p, id, title, length, start = 0, paused = false) => {
+  const load = (p, id, title, length, start = 0, paused = false, local = false) => {
     const now = Date.now();
-    Object.assign(want, { id, title, length, alias: "", loadedAt: now, waitFrom: now, reloads: 0, ended: false, lastPosition: start, lastDuration: 0 });
+    Object.assign(want, { id, title, length, local, alias: "", loadedAt: now, waitFrom: now, reloads: 0, ended: false, lastPosition: start, lastDuration: 0 });
     // Пауза ще стихає (250 мс), а вже вмикають інший трек: її кінець не має зупинити новий.
     clearInterval(fadeTimer);
     fadeTimer = 0;
@@ -418,7 +425,7 @@
     tidyQueue();
     applyVolume();
     if (paused) p.cueVideoById(id, start);
-    else p.loadVideoById(id, start);
+    else begin(p, start);
   };
 
   // `gains` – підсилення смуг у дБ або null, коли еквалайзер вимкнено; пресети знає той, хто шле команду.
@@ -623,11 +630,11 @@
           const title = String(spec.title || "");
           const length = number(Number(spec.duration));
           const start = number(Number(spec.start));
-          if (id) load(p, id, title, length, length ? Math.min(start, Math.max(0, length - 1)) : start, spec.paused === true);
+          if (id) load(p, id, title, length, length ? Math.min(start, Math.max(0, length - 1)) : start, spec.paused === true, spec.local === true);
           break;
         }
         case "play":
-          if (foreign && !isAd(p)) load(p, want.id, want.title, want.length);
+          if (foreign && !isAd(p)) load(p, want.id, want.title, want.length, 0, false, want.local);
           else playSoftly(p);
           break;
         case "pause":
@@ -643,7 +650,7 @@
         case "toggle": {
           const state = stateOf(p);
           if ((state === 1 || state === 3) && !fadingOut) pauseSoftly(p);
-          else if (foreign && !isAd(p)) load(p, want.id, want.title, want.length);
+          else if (foreign && !isAd(p)) load(p, want.id, want.title, want.length, 0, false, want.local);
           else playSoftly(p);
           break;
         }
@@ -704,7 +711,7 @@
     }
   };
 
-  window.__nota = { cmd, rpc };
+  window.__nota = { cmd, rpc, store: () => site.store, copy: () => (want.local ? want.id : "") };
 
   const claimMediaKeys = () => {
     const session = navigator.mediaSession;

@@ -122,6 +122,7 @@ sealed interface Route {
     data class Stats(val days: Int = 30) : Route
     data class Wrapped(val period: String = "month") : Route
     data class Page(val id: String, val kind: String) : Route
+    data class Downloads(val group: String = "", val query: String = "") : Route
 }
 
 class Nav(root: Route) {
@@ -193,10 +194,15 @@ fun Ctx.playItem(item: ShelfItem) {
     if (item.type == "track") playRadio(backend, item.raw) else playCollection(backend, item)
 }
 
-fun Ctx.trackMenu(track: TrackUi) = listOf(
+fun Ctx.trackMenu(track: TrackUi) = listOfNotNull(
     MenuAction(tr("Грати наступним")) { backend.queueAdd(listOf(track.raw), true) },
     MenuAction(tr("В чергу")) { backend.queueAdd(listOf(track.raw), false) },
     MenuAction(tr("Радіо від треку")) { playRadio(backend, track.raw) },
+    when {
+        remoteMode || track.local -> null
+        Downloads.has(track.videoId) -> MenuAction(tr("Прибрати із завантаженого")) { Downloads.remove(listOf(track.videoId)) }
+        else -> MenuAction(tr("Завантажити")) { Downloads.add(listOf(track.raw)) }
+    },
 )
 
 fun LazyListScope.trackItems(ctx: Ctx, tracks: List<TrackUi>, currentId: String?, numbered: Boolean = false, extras: List<String?> = emptyList(), keyPrefix: String, radio: Boolean = false) {
@@ -504,6 +510,7 @@ fun LibraryView(ctx: Ctx, route: Route.Library) {
                             PillButton(tr("Слухати"), { ctx.backend.play(data.tracks.map { it.raw }, 0) }, icon = Icons.Rounded.PlayArrow, height = 48.dp)
                             PillButton(tr("Перемішати"), { ctx.backend.play(data.tracks.shuffled().map { it.raw }, 0) }, icon = Icons.Rounded.Shuffle, primary = false, height = 48.dp)
                         }
+                        DownloadRow(ctx, data.tracks.map { it.raw }, Downloads.Group("VLLM", "playlist", tr("Улюблені треки"), data.tracks.first().cover, data.tracks.map { it.videoId }), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp))
                         Text(
                             "${data.tracks.size} ${plural(data.tracks.size, "трек", "треки", "треків")}",
                             style = type(14f), color = tone.onSurfaceVariant, modifier = Modifier.padding(start = 24.dp, bottom = 12.dp),
@@ -859,6 +866,11 @@ fun PageView(ctx: Ctx, route: Route.Page) {
                         PillButton(tr("Слухати"), { ctx.backend.play(allTracks, 0) }, icon = Icons.Rounded.PlayArrow)
                         PillButton(tr("Перемішати"), { ctx.backend.play(allTracks.shuffled(), 0) }, icon = Icons.Rounded.Shuffle, primary = false)
                     }
+                    if (allTracks.isNotEmpty() && route.kind != "artist") DownloadRow(
+                        ctx, allTracks,
+                        Downloads.Group(route.id, route.kind, header.optString("title"), header.optString("cover"), allTracks.map { it.optString("videoId") }),
+                        Modifier.padding(top = 12.dp),
+                    )
                 }
             }
         }
