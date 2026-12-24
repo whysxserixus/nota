@@ -46,13 +46,18 @@
     else video(id, "ACTION_ADD");
   };
 
+  const network = () => window.yt && window.yt.networkStatusManager && window.yt.networkStatusManager.instance;
+
   // Без мережі сайт бере копію, а з мережею – потік: `copy` каже, звідки грає зараз.
-  let opening = { id: "", until: 0, copy: false, at: 0, pushes: 0 };
+  let opening = { id: "", until: 0, copy: false, start: 0, since: 0, at: 0, pushes: 0 };
   /** Без мережі прямий loadVideoById зависає: копію знає лише перехід самого сайту. */
   const play = (id, start) => {
     const app = document.querySelector("ytmusic-app");
     if (!app) return;
-    opening = { id, until: Date.now() + 8000, copy: !navigator.onLine || dead, at: Date.now(), pushes: 6 };
+    // Що мережі нема, сайт дізнається із запізненням і встиг би взяти потік замість копії.
+    const net = network();
+    if (net && !navigator.onLine && net.isNetworkAvailable()) net.networkStatusHint(false);
+    opening = { id, until: Date.now() + 8000, copy: net ? !net.isNetworkAvailable() : !navigator.onLine, start, since: Date.now(), at: Date.now(), pushes: 6 };
     const endpoint = {
       watchEndpoint: {
         videoId: id,
@@ -114,6 +119,9 @@
       opening.pushes -= 1;
       opening.at = Date.now();
       player.playVideo();
+    } else if (!opening.copy && !navigator.onLine && state !== 1 && Date.now() - opening.since > 3000) {
+      // Мережа зникла, поки пісня відкривалась потоком: починаємо з копії.
+      play(opening.id, opening.start);
     }
   };
   /** Поставили на паузу, поки пісня відкривалась: сама вона вже не вмикається. */
@@ -217,8 +225,8 @@
 
   // Після повернення мережі сайт перевіряє її один раз і, якщо поспішив, лишається «без інтернету»: завантаження стоять.
   const wake = () => {
-    const network = window.yt && window.yt.networkStatusManager && window.yt.networkStatusManager.instance;
-    if (network && navigator.onLine && !dead && !network.isNetworkAvailable()) network.sendNetworkCheckRequest();
+    const net = network();
+    if (net && navigator.onLine && !dead && !net.isNetworkAvailable()) net.sendNetworkCheckRequest();
   };
 
   window.__notaOffline = { play, busy, calm, run };
