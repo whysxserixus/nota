@@ -51,6 +51,9 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "0.1-prototype"
+        // Коміт у журналі проби Spotify: видно, яку саме збірку перевіряли.
+        val commit = runCatching { providers.exec { commandLine("git", "rev-parse", "--short", "HEAD") }.standardOutput.asText.get().trim() }.getOrDefault("")
+        buildConfigField("String", "COMMIT", "\"$commit\"")
     }
 
     compileOptions {
