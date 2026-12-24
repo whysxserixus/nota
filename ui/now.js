@@ -218,15 +218,34 @@ function findLine(time) {
   return found;
 }
 
+// Активний рядок ширший (`font-stretch`). Ширина літер міняється одразу, а плавність дає масштаб:
+// анімована `font-stretch` верстала б текст наново щокадру.
+function stretchLines(models) {
+  if (reducedMotion.matches) return () => {};
+  const size = ({ node, words }) => [words.reduce((sum, word) => sum + word.node.offsetWidth, 0), node.offsetHeight];
+  const lines = models.filter((model) => model?.words.length).map((model) => [model, ...size(model)]);
+  return () => {
+    const now = lines.map(([model]) => size(model));
+    lines.forEach(([{ node }, width, height], i) => {
+      // Слова перейшли на інший рядок – масштаб тут не допоможе.
+      if (now[i][1] !== height || now[i][0] === width) return;
+      const root = getComputedStyle(node);
+      node.animate([{ scale: `${width / now[i][0]} 1`, offset: 0 }], { duration: parseFloat(root.getPropertyValue("--t")), easing: root.getPropertyValue("--spring").trim() });
+    });
+  };
+}
+
 // Повертає, за скільки секунд на екрані знову щось зміниться: 0 – слово саме заливається.
 function paintLyrics(time) {
   const index = findLine(time);
   if (index !== activeLine) {
+    const settle = stretchLines([lineModels[activeLine], lineModels[index]]);
     activeLine = index;
     lineModels.forEach((model, i) => {
       model.node.classList.toggle("active", i === index);
       model.node.classList.toggle("past", i < index);
     });
+    settle();
     const target = lineModels[Math.max(index, 0)].node;
     const box = $("now-lyrics");
     const rect = box.getBoundingClientRect();

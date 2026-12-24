@@ -66,14 +66,20 @@ const SOLID = {
   next: '<path d="M16 5h2v14h-2zM4 5.500v13a.5.5 0 0 0 .78.42l9.720-6.500a.5.5 0 0 0 0-.82L4.780 5.080A.5.5 0 0 0 4 5.500z"/>',
 };
 
+// Розбір розмітки – раз на значок: у списку на 500 пісень їх кілька тисяч.
+const iconShapes = new Map();
 function icon(name) {
-  const solid = Boolean(SOLID[name]);
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("aria-hidden", "true");
-  if (solid) svg.classList.add("solid");
-  svg.innerHTML = solid ? SOLID[name] : ICONS[name] || "";
-  return svg;
+  let shape = iconShapes.get(name);
+  if (!shape) {
+    const solid = Boolean(SOLID[name]);
+    shape = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    shape.setAttribute("viewBox", "0 0 24 24");
+    shape.setAttribute("aria-hidden", "true");
+    if (solid) shape.classList.add("solid");
+    shape.innerHTML = solid ? SOLID[name] : ICONS[name] || "";
+    iconShapes.set(name, shape);
+  }
+  return shape.cloneNode(true);
 }
 
 function setIcon(holder, name) {
@@ -123,6 +129,39 @@ function image(url, px) {
   return img;
 }
 
+// Довгий список стоїть порціями: стилі, розкладку й переходи браузер рахує лише для тих, що біля екрана (`.rows` в app.css),
+// а рядки решти з'являються у вільний час або щойно до порції догорнули.
+const ROWS_PART = 20;
+const ROWS_READY = 40;
+const whenIdle = window.requestIdleCallback ? (run) => requestIdleCallback(run) : (run) => setTimeout(run, 50);
+/** `row(i)` дає рядок; `near` – номер рядка, який буде на екрані першим. */
+function rowParts(count, row, near = 0) {
+  const parts = [];
+  const later = [];
+  for (let from = 0; from < count; from += ROWS_PART) {
+    const size = Math.min(ROWS_PART, count - from);
+    const part = h("div", { class: "rows", style: `--rows:${size}` });
+    part.fill = () => {
+      part.fill = null;
+      part.append(...Array.from({ length: size }, (_, i) => row(from + i)));
+    };
+    parts.push(part);
+    if (from + size > near - ROWS_PART && from < near + ROWS_READY) part.fill();
+    else {
+      part.addEventListener("contentvisibilityautostatechange", (event) => !event.skipped && part.fill?.());
+      later.push(part);
+    }
+  }
+  const next = () => {
+    const part = later.shift();
+    if (!part || !part.isConnected) return;
+    part.fill?.();
+    whenIdle(next);
+  };
+  if (later.length) whenIdle(next);
+  return parts;
+}
+
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 function hideAnimated(el) {
@@ -152,10 +191,11 @@ function isOpen(el) {
   return !el.hidden && !el.classList.contains("closing");
 }
 
-function replay(el, cls) {
-  el.classList.remove(cls);
-  void el.offsetWidth;
-  el.classList.add(cls);
+// Разом для всіх: кожне читання розміру між змінами – ще одна розкладка сторінки.
+function replay(nodes, cls) {
+  for (const node of nodes) node.classList.remove(cls);
+  void document.body.offsetWidth;
+  for (const node of nodes) node.classList.add(cls);
 }
 
 let toastTimer = 0;

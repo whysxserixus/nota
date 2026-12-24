@@ -56,6 +56,27 @@ function navigate(route, { push = true, replace = false, saved } = {}) {
   return render(route, saved);
 }
 
+// Поява сторінки: рухається лише те, що на екрані, – блоки один за одним, а в них перші картки чи рядки.
+function enterPage() {
+  if (reducedMotion.matches) return;
+  const root = getComputedStyle(document.documentElement);
+  const timing = { duration: parseFloat(root.getPropertyValue("--t")), easing: root.getPropertyValue("--spring").trim(), fill: "backwards" };
+  const edge = view.getBoundingClientRect();
+  const seen = (node) => {
+    const box = node.getBoundingClientRect();
+    return box.top < edge.bottom && box.left < edge.right;
+  };
+  const steps = [];
+  for (const [i, block] of [...view.children].entries()) {
+    if (!seen(block)) break;
+    steps.push([block, Math.min(i, 3) * 60]);
+    for (const list of block.querySelectorAll(".shelf, .grid, .rows:first-child")) {
+      for (const [k, item] of [...list.children].slice(0, 8).entries()) if (seen(item)) steps.push([item, k * 30]);
+    }
+  }
+  for (const [node, delay] of steps) node.animate([{ opacity: 0, transform: "translateY(16px)", offset: 0 }], { ...timing, delay });
+}
+
 /** `saved` – місце з `rest.js`. Повертає true, якщо сторінку показано (а не перебито наступною). */
 async function render(route, saved) {
   const token = ++renderToken;
@@ -71,8 +92,8 @@ async function render(route, saved) {
     if (route.name === "home") nodes.unshift(h("div", { class: "service-switch home-switch", role: "radiogroup", "aria-label": t("Сервіс"), "data-service-switch": "" }));
     view.replaceChildren(...nodes);
     if (route.name === "home") paintServiceSwitch();
-    replay(view, "entering");
     markCurrent();
+    enterPage();
     return true;
   } catch (error) {
     if (token !== renderToken) return;

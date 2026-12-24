@@ -146,8 +146,9 @@ function trackRow(track, list, index, { numbered = false, radio = false, play = 
   return withMenu(row, { item: track, play: radio ? undefined : play });
 }
 
-function trackList(tracks, options) {
-  return h("div", { class: "tracks" }, tracks.map((track, index) => trackRow(track, tracks, index, options)));
+/** `from` – намалювати лише рядки від цього номера (список доростає). */
+function trackList(tracks, options, from = 0) {
+  return h("div", { class: "tracks" }, rowParts(tracks.length - from, (i) => trackRow(tracks[from + i], tracks, from + i, options)));
 }
 
 function card(item, siblings) {
@@ -224,7 +225,7 @@ function renderSection(data, { asGrid = false, numbered = false, radio = false }
 function stateBox(title, text, action) {
   return h("div", { class: "state" }, h("div", null, title ? h("strong", { text: title }) : null, text || null, action || null));
 }
-const loadingBox = () => h("div", { class: "state" }, h("div", null, h("div", { class: "spinner" }), t("Завантажую…")));
+const loadingBox = () => h("div", { class: "state loading" }, h("div", null, h("div", { class: "spinner" }), t("Завантажую…")));
 
 function loginPrompt(text) {
   return stateBox(
