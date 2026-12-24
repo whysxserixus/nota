@@ -224,16 +224,21 @@ const spCount = (item) => (item.count === null ? "" : `${item.count} ${plural(it
 
 const SPOTIFY_TABS = () => LIBRARY_TABS().filter(([key]) => ["playlists", "songs", "albums", "artists", "history"].includes(key));
 
-// Last.fm знає схожих лише за назвою: сторінку артиста шукаємо, коли її відкривають.
-async function openSpotifyArtist(name) {
-  try {
-    const found = (await spSearch(`artist:"${name}"`, "artist")).artists.items;
-    const artist = found.find((item) => item.title.toLowerCase() === name.toLowerCase()) || found[0];
-    if (artist) navigate({ name: "page", kind: "artist", id: artist.browseId });
-    else toast(t("Нічого не знайшлося"));
-  } catch (error) {
-    toast(String(error));
-  }
+// Схоже шукається кількома запитами, тож лише на прохання: кнопка стає списком.
+function spMore(label, title, load, draw) {
+  const button = h("button", { class: "secondary sp-more", type: "button" }, icon("radio"), label);
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const items = await load();
+      button.replaceWith(items.length ? section(title, draw(items)) : h("p", { class: "sp-note", text: t("Поки нічого не знайшлося") }));
+      markCurrent();
+    } catch (error) {
+      toast(String(error));
+      button.disabled = false;
+    }
+  });
+  return button;
 }
 
 // Акаунт без Premium: про це сказано й на самій головній, а не лише коли натиснуто «грати».
@@ -358,7 +363,9 @@ const SPOTIFY_VIEWS = {
       hero,
       about && about.tracks.length ? section(t("Популярне"), trackList(about.tracks)) : "",
       first.items.length ? section(t("Альбоми й сингли"), list) : "",
-      about && about.similar.length ? section(t("Схожі виконавці"), h("div", { class: "chips" }, about.similar.map((name) => h("button", { class: "chip", type: "button", text: name, onclick: () => openSpotifyArtist(name) })))) : "",
+spMore(t("Показати схожих виконавців"), t("Схожі виконавці"), () => sp("yt", { method: "similarArtists", args: [header.title] }, HOURS), (artists) =>
+        h("div", { class: "chips" }, artists.map((artist) => h("button", { class: "chip", type: "button", text: artist.name, onclick: () => navigate({ name: "page", kind: "artist", id: artist.id }) }))),
+      ),
     ];
   },
 
@@ -399,18 +406,7 @@ const SPOTIFY_VIEWS = {
         ),
       ),
     );
-    const more = h("button", { class: "secondary", type: "button" }, icon("radio"), t("Показати схожі треки"));
-    more.addEventListener("click", async () => {
-      more.disabled = true;
-      try {
-        const similar = await cachedRadio(track.videoId);
-        more.replaceWith(similar.length ? section(t("Схожі треки"), trackList(similar)) : stateBox("", t("Поки нічого не знайшлося – послухай ще трохи")));
-        markCurrent();
-      } catch (error) {
-        toast(String(error));
-        more.disabled = false;
-      }
-    });
+    const more = spMore(t("Показати схожі треки"), t("Схожі треки"), () => cachedRadio(track.videoId), (tracks) => trackList(tracks));
     return [hero, others.length > 1 ? section(t("З цього ж альбому"), trackList(others, { numbered: true })) : "", more];
   },
 

@@ -77,9 +77,9 @@ async fn answer(app: &AppHandle, method: &str, args: &[Value]) -> Result<Value, 
             let name = text(args, 1);
             let mut tracks = radio::by_artist(app, &name).await?;
             tracks.retain(|track| track.artists.iter().any(|artist| artist.id == first));
-            let similar = lastfm::similar_artists(&app.state::<Shared>().http, &name).await;
-            Ok(json!({ "tracks": typed(tracks), "similar": similar.into_iter().take(10).collect::<Vec<_>>() }))
+            Ok(json!({ "tracks": typed(tracks) }))
         }
+        "similarArtists" => Ok(json!(radio::similar_artists(app, &first).await?)),
         "mixSeeds" => {
             let (now, ever) = (browse::top(app, "short_term").await?, browse::top(app, "long_term").await?);
             let forgotten: Vec<_> = ever.iter().filter(|old| !now.iter().any(|t| t.video_id == old.video_id)).cloned().collect();

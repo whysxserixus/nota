@@ -17,6 +17,8 @@
     "твоїх прослуховувань": ["plays by you", "твоих прослушиваний"],
     "Популярне": ["Popular", "Популярное"],
     "Схожі виконавці": ["Similar artists", "Похожие исполнители"],
+    "Показати схожих виконавців": ["Show similar artists", "Показать похожих исполнителей"],
+    "Поки нічого не знайшлося": ["Nothing found yet", "Пока ничего не нашлось"],
     "Показати схожі треки": ["Show similar tracks", "Показать похожие треки"],
     "Вийшло за останні два тижні": ["Released in the last two weeks", "Вышло за последние две недели"],
     "Статус Nota в Discord для Spotify": ["Nota's Discord status for Spotify", "Статус Nota в Discord для Spotify"],

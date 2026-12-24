@@ -1,14 +1,17 @@
-//! Радіо в режимі Spotify. Рекомендацій Spotify стороннім застосункам не дає (`/recommendations` і «схожі артисти»
-//! закриті), тож схоже підказує Last.fm, а грають треки, знайдені звичайним пошуком Spotify. Квота невелика: один
-//! запит дає десяток треків артиста, і відповіді живуть до кінця сеансу.
+//! Радіо в режимі Spotify. Рекомендацій і схожих артистів Spotify стороннім застосункам не дає, а ключ Last.fm, що має
+//! Nota, на такі запити відповідає «Pro Required». Тож схоже підказують слухачі: беремо кілька публічних плейлистів,
+//! які знаходяться за іменем артиста, і дивимось, кого в них ставлять поруч. Квота невелика, тому відповіді живуть до
+//! кінця сеансу.
 
 use super::browse::{self, search_types};
 use super::{Fault, Spotify};
 use crate::import::{song_key, title_versions};
 use crate::*;
 
-/// Скількох схожих артистів питаємо в Spotify – стільки ж запитів.
-const ARTISTS: usize = 5;
+/// Зі скількох чужих плейлистів збираємо сусідів і скільки разів для цього пробуємо.
+const PLAYLISTS: usize = 3;
+const TRIES: usize = 5;
+const ARTISTS: usize = 8;
 const PER_ARTIST: usize = 4;
 const LENGTH: usize = 25;
 const TASTE_FOR: Duration = Duration::from_secs(6 * 3600);
@@ -18,6 +21,8 @@ const KEEP: usize = 500;
 pub(super) struct Cache {
     radios: HashMap<String, Vec<Track>>,
     artists: HashMap<String, Vec<Track>>,
+    /// Артист → плейлисти, у яких він є.
+    company: HashMap<String, Vec<Vec<Track>>>,
     /// Топ і збережені треки користувача.
     taste: Option<(Instant, Vec<Track>)>,
 }
@@ -38,6 +43,66 @@ pub(super) async fn by_artist(app: &AppHandle, name: &str) -> Result<Vec<Track>,
     }
     cache.artists.insert(key, tracks.clone());
     Ok(tracks)
+}
+
+fn plays(track: &Track, name: &str) -> bool {
+    track.artists.iter().any(|artist| artist.name.to_lowercase() == name)
+}
+
+/// Плейлисти слухачів, де артист стоїть поруч з іншими; суцільні збірки його самого нічого не підказують.
+async fn company(app: &AppHandle, lead: &str) -> Result<Vec<Vec<Track>>, Fault> {
+    let key = lead.to_lowercase();
+    if let Some(known) = app.state::<Spotify>().radio.locked().company.get(&key) {
+        return Ok(known.clone());
+    }
+    let found = search_types(app, lead, "playlist", 0).await?.playlists;
+    let mut out: Vec<Vec<Track>> = Vec::new();
+    for id in found.listeners().take(TRIES) {
+        if out.len() == PLAYLISTS {
+            break;
+        }
+        let tracks = match browse::open(app, "playlist", &id, 0).await {
+            Ok(page) => page.playable(),
+            // Плейлист закрили або Spotify його не віддає.
+            Err(Fault::NotFound | Fault::Forbidden) => continue,
+            Err(fault) if out.is_empty() => return Err(fault),
+            Err(_) => break,
+        };
+        let own = tracks.iter().filter(|track| plays(track, &key)).count();
+        if own > 0 && own * 2 <= tracks.len() {
+            out.push(tracks);
+        }
+    }
+    app.state::<Spotify>().radio.locked().company.insert(key, out.clone());
+    Ok(out)
+}
+
+/// Сусіди за плейлистами: спершу ті, хто є в більшій кількості з них, далі – у кого там більше треків.
+fn neighbours(lead: &str, playlists: Vec<Vec<Track>>) -> Vec<Vec<Track>> {
+    let lead = lead.to_lowercase();
+    let mut found: Vec<(String, std::collections::BTreeSet<usize>, Vec<Track>)> = Vec::new();
+    for (at, tracks) in playlists.into_iter().enumerate() {
+        for track in tracks.into_iter().filter(|track| !plays(track, &lead)) {
+            let name = track.lead_artist().to_lowercase();
+            let entry = match found.iter_mut().find(|(known, _, _)| *known == name) {
+                Some(entry) => entry,
+                None => {
+                    found.push((name, Default::default(), Vec::new()));
+                    found.last_mut().expect("щойно додано")
+                }
+            };
+            entry.1.insert(at);
+            entry.2.push(track);
+        }
+    }
+    found.sort_by_key(|(_, lists, tracks)| std::cmp::Reverse((lists.len(), tracks.len())));
+    found.into_iter().map(|(_, _, tracks)| tracks).collect()
+}
+
+/// Артисти, яких слухачі ставлять поруч із цим.
+pub(super) async fn similar_artists(app: &AppHandle, name: &str) -> Result<Vec<playback::Ref>, Fault> {
+    let groups = neighbours(name, company(app, name).await?);
+    Ok(groups.iter().filter_map(|tracks| tracks.first()?.artists.first().cloned()).take(12).collect())
 }
 
 async fn taste(app: &AppHandle) -> Result<Vec<Track>, Fault> {
@@ -70,31 +135,15 @@ pub(super) async fn radio(app: &AppHandle, id: &str) -> Result<Vec<Track>, Fault
     }
     let seed = seed(app, id).await?;
     let lead = seed.lead_artist();
-    let shared = app.state::<Shared>();
-    let similar = lastfm::similar_tracks(&shared.http, &lead, &seed.title).await;
-    let mut names: Vec<String> = Vec::new();
-    let mut add = |name: String| {
-        if name.to_lowercase() != lead.to_lowercase() && !names.iter().any(|n| n.to_lowercase() == name.to_lowercase()) {
-            names.push(name);
-        }
-    };
-    similar.iter().for_each(|(artist, _)| add(artist.clone()));
-    if similar.len() < 10 {
-        lastfm::similar_artists(&shared.http, &lead).await.into_iter().for_each(add);
-    }
-
     let mut groups = vec![by_artist(app, &lead).await?];
-    for name in names.iter().take(ARTISTS) {
-        match by_artist(app, name).await {
-            Ok(tracks) => groups.push(closest(tracks, &similar)),
-            // Квоту вичерпано чи зникла мережа: радіо буде з того, що вже є.
-            Err(_) => break,
-        }
-    }
+    // Квоту вичерпано чи зникла мережа: радіо буде з того, що вже є.
+    groups.extend(neighbours(&lead, company(app, &lead).await.unwrap_or_default()).into_iter().take(ARTISTS));
     let own = taste(app).await.unwrap_or_default();
-    let near = |track: &Track| track.artists.iter().any(|a| a.name == lead || names.contains(&a.name));
-    // Last.fm артиста не знає – лишається смак самого користувача.
-    groups.push(if groups.len() > 1 { own.into_iter().filter(near).collect() } else { shuffled(own) });
+    let near = |track: &Track| groups.iter().any(|group| group.iter().any(|other| other.lead_artist() == track.lead_artist()));
+    // Сусідів не знайшлося – лишається смак самого користувача.
+    let mine = if groups.len() > 1 { own.into_iter().filter(near).collect() } else { shuffled(own) };
+    groups.push(mine);
+    let shared = app.state::<Shared>();
     let tracks = blend(&seed, groups, |id| shared.dislikes.contains(id));
     if !tracks.is_empty() {
         let mut cache = spotify.radio.locked();
@@ -104,13 +153,6 @@ pub(super) async fn radio(app: &AppHandle, id: &str) -> Result<Vec<Track>, Fault
         cache.radios.insert(id.to_string(), tracks.clone());
     }
     Ok(tracks)
-}
-
-/// Спершу ті, що Last.fm назвав схожими, далі – решта популярних того ж артиста.
-fn closest(mut tracks: Vec<Track>, similar: &[(String, String)]) -> Vec<Track> {
-    let keys: Vec<_> = similar.iter().map(|(artist, title)| song_key(title, artist)).collect();
-    tracks.sort_by_key(|track| !keys.contains(&song_key(&track.title, &track.lead_artist())));
-    tracks
 }
 
 fn shuffled(mut tracks: Vec<Track>) -> Vec<Track> {
@@ -178,8 +220,12 @@ mod tests {
     }
 
     #[test]
-    fn named_by_lastfm_go_first() {
-        let tracks = vec![track("1", "Hit", "B"), track("2", "Deep Cut - 2009 Remaster", "B")];
-        assert_eq!(ids(&closest(tracks, &[("B".into(), "Deep Cut".into())])), ["2", "1"]);
+    fn neighbours_are_ranked_by_playlists_they_share() {
+        let lists = vec![
+            vec![track("1", "x", "Lead"), track("2", "x", "Once"), track("3", "y", "Once"), track("4", "x", "Both")],
+            vec![track("5", "x", "Lead"), track("6", "y", "Both")],
+        ];
+        let found: Vec<_> = neighbours("lead", lists).iter().map(|tracks| (tracks[0].artist.clone(), tracks.len())).collect();
+        assert_eq!(found, [("Both".to_string(), 2), ("Once".to_string(), 2)]);
     }
 }

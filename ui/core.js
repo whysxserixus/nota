@@ -175,7 +175,7 @@ async function ask(command, args) {
   pageData.set(key, data);
   return data;
 }
-const PAGE_METHODS = new Set(["home", "releases", "artistReleases", "artistTracks", "mixSeeds", "radio", "search", "moods", "library", "page", "stats"]);
+const PAGE_METHODS = new Set(["home", "releases", "artistReleases", "artistTracks", "similarArtists", "mixSeeds", "radio", "search", "moods", "library", "page", "stats"]);
 const yt = (method, ...args) => (PAGE_METHODS.has(method) ? ask : invoke)("yt", { method, args });
 
 let player = { track: null, paused: true, position: 0, duration: 0, status: "idle", volume: 100, repeat: "off" };

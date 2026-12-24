@@ -52,7 +52,7 @@ async fn call(http: &reqwest::Client, method: &str, mut params: Vec<(String, Str
     let sig = signature(&params);
     params.push(("api_sig".into(), sig));
     params.push(("format".into(), "json".to_string()));
-    let request = if post { http.post(api()).form(&params) } else { http.get(api()).query(&params) };
+    let request = if post { http.post(API).form(&params) } else { http.get(API).query(&params) };
     let response = request.send().await.map_err(|_| fail(0, tr("Немає зв'язку з Last.fm").into()))?;
     let body: Value = response.json().await.map_err(|_| fail(0, tr("Last.fm відповів незрозуміло").into()))?;
     if let Some(error) = body.get("error") {
@@ -60,33 +60,6 @@ async fn call(http: &reqwest::Client, method: &str, mut params: Vec<(String, Str
         return Err(fail(error.as_i64().unwrap_or(-1), message));
     }
     Ok(body)
-}
-
-/// У debug-збірці сценарії підміняють Last.fm.
-fn api() -> String {
-    #[cfg(debug_assertions)]
-    if let Ok(fake) = std::env::var("NOTA_LASTFM") {
-        return fake;
-    }
-    API.into()
-}
-
-fn list(value: &Value) -> &[Value] {
-    value.as_array().map(Vec::as_slice).unwrap_or_default()
-}
-
-/// Схожі треки (виконавець, назва) від найближчого. Акаунт не потрібен; невідомий трек чи збій – порожньо.
-pub async fn similar_tracks(http: &reqwest::Client, artist: &str, title: &str) -> Vec<(String, String)> {
-    let params = [("artist", artist), ("track", title), ("autocorrect", "1"), ("limit", "50")].map(|(k, v)| (k.to_string(), v.to_string()));
-    let body = call(http, "track.getSimilar", params.into(), false).await.unwrap_or_default();
-    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
-    list(&body["similartracks"]["track"]).iter().map(|t| (text(&t["artist"]["name"]), text(&t["name"]))).filter(|(artist, title)| !artist.is_empty() && !title.is_empty()).collect()
-}
-
-pub async fn similar_artists(http: &reqwest::Client, artist: &str) -> Vec<String> {
-    let params = [("artist", artist), ("autocorrect", "1"), ("limit", "20")].map(|(k, v)| (k.to_string(), v.to_string()));
-    let body = call(http, "artist.getSimilar", params.into(), false).await.unwrap_or_default();
-    list(&body["similarartists"]["artist"]).iter().filter_map(|a| a["name"].as_str()).map(str::to_string).collect()
 }
 
 pub async fn token(http: &reqwest::Client) -> Result<String, String> {

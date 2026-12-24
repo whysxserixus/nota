@@ -63,6 +63,14 @@ pub(super) struct Found {
 }
 
 impl Page {
+    /// Плейлисти самих слухачів: редакційних (власник – Spotify) стороннім застосункам не віддають.
+    pub(super) fn listeners(&self) -> impl Iterator<Item = String> + '_ {
+        self.items.iter().filter_map(|item| match item {
+            Item::Card(card) if card.subtitle != "Spotify" && card.count.is_none_or(|count| count >= 10) => Some(card.browse_id.clone()),
+            _ => None,
+        })
+    }
+
     /// Лише треки, які можна ввімкнути.
     pub(super) fn playable(self) -> Vec<Track> {
         self.items.into_iter().filter_map(|item| match item { Item::Track(t) if !t.unavailable => Some(t.track), _ => None }).collect()
