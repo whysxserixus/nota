@@ -61,7 +61,7 @@ Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The inte
 - **Animated cover** (off by default) – on the Now playing screen the cover slowly moves and catches the light. It animates the still cover, it is not an artist clip: YouTube Music does not provide those.
 - **Library** – playlists, liked songs, albums, artists, subscriptions, history; like / dislike, add to playlist, save albums and playlists.
 - **Playlist import** – bring a playlist into YouTube Music from a CSV file (Exportify or any table with title and artist) or from your own Spotify playlists and liked songs. Nota finds each song, shows what is certain, doubtful or missing, and creates a private playlist only after you confirm.
-- **Spotify mode** – switch the whole app to Spotify and back; the two services never run together, and each keeps its own queue, track and page. Playback uses the official Web Playback SDK and needs Spotify Premium; without it you can browse, and Play opens the track in the Spotify app. Lyrics, likes, playlists, listening stats and Last.fm work as in YouTube Music mode, with history kept apart. A CSV playlist can be imported into Spotify too. Radio, mixes and similar artists are worked out from public playlists that contain the artist; Spotify has no dislikes, so Nota keeps its own list. Spotify's audio is protected, so there is no equalizer, effects or spectrum, and tracks fade out and in instead of overlapping. Listen along works across both services.
+- **Spotify mode** (experimental, optional, at your own risk – [read this first](#spotify-mode)) – switch the whole app to Spotify and back; the two services never run together, and each keeps its own queue, track and page. Playback uses the official Web Playback SDK and needs Spotify Premium; without it you can browse, and Play opens the track in the Spotify app. Lyrics, likes, playlists, listening stats and Last.fm work as in YouTube Music mode, with history kept apart. A CSV playlist can be imported into Spotify too. Radio, mixes and similar artists are worked out from public playlists that contain the artist; Spotify has no dislikes, so Nota keeps its own list. Spotify's audio is protected, so there is no equalizer, effects or spectrum, and tracks fade out and in instead of overlapping. Listen along works across both services.
 - **Local files** (PC) – add folders with MP3, M4A/AAC, FLAC, OGG/Opus and WAV; they are played by the same queue, mixed with YouTube Music tracks, with the same equalizer, effects, volume and lyrics (text from the tags or an `.lrc` next to the file first, then LRCLIB).
 - **Mini player** on top of other windows, **global hotkeys**, media keys, ⏮ ⏯ ⏭ buttons and track progress on the Windows taskbar icon.
 - **Built-in updates**: Nota checks GitHub Releases at startup and every 6 hours, and installs a new version with one click (it downloads the release, replaces `Nota.exe` and restarts; a `Nota-mobile.apk` next to it is updated too).
@@ -386,6 +386,14 @@ The remote is plain HTTP on `remote_port` (default 7710) in the LAN; UDP `remote
 
 ### Spotify mode
 
+> [!WARNING]
+> **Spotify mode is experimental and optional.** Nota starts with YouTube Music; Spotify mode does nothing until you switch to it, enter your own Client ID and sign in. Playback needs Spotify Premium.
+>
+> - Some functions of this mode – lyrics, listening together with people on another service, listening statistics, playlist import – may not comply with Spotify's [Developer Terms](https://developer.spotify.com/terms) and [Developer Policy](https://developer.spotify.com/policy). Spotify may restrict or revoke your Client ID or your access.
+> - Whether to use it is your decision. You are responsible for complying with the terms of the services you connect, and you use this mode at your own risk.
+> - Nota is an independent project. It is not affiliated with, endorsed or sponsored by Spotify, Google/YouTube or Discord. Trademarks belong to their owners.
+> - The software is provided "as is", without warranty of any kind, as the [MIT License](./LICENSE) says.
+
 1. In the [Spotify Dashboard](https://developer.spotify.com/dashboard) the owner of a **Premium** account creates an app with the redirect URI `http://127.0.0.1:8898/callback` and the Web API and Web Playback SDK enabled.
 2. Anyone else who will sign in is added by email under *User Management* (up to 5 people).
 3. In Nota choose **Spotify** in the sidebar, paste the Client ID and sign in. If you signed in before likes and playlists were added, playback keeps working and Nota asks for one more sign-in when you first change something.
@@ -416,10 +424,10 @@ Release files are signed with Ed25519 (`<file>.sig`, raw 64-byte signature made 
 **v0.6.0**
 
 - Right-click menu on songs, albums, playlists and artists (also the Menu key and Shift+F10).
-- 6-band equalizer with a draggable curve, live spectrum, your own presets and sound effects: underwater, hall, orbit and old phone.
+- 6-band equalizer with a draggable curve, live spectrum, your own presets and sound effects: underwater, concert hall, around your head and old radio.
 - Local files: add music folders from the PC and play them in the same queue as YouTube Music.
 - Playlist import into YouTube Music from a CSV file or from your own Spotify playlists.
-- Spotify mode: switch Nota to Spotify and back, each with its own queue. It needs Spotify Premium and your own Client ID, and is meant for personal use at your own risk.
+- Spotify mode (experimental, optional): switch Nota to Spotify and back, each with its own queue. It stays off until you connect it with your own Client ID, and playback needs Spotify Premium. See the disclaimer below.
 - Listen along works between YouTube Music and Spotify and finds the matching song for each guest.
 - Discord status shows the lyrics in two rows, keeps up with the song and stays visible while the next track loads.
 - Sleep timer with a fade, by minutes or at the end of the track, also from the phone remote.
@@ -433,6 +441,8 @@ Release files are signed with Ed25519 (`<file>.sig`, raw 64-byte signature made 
 - Android: no more sound break-ups when the equalizer or volume levelling is on.
 
 Update Nota on the PC first, then the phone app.
+
+**About Spotify mode:** some of its functions (lyrics, listening together with another service, statistics, playlist import) may not comply with Spotify's Developer Terms and Policy, and Spotify may restrict or revoke your Client ID or access. You decide whether to use it, are responsible for complying with the services' terms and use it at your own risk. Nota is an independent project, not affiliated with, endorsed or sponsored by Spotify, Google/YouTube or Discord; trademarks belong to their owners. The software is provided "as is", without warranty (MIT License).
 
 **v0.5.7**
 
