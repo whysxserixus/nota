@@ -100,7 +100,11 @@ impl Handle {
                     }
                     // Прибрати картку треба одразу, навіть коли ліміт оновлень вичерпано: Discord стирає її, щойно
                     // закрито з'єднання. Без з'єднання нічого й не показано.
-                    if stage.clearing(Instant::now()) && (client.is_none() || stage.due(Instant::now()).is_some_and(|at| Instant::now() < at)) && !dry() {
+                    let connected = client.is_some() || dry();
+                    if stage.clearing(Instant::now()) && (!connected || stage.due(Instant::now()).is_some_and(|at| Instant::now() < at)) {
+                        if dry() {
+                            log::info!("Discord: картки нема");
+                        }
                         if let Some(mut open) = client.take() {
                             let _ = open.close();
                             last_attempt = None;
