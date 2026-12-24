@@ -554,7 +554,8 @@ const notaApi = (() => {
 
   const NOT_ARTIST = /^(Профіль|Профиль|Подкаст|Profile|Podcast)(\s|$)/;
 
-  const search = async (query) => {
+  // `every` – разом з однойменними треками: вони бувають різної довжини.
+  const search = async (query, every = false) => {
     const [mixed, songs] = await Promise.all([
       call("search", { query }),
       call("search", { query, params: SONGS_FILTER }).catch(() => null),
@@ -572,7 +573,7 @@ const notaApi = (() => {
     const sameSong = new Set();
     const tracks = unique([...songItems, ...all].filter((item) => item.type === "track")).filter((item) => {
       const key = `${item.title.trim().toLowerCase()}|${((item.artists[0] || {}).name || item.artist || "").trim().toLowerCase()}`;
-      if (sameSong.has(key)) return false;
+      if (!every && sameSong.has(key)) return false;
       sameSong.add(key);
       return true;
     });

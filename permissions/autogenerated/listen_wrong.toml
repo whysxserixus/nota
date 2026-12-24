@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-listen-wrong"
+description = "Enables the listen_wrong command without any pre-configured scope."
+commands.allow = ["listen_wrong"]
+
+[[permission]]
+identifier = "deny-listen-wrong"
+description = "Denies the listen_wrong command without any pre-configured scope."
+commands.deny = ["listen_wrong"]

@@ -97,6 +97,7 @@ fn main() {
             "listen_auto_set",
             "listen_name_get",
             "listen_name_set",
+            "listen_wrong",
             "listen_auto_resume",
             "sync_get",
             "sync_set",

@@ -2,6 +2,7 @@
 //! гості з Nota повторюють це власним плеєром: у тому самому сервісі – той самий трек, в іншому – певний збіг за назвою,
 //! артистом і тривалістю (`room_track`, `import::same_song`). Звук ніколи не передаємо. Протокол – `relay/README.md`.
 
+use crate::choices::Choices;
 use crate::*;
 use futures_util::{SinkExt, StreamExt};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -32,6 +33,10 @@ const AUTO_SESSION_GAP: Duration = Duration::from_secs(2 * 60);
 const BACKOFF_MAX: u64 = 30;
 const MATCHES_LIMIT: usize = 500;
 const RETRY: Duration = Duration::from_secs(20);
+/// Скільки пам'ятаємо, що пісні тут нема або що id не грає.
+const NOTHING_FOR: Duration = Duration::from_secs(600);
+/// Скільки відповідників пробуємо, коли попередні не заграли.
+const TRIES: usize = 3;
 /// Версії в різних сервісах різної довжини: перемотка хоста назад повертає нас, лише якщо до нашого кінця ще є що грати.
 const REWOUND_MS: i64 = 5000;
 
@@ -68,6 +73,10 @@ pub(crate) struct Status {
     searching: String,
     unmatched: String,
     ended: String,
+    /// Гість: треку хоста, замість якого грає лише схожа версія.
+    similar: String,
+    /// Гість: грає відповідник, а не той самий id, – його можна відкинути.
+    replaced: bool,
     /// Чому не вдалося навіть пошукати.
     trouble: String,
     /// Автокімнату призупинено ручним «Завершити».
@@ -79,15 +88,16 @@ pub(crate) struct Status {
 impl Status {
     /// Новий трек хоста: усе, що казали про попередній, застаріло.
     fn fresh_track(&mut self) {
-        for note in [&mut self.unavailable, &mut self.searching, &mut self.unmatched, &mut self.ended, &mut self.trouble] {
+        for note in [&mut self.unavailable, &mut self.searching, &mut self.unmatched, &mut self.ended, &mut self.similar, &mut self.trouble] {
             note.clear();
         }
+        self.replaced = false;
     }
 }
 
 impl Default for Status {
     fn default() -> Self {
-        Self { mode: "off", url: String::new(), listeners: 0, connected: false, host_name: String::new(), host_given: String::new(), host_online: false, unavailable: String::new(), outdated: false, searching: String::new(), unmatched: String::new(), ended: String::new(), trouble: String::new(), auto_paused: false, no_button: "" }
+        Self { mode: "off", url: String::new(), listeners: 0, connected: false, host_name: String::new(), host_given: String::new(), host_online: false, unavailable: String::new(), outdated: false, searching: String::new(), unmatched: String::new(), ended: String::new(), similar: String::new(), replaced: false, trouble: String::new(), auto_paused: false, no_button: "" }
     }
 }
 
@@ -219,8 +229,6 @@ struct Guest {
     done: bool,
     /// Наша версія дограла: її тривалість у мс. Хост може ще перемотати назад.
     ended: Option<i64>,
-    /// Трек Spotify з цим id тут не заграв – шукаємо той самий запис під іншим.
-    avoid: String,
     /// Пошук або плеєр не вдався (мережа, квота): до цього часу не повторюємо.
     retry_at: Option<Instant>,
     /// Остання наша команда двигуну: даємо їй час подіяти.
@@ -244,6 +252,22 @@ struct Auto {
     idle_since: Option<Instant>,
 }
 
+struct Matched {
+    /// Найкраще спереду; порожньо – нічого не підійшло.
+    found: Vec<import::Found>,
+    /// Шукали наперед, ще без альбому: порожня відповідь тоді не остаточна.
+    early: bool,
+    /// Попередні відкинули чи вони не заграли, тож шукали вже без них.
+    again: bool,
+    at: Instant,
+}
+
+impl Matched {
+    fn settled(&self, early: bool) -> bool {
+        !self.found.is_empty() || (early || !self.early) && self.at.elapsed() < NOTHING_FOR
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Listen {
     status: Mutex<Status>,
@@ -254,8 +278,10 @@ pub(crate) struct Listen {
     starting: AtomicBool,
     /// Що ми востаннє сказали про кнопку в Discord: `None` – ще нічого.
     button: Mutex<Option<&'static str>>,
-    /// Відповідники треків хоста в нашому сервісі (`room_track::match_key`); `None` – певного збігу нема.
-    matches: Mutex<HashMap<String, Option<Track>>>,
+    /// Відповідники треків хоста в нашому сервісі (`room_track::match_key`).
+    matches: Mutex<HashMap<String, Matched>>,
+    /// Id, які тут не заграли, і коли: в іншій країні чи згодом усе може бути інакше, тож ненадовго.
+    blocked: Mutex<HashMap<String, Instant>>,
     /// Що саме шукаємо.
     pending: Mutex<std::collections::HashSet<String>>,
 }
@@ -1158,22 +1184,29 @@ fn prefetch(app: &AppHandle) {
     let service = app.state::<Shared>().playback.locked().service;
     let Some(heard) = listen.guest.locked().state.as_ref().map(room_track::unpack) else { return };
     if let Some(next) = heard.next.filter(|_| heard.source != service) {
-        search(app, service, next, String::new());
+        search(app, service, next, String::new(), true);
     }
 }
 
 /// Шукає відповідник у своєму сервісі, якщо його ще не шукали; відповідь пам'ятаємо, навіть коли її нема.
-fn search(app: &AppHandle, service: Source, song: import::Song, isrc: String) {
+fn search(app: &AppHandle, service: Source, song: import::Song, isrc: String, early: bool) {
     let listen = app.state::<Listen>();
     let key = room_track::match_key(service, &song);
-    if listen.matches.locked().contains_key(&key) || !listen.pending.locked().insert(key.clone()) {
+    // Усе знайдене відкинули чи воно не заграло: шукаємо ширше, вже без нього.
+    let (settled, skip) = match listen.matches.locked().get(&key) {
+        Some(known) if !known.again && !known.found.is_empty() && known.found.iter().all(|found| !fits(app, &key, &found.track.video_id)) => {
+            (false, known.found.iter().map(|found| found.track.video_id.clone()).collect::<Vec<_>>())
+        }
+        Some(known) => (known.settled(early), Vec::new()),
+        None => (false, Vec::new()),
+    };
+    if settled || !listen.pending.locked().insert(key.clone()) {
         return;
     }
-    let avoid = listen.guest.locked().avoid.clone();
     let session = listen.session.load(Ordering::Relaxed);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let found = import::same_song(&app, &song, &isrc, &avoid).await;
+        let found = import::counterparts(&app, &song, &isrc, &skip).await;
         let listen = app.state::<Listen>();
         listen.pending.locked().remove(&key);
         // Поки шукали, сервіс перемкнули: знайдене в іншому каталозі сюди не годиться.
@@ -1181,13 +1214,12 @@ fn search(app: &AppHandle, service: Source, song: import::Song, isrc: String) {
             return;
         }
         match found {
-            Ok(track) => {
-                log::info!("«Слухати разом»: відповідник {}", if track.is_some() { "знайдено" } else { "не знайдено" });
+            Ok(found) => {
                 let mut matches = listen.matches.locked();
                 if matches.len() >= MATCHES_LIMIT {
                     matches.clear();
                 }
-                matches.insert(key, track);
+                matches.insert(key, Matched { found, early, again: !skip.is_empty(), at: Instant::now() });
             }
             Err(error) => {
                 log::warn!("«Слухати разом»: пошук відповідника: {error}");
@@ -1223,20 +1255,58 @@ fn watch_host(app: &AppHandle, session: u64) -> Option<&'static str> {
 
 /// Що робити з треком хоста в нашому сервісі.
 enum Pick {
-    Play(Track),
+    /// `None` – той самий id, інакше – чи певний це відповідник.
+    Play(Track, Option<bool>),
     Search,
     Missing,
 }
 
-fn pick(listen: &Listen, heard: &room_track::Heard, service: Source, avoid: &str) -> Pick {
-    if heard.source == service && heard.id != avoid {
-        return Pick::Play(heard.exact());
+fn pick(app: &AppHandle, heard: &room_track::Heard, service: Source) -> Pick {
+    let listen = app.state::<Listen>();
+    let refused = |id: &str| refused(&listen, id);
+    if heard.source == service && !refused(&heard.id) {
+        return Pick::Play(heard.exact(), None);
     }
-    match listen.matches.locked().get(&room_track::match_key(service, &heard.song)) {
-        Some(Some(track)) => Pick::Play(track.clone()),
-        Some(None) => Pick::Missing,
-        None => Pick::Search,
+    let key = room_track::match_key(service, &heard.song);
+    let matches = listen.matches.locked();
+    let Some(known) = matches.get(&key).filter(|known| known.settled(false)) else { return Pick::Search };
+    if known.found.iter().filter(|found| refused(&found.track.video_id)).count() >= TRIES {
+        return Pick::Missing;
     }
+    match known.found.iter().find(|found| fits(app, &key, &found.track.video_id)) {
+        Some(found) => Pick::Play(found.track.clone(), Some(found.sure)),
+        None if !known.found.is_empty() && !known.again => Pick::Search,
+        None => Pick::Missing,
+    }
+}
+
+/// Цей id тут нещодавно не заграв.
+fn refused(listen: &Listen, id: &str) -> bool {
+    listen.blocked.locked().get(id).is_some_and(|at| at.elapsed() < NOTHING_FOR)
+}
+
+fn fits(app: &AppHandle, key: &str, id: &str) -> bool {
+    !refused(&app.state::<Listen>(), id) && !app.state::<Choices>().wrong(key, id)
+}
+
+/// «Не та пісня»: цей відповідник для цієї пісні більше не беремо, вмикаємо наступний.
+#[tauri::command]
+pub(crate) fn listen_wrong(app: AppHandle) {
+    let listen = app.state::<Listen>();
+    if !is_guest(&app) || !listen.status.locked().replaced {
+        return;
+    }
+    let (service, id) = {
+        let shared = app.state::<Shared>();
+        let playback = shared.playback.locked();
+        (playback.service, playback.current().map(|track| track.video_id.clone()).unwrap_or_default())
+    };
+    let Some(heard) = listen.guest.locked().state.as_ref().map(room_track::unpack) else { return };
+    log::info!("«Слухати разом»: {id} – не та пісня для «{}»", heard.label());
+    app.state::<Choices>().reject(&room_track::match_key(service, &heard.song), &id);
+    listen.guest.locked().loaded = None;
+    stop_playback(&app);
+    sync(&app);
 }
 
 /// Гість: доганяє стан хоста – інший трек, пауза/відтворення, позиція.
@@ -1260,11 +1330,11 @@ fn sync(app: &AppHandle) {
             return;
         }
         let heard = room_track::unpack(&state);
-        let choice = pick(&listen, &heard, service, &guest.avoid);
+        let choice = pick(app, &heard, service);
         if matches!(choice, Pick::Search) {
             drop(guest);
             wait_for(app, |s| s.searching = heard.label());
-            search(app, service, heard.song, heard.isrc);
+            search(app, service, heard.song, heard.isrc, false);
             return;
         }
         guest.loaded = Some((service, state.video_id.clone()));
@@ -1272,7 +1342,7 @@ fn sync(app: &AppHandle) {
         guest.ended = None;
         guest.acted = Some(Instant::now());
         drop(guest);
-        let Pick::Play(track) = choice else {
+        let Pick::Play(track, matched) = choice else {
             log::info!("«Слухати разом»: певного збігу для треку хоста нема – чекаю наступного");
             wait_for(app, |s| s.unmatched = heard.label());
             return;
@@ -1287,10 +1357,21 @@ fn sync(app: &AppHandle) {
             wait_for(app, |s| s.ended = heard.label());
             return;
         }
-        listen.status.locked().fresh_track();
+        {
+            let mut status = listen.status.locked();
+            status.fresh_track();
+            status.replaced = matched.is_some();
+            if matched == Some(false) {
+                status.similar = heard.label();
+            }
+        }
         emit(app);
         let id = track.video_id.clone();
-        let how = if heard.source == service && heard.id == id { "той самий id" } else { "відповідник" };
+        let how = match matched {
+            None => "той самий id",
+            Some(true) => "відповідник",
+            Some(false) => "схожа версія",
+        };
         let picked = format!("«{} – {}» [{:?} {id}, {:.0} с, {how}; у хоста {:?} «{}», {:.0} с]", track.title, track.artist, track.source, track.duration, heard.source, heard.song.title, heard.song.duration);
         if !shared.playback.locked().replace(vec![track], 0) {
             return;
@@ -1413,15 +1494,18 @@ pub(crate) fn guest_hold(app: &AppHandle, unavailable: bool) -> bool {
     let heard = {
         let mut guest = listen.guest.locked();
         let heard = guest.state.as_ref().map(room_track::unpack).unwrap_or_default();
-        // Цього id Spotify тут не дає (інша країна, інше видання) – раз шукаємо той самий запис під іншим.
-        if unavailable && np.service == Source::Spotify && heard.source == Source::Spotify && guest.avoid != heard.id {
-            guest.avoid = heard.id;
-            guest.loaded = None;
-            drop(guest);
-            log::info!("«Слухати разом»: трек хоста тут не грає – шукаю інше видання");
-            stop_playback(app);
-            sync(app);
-            return true;
+        // Цього id тут не дають (інша країна, інше видання) – беремо наступний відповідник.
+        if unavailable {
+            let id = shared.playback.locked().current().map(|track| track.video_id.clone()).unwrap_or_default();
+            log::info!("«Слухати разом»: {id} тут не грає – шукаю інше видання");
+            listen.blocked.locked().insert(id, Instant::now());
+            if !matches!(pick(app, &heard, np.service), Pick::Missing) {
+                guest.loaded = None;
+                drop(guest);
+                stop_playback(app);
+                sync(app);
+                return true;
+            }
         }
         guest.done = true;
         guest.ended = (!unavailable && np.duration > 0.0).then_some((np.duration * 1000.0) as i64);

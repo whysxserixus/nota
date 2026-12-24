@@ -4,7 +4,7 @@
 //!
 //! `…обкладинка#nota&s=s&t=<id Spotify>&p=1&n=2&d=259&i=<ISRC>&nt=<далі: назва>&na=<артист>&nd=<секунди>&al=<альбом>`
 
-use crate::import::{song_key, Song};
+use crate::import::Song;
 use crate::listen::RoomState;
 use crate::*;
 
@@ -94,6 +94,9 @@ pub(crate) fn pack(track: &Track, next: Option<&Track>, room: &Room) -> (String,
     if room.count > 1 {
         parts.push(format!("&n={}", room.count));
     }
+    if track.explicit {
+        parts.push("&x=1".into());
+    }
     if track.duration > 0.0 {
         parts.push(format!("&d={}", track.duration.round()));
     }
@@ -146,7 +149,7 @@ pub(crate) fn unpack(state: &RoomState) -> Heard {
     Heard {
         source: if spotify { Source::Spotify } else { Source::Youtube },
         id: if spotify { field("t").to_string() } else { state.video_id.clone() },
-        song: Song { title: state.title.trim().to_string(), artists, album: unescape(field("al")), duration: seconds(field("d")), ..Default::default() },
+        song: Song { title: state.title.trim().to_string(), artists, album: unescape(field("al")), duration: seconds(field("d")), explicit: field("x") == "1", ..Default::default() },
         isrc: unescape(field("i")),
         cover: if cover == NO_COVER { String::new() } else { cover.to_string() },
         next: (!next.title.is_empty()).then_some(next),
@@ -200,9 +203,10 @@ impl Heard {
     }
 }
 
-/// Ключ знайденого відповідника: та сама пісня однакової тривалості, байдуже, «зараз» вона чи «далі».
+/// Ключ знайденого відповідника: байдуже, «зараз» пісня чи «далі». Назва повна: «Spanish Version» чи «feat.» тієї самої
+/// довжини – інші записи.
 pub(crate) fn match_key(service: Source, song: &Song) -> String {
-    format!("{service:?}|{}|{}", song_key(&song.title, song.artists.first().map(String::as_str).unwrap_or_default()), song.duration.round())
+    format!("{service:?}|{}|{}|{}", song.title.trim().to_lowercase(), song.artists.first().map(|name| name.to_lowercase()).unwrap_or_default(), song.duration.round())
 }
 
 #[cfg(test)]
@@ -290,7 +294,10 @@ mod tests {
     #[test]
     fn now_and_next_share_a_match() {
         let song = |title: &str, artists: &[&str]| Song { title: title.into(), artists: artists.iter().map(|a| a.to_string()).collect(), duration: 200.2, ..Default::default() };
-        assert_eq!(match_key(Source::Spotify, &song("Hurt - 2011 Remaster", &["A", "B"])), match_key(Source::Spotify, &song("Hurt", &["A"])));
+        assert_eq!(match_key(Source::Spotify, &song("Hurt", &["A", "B"])), match_key(Source::Spotify, &song("hurt", &["A"])));
+        // Однакова довжина, але інші записи; і навпаки.
+        assert_ne!(match_key(Source::Spotify, &song("Bailando (Spanish Version)", &["A"])), match_key(Source::Spotify, &song("Bailando (English Version)", &["A"])));
+        assert_ne!(match_key(Source::Spotify, &song("São Paulo", &["A"])), match_key(Source::Spotify, &Song { duration: 302.0, ..song("São Paulo", &["A"]) }));
         assert_ne!(match_key(Source::Spotify, &song("Hurt", &["A"])), match_key(Source::Youtube, &song("Hurt", &["A"])));
         assert_ne!(match_key(Source::Spotify, &song("Hurt", &["A"])), match_key(Source::Spotify, &song("Hurt - Live", &["A"])));
     }

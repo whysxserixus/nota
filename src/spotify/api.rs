@@ -56,6 +56,7 @@ fn song(value: &Value) -> Option<Song> {
         artists: list(&value["artists"]).iter().map(|a| text(&a["name"])).filter(|n| !n.is_empty()).collect(),
         album: text(&value["album"]["name"]),
         duration: value["duration_ms"].as_f64().unwrap_or(0.0) / 1000.0,
+        explicit: value["explicit"].as_bool().unwrap_or(false),
         spotify: value["id"].as_str().filter(|id| valid_id(id)).unwrap_or_default().to_string(),
     })
 }

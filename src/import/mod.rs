@@ -4,9 +4,11 @@
 
 mod csv;
 mod matching;
+mod room;
 
 use crate::*;
 use futures_util::StreamExt as _;
+pub(crate) use room::Found;
 pub(crate) use matching::{neutral_aside, song_key, title_versions};
 use matching::Verdict;
 use std::future::Future;
@@ -34,6 +36,7 @@ pub(crate) struct Song {
     pub album: String,
     /// Секунди; 0 – невідомо.
     pub duration: f64,
+    pub explicit: bool,
     /// id треку Spotify для посилання на оригінал; порожній – нема.
     pub spotify: String,
 }
@@ -161,20 +164,24 @@ async fn find(engine: &impl Engine, pace: &Pace, waits: &[Duration], live: &(imp
     Ok(Matched { index, verdict: Some(verdict), options })
 }
 
-/// Та сама пісня в каталозі ввімкненого сервісу – для «Слухати разом». `None` – певного збігу нема: краще тиша, ніж
-/// не та пісня. `avoid` – id, який у нас уже не заграв.
-pub(crate) async fn same_song(app: &AppHandle, song: &Song, isrc: &str, avoid: &str) -> Result<Option<Track>, String> {
-    let same = |track: &Track| track.video_id != avoid && matching::certain(song, track);
-    // ISRC шукає лише Spotify. Коди в каталогах бувають помилкові, тож назву все одно звіряємо.
+/// Та сама пісня в каталозі ввімкненого сервісу – для «Слухати разом». Найкраще спереду; порожньо – нічого не підійшло:
+/// краще тиша, ніж не та пісня. `skip` – id, які вже не підійшли.
+pub(crate) async fn counterparts(app: &AppHandle, song: &Song, isrc: &str, skip: &[String]) -> Result<Vec<Found>, String> {
+    let mut hunt = room::Hunt::new(song, skip);
+    let (pace, waits) = (Pace::new(Duration::ZERO), [Duration::from_secs(1)]);
+    // ISRC шукає лише Spotify. Коди в каталогах бувають помилкові, тож назву й довжину все одно звіряємо.
     if !isrc.is_empty() && service::is_spotify(&app.state::<Shared>()) {
-        let known = engine_call(app, "isrc", vec![Value::from(isrc)]).await?;
-        let track = playable(&known).find(same);
-        if track.is_some() {
-            return Ok(track);
+        hunt.add(playable(&engine_call(app, "isrc", vec![Value::from(isrc)]).await?));
+    }
+    while let Some(query) = hunt.next() {
+        // `true` – з усіма однойменними: серед них буває потрібна довжина.
+        match ask(app, &pace, &waits, &|| true, "search", vec![Value::from(query), Value::from(true)]).await {
+            Ok(found) => hunt.add(playable(&found).filter(|track| playback::valid_id(&track.video_id))),
+            Err(_) if hunt.any() => break,
+            Err(error) => return Err(error),
         }
     }
-    let found = find(app, &Pace::new(Duration::ZERO), &[Duration::from_secs(1)], &|| true, 0, song).await?;
-    Ok(found.options.into_iter().map(|choice| choice.track).find(same))
+    Ok(hunt.done())
 }
 
 fn playable(found: &Value) -> impl Iterator<Item = Track> + '_ {

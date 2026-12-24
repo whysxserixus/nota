@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod choices;
 mod commands;
 mod config;
 mod discord;
@@ -355,6 +356,7 @@ fn main() {
             listen::listen_auto_set,
             listen::listen_name_get,
             listen::listen_name_set,
+            listen::listen_wrong,
             listen::listen_auto_resume,
             sync::sync_get,
             sync::sync_set,
@@ -411,6 +413,7 @@ fn main() {
             };
 
             app.manage(listen::Listen::default());
+            app.manage(choices::Choices::load(data_dir.as_ref().map(|dir| dir.join("room_choices.json"))));
             app.manage(sync::Sync::default());
             app.manage(spotify::Spotify::restore());
             app.manage(import::Import::default());

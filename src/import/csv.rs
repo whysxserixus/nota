@@ -181,6 +181,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Song>, usize), Flaw> {
             album: columns.album.map(|at| cell(at).to_string()).unwrap_or_default(),
             duration: columns.duration.map(|(at, millis)| seconds(cell(at), millis)).unwrap_or(0.0),
             spotify: columns.link.map(|at| track_id(cell(at))).unwrap_or_default(),
+            ..Default::default()
         });
     }
     if songs.is_empty() {
@@ -206,7 +207,7 @@ mod tests {
              \"spotify:track:{ID}\",\"Say \"\"Hi\"\", Bob\",\"x\",\"Earth\\, Wind & Fire, Другий\",\"y\",\"Альбом\",\"Хтось\",\"215500\",\"false\"\r\n"
         );
         let (songs, skipped) = parse(text.as_bytes()).unwrap();
-        let song = Song { title: "Say \"Hi\", Bob".into(), artists: vec!["Earth, Wind & Fire".into(), "Другий".into()], album: "Альбом".into(), duration: 215.5, spotify: ID.into() };
+        let song = Song { title: "Say \"Hi\", Bob".into(), artists: vec!["Earth, Wind & Fire".into(), "Другий".into()], album: "Альбом".into(), duration: 215.5, spotify: ID.into(), ..Default::default() };
         assert_eq!((songs, skipped), (vec![song], 0));
     }
 

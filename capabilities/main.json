@@ -86,6 +86,7 @@
     "allow-listen-auto-set",
     "allow-listen-name-get",
     "allow-listen-name-set",
+    "allow-listen-wrong",
     "allow-listen-auto-resume",
     "allow-sync-get",
     "allow-sync-set",

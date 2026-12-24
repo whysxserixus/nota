@@ -116,6 +116,8 @@ async function resumeAutoListen() {
   renderListen();
 }
 
+const wrongSong = () => invoke("listen_wrong").catch((error) => toast(String(error)));
+
 const stopListen = () => invoke("listen_stop").catch((error) => toast(String(error)));
 
 async function joinListen(input) {
@@ -205,6 +207,15 @@ function renderListenDialog() {
     text.textContent = listenTitle(s);
     const note = listenNote(s);
     if (note) body.push(h("div", { class: "listen-count", text: note }));
+    else if (s.replaced)
+      body.push(
+        h(
+          "div",
+          { class: "listen-count listen-paused" },
+          h("span", { text: s.similar ? t("Схожа версія: {title}", { title: s.similar }) : t("Пісню хоста Nota знайшла в {name}.", { name: SERVICE_NAMES[service] }) }),
+          h("button", { class: "secondary", type: "button", text: t("Не та пісня"), onclick: wrongSong }),
+        ),
+      );
     if (s.url) body.push(h("button", { class: "primary listen-start", type: "button", text: t("Скопіювати посилання"), onclick: copyListenLink }));
     actions.push(h("button", { class: "text-btn", type: "button", text: t("Від'єднатися"), onclick: stopListen }));
   }
@@ -235,9 +246,12 @@ function renderListen() {
     banner.classList.toggle("warn", Boolean(note));
     banner.title = label;
     const leave = t("Від'єднатися");
+    const similar = !note && s.similar ? t("Схожа версія: {title}", { title: s.similar }) : "";
+    if (similar) banner.title = similar;
     banner.replaceChildren(
       icon("listen"),
-      h("span", { class: "listen-banner-text", text: note || label }),
+      h("span", { class: "listen-banner-text", text: note || similar || label }),
+      similar ? h("button", { class: "listen-wrong", type: "button", text: t("Не та пісня"), onclick: wrongSong }) : "",
       h("button", { class: "listen-leave", type: "button", title: leave, "aria-label": leave, onclick: stopListen }, icon("close")),
     );
   }

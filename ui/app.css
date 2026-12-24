@@ -2894,6 +2894,17 @@ body.fullscreen .listen-banner {
   cursor: pointer;
   transition: background var(--t-effects) var(--effects);
 }
+.listen-wrong {
+  flex: none;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: var(--hover);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
 .listen-leave:hover {
   background: var(--hover);
 }
