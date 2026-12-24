@@ -51,6 +51,7 @@ fun plural(n: Int, one: String, few: String, many: String): String {
 private fun e(uk: String, en: String, ru: String) = uk to arrayOf(en, ru)
 
 private val P: Map<String, Array<List<String>>> = mapOf(
+    "пісня" to arrayOf(listOf("song", "songs"), listOf("песня", "песни", "песен")),
     "трек" to arrayOf(listOf("track", "tracks"), listOf("трек", "трека", "треков")),
     "хвилина музики" to arrayOf(listOf("minute of music", "minutes of music"), listOf("минута музыки", "минуты музыки", "минут музыки")),
     "прослуховування" to arrayOf(listOf("play", "plays"), listOf("прослушивание", "прослушивания", "прослушиваний")),
@@ -363,6 +364,11 @@ private val T: Map<String, Array<String>> = mapOf(
     e("Завантажую {done} з {all}", "Downloading {done} of {all}", "Скачиваю {done} из {all}"),
     e("{done} з {all}", "{done} of {all}", "{done} из {all}"),
     e("Завантаження", "Downloads", "Загрузки"),
+    e(
+        "Довгі записи ({n}, близько {size}) завантажуй окремо – з меню біля треку.",
+        "Download long recordings ({n}, about {size}) one by one from the track menu.",
+        "Длинные записи ({n}, около {size}) скачивай отдельно – из меню у трека.",
+    ),
     e("Завантажую музику", "Downloading music", "Скачиваю музыку"),
     e("Екран можна вимкнути. Не закривай Nota зі списку застосунків.", "You can turn the screen off. Don't swipe Nota away from recent apps.", "Экран можно выключить. Не закрывай Nota из списка приложений."),
     e("Пауза", "Pause", "Пауза"),
@@ -379,9 +385,6 @@ private val T: Map<String, Array<String>> = mapOf(
         "YouTube Music didn't provide these songs. Downloads need a subscription, and some songs can't be downloaded.",
         "YouTube Music не отдал эти песни. Загрузки работают только с подпиской, а некоторые песни скачивать не разрешено.",
     ),
-    e("пісня", "song", "песня"),
-    e("пісні", "songs", "песни"),
-    e("пісень", "songs", "песен"),
     e("діють до {day}", "valid until {day}", "действуют до {day}"),
     e(
         "Скоро копії перестануть грати. Відкрий Nota з інтернетом хоч на кілька хвилин – YouTube Music продовжить їх.",

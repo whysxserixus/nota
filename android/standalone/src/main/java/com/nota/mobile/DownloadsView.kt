@@ -3,6 +3,7 @@ package com.nota.mobile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -16,8 +17,10 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,12 +40,12 @@ private fun day(seconds: Long): String =
 fun DownloadRow(ctx: Ctx, tracks: List<JSONObject>, group: Downloads.Group, modifier: Modifier = Modifier) {
     if (ctx.remoteMode) return
     val copies = Downloads.copies
-    val missing = remember(tracks, copies) { Downloads.missing(tracks) }
+    val (long, missing) = remember(tracks, copies) { Downloads.missing(tracks).partition(Downloads::long) }
     val queued = remember(tracks, Downloads.waiting) {
         val ids = Downloads.waiting.mapTo(HashSet()) { Player.id(it) }
         tracks.count { Player.id(it) in ids }
     }
-    Box(modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when {
             missing.isEmpty() -> PillButton(tr("Завантажено"), {}, icon = Icons.Rounded.DownloadDone, primary = false, height = 48.dp)
             queued > 0 -> PillButton(tr("Завантажую: лишилось {n}", "n" to queued), {}, icon = Icons.Rounded.Download, primary = false, height = 48.dp)
@@ -51,6 +54,10 @@ fun DownloadRow(ctx: Ctx, tracks: List<JSONObject>, group: Downloads.Group, modi
                 { Downloads.add(tracks, group) }, icon = Icons.Rounded.Download, primary = false, height = 48.dp,
             )
         }
+        if (long.isNotEmpty()) Text(
+            tr("Довгі записи ({n}, близько {size}) завантажуй окремо – з меню біля треку.", "n" to long.size, "size" to Downloads.size(Downloads.estimate(long))),
+            style = type(13f, lineHeight = 1.4f), color = tone.onSurfaceVariant,
+        )
     }
 }
 
@@ -70,7 +77,7 @@ private fun Progress() {
         Text(tr("Завантажую {done} з {all}", "done" to done, "all" to Downloads.batch), style = type(16f, 700), color = tone.onSurface)
         LinearProgressIndicator(
             progress = { done.toFloat() / Downloads.batch.coerceAtLeast(1) },
-            modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape), color = tone.primary, trackColor = tone.surfaceHighest,
+            modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape), color = tone.primary, trackColor = tone.surfaceHighest, drawStopIndicator = {},
         )
         Text(
             Downloads.problem ?: tr("Екран можна вимкнути. Не закривай Nota зі списку застосунків."),
@@ -115,8 +122,9 @@ fun DownloadsView(ctx: Ctx, route: Route.Downloads) {
     val copies = Downloads.copies
     val group = Downloads.groups.firstOrNull { it.id == route.group }
     val query = route.query.trim()
-    val all = remember(copies) { Downloads.tracks }
-    val tracks = remember(copies, group, query) {
+    LaunchedEffect(Unit) { Downloads.countPlays() }
+    val all = remember(copies, Downloads.plays) { Downloads.tracks }
+    val tracks = remember(all, group, query) {
         when {
             group != null -> all.associateBy { it.videoId }.let { map -> group.ids.mapNotNull(map::get) }
             query.isNotEmpty() -> all.filter { "${it.title} ${it.artist}".contains(query, ignoreCase = true) }
@@ -167,7 +175,12 @@ fun DownloadsView(ctx: Ctx, route: Route.Downloads) {
                 if (query.isNotEmpty()) tr("Без інтернету пошук бачить лише завантажене.") else tr("Коли з'явиться інтернет, завантаж пісні – і вони гратимуть без нього."),
             )
         }
-        trackItems(ctx, tracks, currentId, keyPrefix = "copy")
+        val raws = tracks.map { it.raw }
+        itemsIndexed(tracks, key = { _, t -> "copy:${t.videoId}" }) { i, t ->
+            Swipe({ Downloads.remove(listOf(t.videoId)) }, Modifier.animateItem().padding(horizontal = 16.dp, vertical = 1.dp)) {
+                TrackRow(t, first = i == 0, last = i == tracks.lastIndex, current = t.videoId == currentId, onPlay = { ctx.backend.play(raws, i) }, menu = ctx.trackMenu(t))
+            }
+        }
         if (group != null) item(key = "drop") {
             PillButton(tr("Прибрати із завантаженого"), { Downloads.remove(group.ids); ctx.nav.back() }, Modifier.padding(16.dp), primary = false, height = 48.dp)
         }
@@ -187,13 +200,28 @@ fun DownloadsView(ctx: Ctx, route: Route.Downloads) {
     }
 }
 
+/** Змах ліворуч прибирає копію; пісня в YouTube Music лишається. */
+@Composable
+private fun Swipe(onRemove: () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
+    val state = rememberSwipeToDismissBoxState(positionalThreshold = { it * 0.4f })
+    SwipeToDismissBox(
+        state, modifier = modifier, enableDismissFromStartToEnd = false, onDismiss = { onRemove() },
+        backgroundContent = {
+            Row(
+                Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)).background(tone.secondaryContainer).padding(end = 24.dp),
+                horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically,
+            ) { Text(tr("Прибрати"), style = type(14f, 650), color = tone.onSecondaryContainer) }
+        },
+    ) { content() }
+}
+
 /** Найкоротший шлях до музики в дорогу: усі вподобані пісні одним дотиком. */
 @Composable
 private fun LikedCard(ctx: Ctx, empty: Boolean) {
     var loading by remember { mutableStateOf(false) }
     var liked by remember { mutableStateOf<List<JSONObject>?>(null) }
     val scope = rememberCoroutineScope()
-    val missing = remember(liked, Downloads.copies) { liked?.let(Downloads::missing) }
+    val missing = remember(liked, Downloads.copies) { liked?.let(Downloads::missing)?.filterNot(Downloads::long) }
     if (missing?.isEmpty() == true && !empty || Downloads.waiting.isNotEmpty()) return
     Card {
         Text(tr("Музика без інтернету"), style = type(16f, 700), color = tone.onSurface)

@@ -139,12 +139,34 @@
     return items;
   };
 
+  /** Скільки копій у сховищі сайту: у свій стан він читає їх лише за кілька секунд після запуску. */
+  const stored = async () => {
+    const base = (await indexedDB.databases()).find((d) => d.name.startsWith("PersistentEntityStoreDb"));
+    if (!base) return 0;
+    const wait = (request) => new Promise((ok, no) => Object.assign(request, { onsuccess: () => ok(request.result), onerror: () => no(request.error) }));
+    const db = await wait(indexedDB.open(base.name));
+    try {
+      const keys = await wait(db.transaction("EntityStore").objectStore("EntityStore").getAllKeys());
+      return keys.filter((key) => /^.{2}[\w-]{11} x/s.test(atob(decodeURIComponent(key)))).length;
+    } finally {
+      db.close();
+    }
+  };
+
   const sent = new Map();
   let seen = null;
   let first = true;
-  const report = () => {
+  let asking = false;
+  const report = async () => {
     const all = entities();
-    if (!all || (all === seen && !first)) return;
+    if (!all || asking || (all === seen && !first)) return;
+    // Порожній стан одразу після запуску ще не означає, що завантажених пісень нема.
+    if (first && !Object.keys(all.transfer || {}).length) {
+      asking = true;
+      const left = await stored().catch(() => 1);
+      asking = false;
+      if (left) return;
+    }
     seen = all;
     const items = collect(all);
     const changed = [];
@@ -175,7 +197,14 @@
     else if (action === "storage") storage();
   };
 
+  // Після повернення мережі сайт перевіряє її один раз і, якщо поспішив, лишається «без інтернету»: завантаження стоять.
+  const wake = () => {
+    const network = window.yt && window.yt.networkStatusManager && window.yt.networkStatusManager.instance;
+    if (network && navigator.onLine && !dead && !network.isNetworkAvailable()) network.sendNetworkCheckRequest();
+  };
+
   window.__notaOffline = { play, busy, run };
   setInterval(report, 1000);
   setInterval(rescue, 500);
+  setInterval(wake, 3000);
 })();

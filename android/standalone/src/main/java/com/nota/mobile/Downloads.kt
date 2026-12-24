@@ -27,6 +27,8 @@ import androidx.core.content.ContextCompat
 import coil.executeBlocking
 import coil.imageLoader
 import coil.request.ImageRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -49,8 +51,11 @@ object Downloads {
     private const val STALLED_MS = 60_000L
     private const val STEP_MS = 1_500L
     const val RESERVE = 1_000_000_000L
-    /** Opus 256 кбіт/с – стільки віддає YouTube Music. */
-    private const val BYTES_PER_SECOND = 34_000L
+    /** Opus 256 кбіт/с – стільки віддає YouTube Music. Довгі записи – майже завжди відео, а їх сайт зберігає з картинкою. */
+    private const val SONG_BYTES = 34_000L
+    private const val VIDEO_BYTES = 120_000L
+    /** Довші за 20 хв записи з плейлистом не качаємо: один десятигодинний «loop» займає 4 ГБ. */
+    private const val LONG_SECONDS = 20 * 60
     private const val WARN_DAYS = 7
 
     private val main = Handler(Looper.getMainLooper())
@@ -91,14 +96,20 @@ object Downloads {
     fun has(id: String) = copies[id]?.ready == true
     /** Без мережі грає лише завантажене. */
     fun playable(id: String) = Net.online || has(id)
-    /** Найновіші вгорі. */
+    /** Скільки разів він слухав кожну пісню: найулюбленіші вгорі, за рівності – новіші. */
+    var plays by mutableStateOf<Map<String, Int>>(emptyMap())
+        private set
     val tracks: List<TrackUi> get() = copies.values.filter { it.ready }.map { TrackUi.from(it.track) }.asReversed()
+        .sortedByDescending { maxOf(plays[it.videoId] ?: 0, plays[Stats.songKey(it.raw)] ?: 0) }
+
+    suspend fun countPlays() { plays = withContext(Dispatchers.IO) { Stats.counts() } }
     val bytes get() = copies.values.sumOf { it.bytes }
     val expires: Long? get() = copies.values.filter { it.ready && it.expires > 0 }.minOfOrNull { it.expires }
     val daysLeft: Int? get() = expires?.let { ((it * 1000 - System.currentTimeMillis()) / 86_400_000L).toInt() }
     val expiring get() = (daysLeft ?: Int.MAX_VALUE) < WARN_DAYS
     fun free() = StatFs(App.context.filesDir.path).availableBytes
-    fun estimate(tracks: List<JSONObject>) = tracks.sumOf { (Player.duration(it).takeIf { d -> d > 0 } ?: 220.0).toLong() * BYTES_PER_SECOND }
+    fun estimate(tracks: List<JSONObject>) = tracks.sumOf { (Player.duration(it).takeIf { d -> d > 0 } ?: 220.0).toLong() * if (long(it)) VIDEO_BYTES else SONG_BYTES }
+    fun long(track: JSONObject) = Player.duration(track) > LONG_SECONDS
     fun missing(tracks: List<JSONObject>) = tracks.distinctBy { Player.id(it) }.filter { !has(Player.id(it)) && it.optString("source") != "local" }
 
     fun init() {
@@ -140,7 +151,7 @@ object Downloads {
 
     fun add(tracks: List<JSONObject>, group: Group? = null) {
         val known = waiting.mapTo(HashSet()) { Player.id(it) }
-        val fresh = missing(tracks).filter { Player.id(it) !in known }
+        val fresh = missing(tracks).filter { Player.id(it) !in known && (group == null || !long(it)) }
         if (group != null) groups = listOf(group) + groups.filter { it.id != group.id }
         save()
         if (fresh.isEmpty()) return
@@ -219,7 +230,7 @@ object Downloads {
         paused -> tr("На паузі")
         !Net.online -> tr("Чекаю на інтернет")
         wifiOnly && Net.metered -> tr("Чекаю на Wi-Fi")
-        free() < RESERVE -> tr("Мало місця на телефоні: вільно {free}", "free" to size(free()))
+        free() - estimate(waiting.take(1)) < RESERVE -> tr("Мало місця на телефоні: вільно {free}", "free" to size(free()))
         Backends.active !is LocalBackend -> tr("Зараз Nota керує ПК")
         !Engine.playerReady -> tr("Відкриваю YouTube Music…")
         else -> null
@@ -241,9 +252,11 @@ object Downloads {
 
     private fun feed() {
         val now = SystemClock.elapsedRealtime()
+        // Сайт качає по одній: поки йде довгий мікс, решта чекає за ним, а не зависла.
+        val moving = active.any { (id, attempt) -> copies[id]?.let { it.bytes != attempt.bytes } == true }
         for ((id, attempt) in active.toList()) {
             val copy = copies[id]
-            if (copy != null && copy.bytes != attempt.bytes) { attempt.bytes = copy.bytes; attempt.at = now }
+            if (moving) { attempt.bytes = copy?.bytes ?: 0; attempt.at = now }
             if (copy?.state == "failed" && now - attempt.at > 3_000 || now - attempt.at > STALLED_MS) {
                 active.remove(id)
                 val count = (tries[id] ?: 0) + 1
