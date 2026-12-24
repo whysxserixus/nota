@@ -15,7 +15,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
-import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.WebExtension
@@ -92,24 +91,7 @@ object Engine {
     fun start(context: Context) {
         if (session != null) return
         app = context.applicationContext
-        val config = java.io.File(app.filesDir, "gecko-config.yaml").apply {
-            writeText(
-                """
-                prefs:
-                  media.autoplay.default: 0
-                  media.autoplay.blocking_policy: 0
-                  media.autoplay.block-webaudio: false
-                """.trimIndent() + "\n",
-            )
-        }
-        val gecko = GeckoRuntime.create(
-            app,
-            GeckoRuntimeSettings.Builder()
-                .configFilePath(config.absolutePath)
-                .consoleOutput(BuildConfig.DEBUG)
-                .remoteDebuggingEnabled(BuildConfig.DEBUG)
-                .build(),
-        )
+        val gecko = Gecko.runtime(app)
         runtime = gecko
         keepAwakeInBackground()
         val settings = GeckoSessionSettings.Builder()

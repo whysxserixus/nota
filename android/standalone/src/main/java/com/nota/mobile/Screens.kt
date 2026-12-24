@@ -901,6 +901,18 @@ fun SettingsView(
         item { BackgroundRow() }
         item {
             val context = androidx.compose.ui.platform.LocalContext.current
+            Box(Modifier.padding(top = 12.dp)) {
+                SettingGroup {
+                    SettingRow(
+                        tr("Spotify на цьому телефоні – проба"),
+                        tr("Окремий екран: вхід і музика зі Spotify Premium. YouTube Music працює, як і раніше."),
+                        first = true, last = true,
+                    ) { PillButton(tr("Відкрити"), { context.startActivity(android.content.Intent(context, SpotifyActivity::class.java)) }, primary = false, height = 40.dp) }
+                }
+            }
+        }
+        item {
+            val context = androidx.compose.ui.platform.LocalContext.current
             var size by remember { mutableStateOf<Long?>(null) }
             var checked by remember { mutableStateOf(false) }
             var progress by remember { mutableIntStateOf(-1) }
@@ -1108,7 +1120,7 @@ private fun SettingRow(title: String, text: String, first: Boolean, last: Boolea
 }
 
 @Composable
-private fun BackgroundRow() {
+fun BackgroundRow() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val power = remember { context.getSystemService(android.os.PowerManager::class.java) }
     var allowed by remember { mutableStateOf(power.isIgnoringBatteryOptimizations(context.packageName)) }
