@@ -1,5 +1,6 @@
 //! Відповідник для «Слухати разом». Тут, на відміну від імпорту, помилка нічого не псує в акаунті, тож досить дуже
-//! схожого запису: поріг нижчий, назви в різних абетках порівнюються за звучанням, інша версія – останній вихід.
+//! схожого запису: поріг нижчий, назви в різних абетках порівнюються за звучанням, інша версія – останній вихід. Коли
+//! назва лише ієрогліфами чи перекладена, судимо за артистом, довжиною й альбомом – і лише якщо підходить одна пісня.
 //! Явно іншу пісню, караоке, кавер чи запис помітно іншої довжини не беремо ніколи, хоч би як збіглася назва.
 
 use super::matching::{alike, words, NOISE, VERSIONS};
@@ -18,6 +19,7 @@ const CLOSE_LENGTH: f64 = 20.0;
 const VIDEO_LENGTH: f64 = 3.0;
 /// Чуже виконання: його не беремо, хіба сам хост слухає саме таке.
 const FOREIGN: [&str; 2] = ["karaoke", "cover"];
+const FOREIGN_MARKS: [&str; 8] = ["カラオケ", "原曲歌手", "歌ってみた", "オルゴール", "弾いてみた", "노래방", "원곡가수", "커버"];
 /// Мова виконання: «(Spanish Version)» – інший запис, хоч і того самого артиста.
 const LANGUAGES: [(&str, &str); 26] = [
     ("english", "en"), ("англійською", "en"), ("spanish", "es"), ("español", "es"), ("espanol", "es"), ("spanglish", "es"), ("french", "fr"), ("français", "fr"), ("francais", "fr"),
@@ -41,6 +43,8 @@ pub(super) enum Fit {
     Same,
     /// Та сама пісня, але довжина чи гості трохи інші.
     Close,
+    /// Назв не порівняти: різні абетки. Годиться, лише якщо така пісня в артиста одна.
+    Guess,
     /// Концерт, ремікс чи інша версія того самого артиста: лише коли самої пісні нема.
     Other,
 }
@@ -52,6 +56,7 @@ pub(crate) struct Found {
     pub sure: bool,
     pub(super) fit: Fit,
     points: f64,
+    same_album: bool,
 }
 
 /// Чому кандидат не підійшов.
@@ -85,10 +90,90 @@ fn cyrillic(text: &str) -> bool {
     text.chars().any(|c| matches!(c, '\u{400}'..='\u{4ff}'))
 }
 
+/// Кана за рядами: приголосна й п'ять голосних.
+const KANA: &str = "あa いi うu えe おo かka きki くku けke こko がga ぎgi ぐgu げge ごgo さsa しshi すsu せse そso ざza じji ずzu ぜze ぞzo \
+たta ちchi つtsu てte とto だda ぢji づzu でde どdo なna にni ぬnu ねne のno はha ひhi ふfu へhe ほho ばba びbi ぶbu べbe ぼbo ぱpa ぴpi ぷpu ぺpe ぽpo \
+まma みmi むmu めme もmo やya ゆyu よyo らra りri るru れre ろro わwa をo んn ゔvu ぁa ぃi ぅu ぇe ぉo";
+const INITIALS: [&str; 19] = ["g", "k", "n", "d", "t", "r", "m", "b", "p", "s", "s", "", "j", "j", "ch", "k", "t", "p", "h"];
+const VOWELS: [&str; 21] = ["a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo", "u", "wo", "we", "wi", "yu", "eu", "ui", "i"];
+const FINALS: [&str; 28] = ["", "k", "k", "k", "n", "n", "n", "t", "l", "k", "m", "l", "l", "l", "p", "l", "m", "p", "p", "t", "t", "ng", "t", "t", "k", "t", "p", "t"];
+
+fn kana(c: char) -> bool {
+    matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヺ' | 'ー')
+}
+
+fn hangul(c: char) -> bool {
+    matches!(c, '가'..='힣')
+}
+
+fn ideograph(c: char) -> bool {
+    matches!(c, '\u{3400}'..='\u{9fff}' | '々')
+}
+
+/// Кана й хангиль латинкою; решту лишає. Ієрогліфи без словника не прочитати.
+fn spelled(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if hangul(c) {
+            let at = c as usize - '가' as usize;
+            out.push_str(INITIALS[at / 588]);
+            out.push_str(VOWELS[at % 588 / 28]);
+            out.push_str(FINALS[at % 28]);
+            continue;
+        }
+        if !kana(c) {
+            out.push(c);
+            continue;
+        }
+        let c = if matches!(c, 'ァ'..='ヶ') { char::from_u32(c as u32 - 0x60).unwrap_or(c) } else { c };
+        match c {
+            // Мала «я» зливається з попереднім складом: きゃ – kya, しゃ – sha.
+            'ゃ' | 'ゅ' | 'ょ' => {
+                if out.ends_with('i') {
+                    out.pop();
+                }
+                if !out.ends_with(['h', 'j']) {
+                    out.push('y');
+                }
+                out.push(match c { 'ゃ' => 'a', 'ゅ' => 'u', _ => 'o' });
+            }
+            'っ' | 'ー' => {}
+            c => out.push_str(KANA.split(' ').find_map(|pair| pair.strip_prefix(c)).unwrap_or_default()),
+        }
+    }
+    if text.chars().any(kana) { out.replace("ou", "o").replace("uu", "u") } else { out }
+}
+
+fn converts(text: &str) -> bool {
+    text.chars().any(|c| kana(c) || hangul(c)) || cyrillic(text)
+}
+
+/// Чи нема в двох назв жодної спільної абетки: «Spring Day» і «봄날». Тоді різні літери ще нічого не означають.
+fn strangers(a: &str, b: &str) -> bool {
+    let kinds = |text: &str| (text.chars().any(|c| kana(c) || hangul(c) || ideograph(c)), text.chars().any(|c| c.is_alphabetic() && !kana(c) && !hangul(c) && !ideograph(c)));
+    let ((east, west), (their_east, their_west)) = (kinds(a), kinds(b));
+    (east || west) && (their_east || their_west) && !(east && their_east) && !(west && their_west)
+}
+
+/// Чи йдуть склади кани з однієї назви в тому ж порядку в іншій, записаній латинкою. Два короткі збіги – ще не ознака.
+fn kana_agrees(a: &str, b: &str) -> bool {
+    let (east, west) = if a.chars().any(kana) { (a, b) } else { (b, a) };
+    let west: String = sound(&words(west).join(""), true);
+    let mut rest = west.as_str();
+    let mut length = 0;
+    for run in east.split(|c| !kana(c)).filter(|run| !run.is_empty()) {
+        let run = sound(run, true);
+        let Some(at) = rest.find(&run) else { return false };
+        length += run.len();
+        rest = &rest[at + run.len()..];
+    }
+    length >= 4
+}
+
 /// Приблизне звучання латинкою, однакове для різних способів запису: «Ельзи», «Elzy» → `elzi`. `soft` – українське «г».
 fn sound(text: &str, soft: bool) -> String {
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
+    for c in spelled(text).chars() {
         match c {
             'а' => out.push('a'), 'б' => out.push('b'), 'в' => out.push('v'), 'г' => out.push(if soft { 'h' } else { 'g' }), 'ґ' => out.push('g'), 'д' => out.push('d'),
             'е' | 'э' | 'ё' => out.push('e'), 'є' => out.push_str("ie"), 'ж' => out.push_str("zh"), 'з' => out.push('z'), 'и' | 'і' | 'ї' | 'й' | 'ы' => out.push('i'),
@@ -109,7 +194,7 @@ fn sound(text: &str, soft: bool) -> String {
 /// Схожість назв чи імен (уже зведених `words`), байдуже якою абеткою вони записані.
 fn close(a: &str, b: &str) -> f64 {
     let plain = alike(a, b);
-    if cyrillic(a) == cyrillic(b) && !cyrillic(a) {
+    if !converts(a) && !converts(b) {
         return plain;
     }
     // Звучання – здогад, тож трохи дешевше за буквальний збіг.
@@ -163,7 +248,8 @@ fn people(name: &str) -> Vec<String> {
         let from = usize::from(all.len() > 1 && all[0] == "the");
         all[from..].join(" ")
     };
-    let mut parts = vec![name.to_string()];
+    // «BTS (방탄소년단)» – два написання одного імені.
+    let mut parts: Vec<String> = name.split(['(', ')', '（', '）']).map(str::to_string).collect();
     for mark in [", ", " & ", " x ", " X ", " and ", " і ", " та ", " и ", " feat. ", " ft. ", " / ", " • ", " + "] {
         parts = parts.iter().flat_map(|part| part.split(mark)).map(str::to_string).collect();
     }
@@ -191,6 +277,8 @@ struct Title {
     kinds: Vec<&'static str>,
     remixer: String,
     guests: Vec<String>,
+    /// Половини двомовної назви: «ないない - Nainai», «Through the Night (밤편지)».
+    halves: Vec<String>,
     /// Уточнення без гостей, як є.
     asides: Vec<String>,
 }
@@ -240,6 +328,9 @@ fn parse(text: &str) -> Title {
         let Some(shut) = rest[open..].find([')', ']', '}']).map(|at| open + at) else { break };
         let inner = &rest[open + 1..shut];
         let known = aside(inner, &mut title);
+        if !known && strangers(inner, &text.replace(inner, "")) {
+            title.halves.push(tokens(inner).join(" "));
+        }
         for (out, keep) in [(&mut core, !known), (&mut bare, !known && !numbers(&tokens(inner).join(" ")).is_empty())] {
             out.push_str(&rest[..open]);
             out.push(' ');
@@ -273,10 +364,19 @@ fn parse(text: &str) -> Title {
                 left.truncate(at);
             }
         }
+        if whole {
+            if let Some((one, other)) = [" - ", " – ", " / ", " | "].iter().find_map(|mark| left.split_once(mark)).filter(|(one, other)| strangers(one, other)) {
+                title.halves.extend([one, other].map(|half| tokens(half).join(" ")));
+            }
+        }
         let clean = tokens(&left).join(" ");
         // Назва з самих знаків: «?», «❤».
         let clean = if clean.is_empty() { left.split_whitespace().collect::<String>().to_lowercase() } else { clean };
         if whole { title.core = clean } else { title.bare = clean }
+    }
+    // «From THE FIRST TAKE» – інше, живе виконання.
+    if words(text).join(" ").contains("the first take") {
+        title.kinds.push("live");
     }
     title.kinds.sort_unstable();
     title.kinds.dedup();
@@ -321,7 +421,8 @@ fn knows(guests: &[String], names: &[String]) -> bool {
     guests.iter().all(|guest| names.iter().any(|name| same_name(guest, name) > 0.7))
 }
 
-pub(super) fn consider(song: &Song, track: Track) -> Result<Found, Miss> {
+/// `page` – id артиста хоста в нашому каталозі: імена бувають у різних абетках, а id один.
+pub(super) fn consider(song: &Song, track: Track, page: Option<&str>) -> Result<Found, Miss> {
     let ours: Vec<Vec<String>> = song.artists.iter().map(|name| people(name)).filter(|names| !names.is_empty()).collect();
     let all: Vec<String> = ours.iter().flatten().cloned().collect();
     let theirs = names(&track);
@@ -339,6 +440,9 @@ pub(super) fn consider(song: &Song, track: Track) -> Result<Found, Miss> {
     // Про версію часом каже лише альбом: з нього доповнюємо той бік, де назва мовчить.
     if kinds.is_empty() { kinds = album_kinds(own_album) }
     if found.kinds.is_empty() { found.kinds = album_kinds(&album) }
+    if FOREIGN_MARKS.iter().any(|mark| track.title.contains(mark) || track.artist.contains(mark)) && !FOREIGN_MARKS.iter().any(|mark| song.title.contains(mark)) {
+        return Err("чуже виконання".to_string().into());
+    }
     let foreign = |text: &str| words(text).iter().filter_map(|w| VERSIONS.iter().find(|(name, _)| name == w).map(|(_, kind)| *kind)).filter(|kind| FOREIGN.contains(kind)).collect::<Vec<_>>();
     let known = foreign(&format!("{} {} {own_album}", song.title, song.artists.join(" ")));
     if let Some(kind) = foreign(&format!("{} {} {album}", track.title, track.artist)).into_iter().chain(found.kinds.iter().copied().filter(|k| FOREIGN.contains(k))).find(|kind| !known.contains(kind)) {
@@ -348,6 +452,17 @@ pub(super) fn consider(song: &Song, track: Track) -> Result<Found, Miss> {
     let mut same_title = close(&host.core, &found.core);
     if !host.bare.is_empty() && !found.bare.is_empty() {
         same_title = same_title.max(close(&host.bare, &found.bare) * 0.97);
+    }
+    for one in host.halves.iter().chain([&host.core, &host.bare]) {
+        for other in found.halves.iter().chain([&found.core, &found.bare]).filter(|other| !one.is_empty() && !other.is_empty()) {
+            if !(host.halves.is_empty() && found.halves.is_empty()) {
+                same_title = same_title.max(close(one, other) * 0.98);
+            }
+        }
+    }
+    let guess = same_title < 0.8 && strangers(&host.core, &found.core);
+    if guess {
+        same_title = 0.8;
     }
     if same_title < 0.8 {
         return Err(format!("інша назва ({same_title:.2})").into());
@@ -360,6 +475,10 @@ pub(super) fn consider(song: &Song, track: Track) -> Result<Found, Miss> {
     }
 
     let mut same_artist = ours.iter().enumerate().map(|(i, names)| names.iter().flat_map(|our| theirs.iter().map(move |their| same_name(our, their))).fold(0.0, f64::max) * if i == 0 { 1.0 } else { 0.9 }).fold(0.0, f64::max);
+    let same_page = page.is_some_and(|page| track.artists.iter().any(|artist| artist.id == page));
+    if same_page {
+        same_artist = 1.0;
+    }
     let same_album = !own_album.is_empty() && !album.is_empty() && close(&parse(own_album).bare, &parse(&album).bare) > 0.8;
     // «Сплин» і «Splean» за звучанням не звести. Коли абетки різні, а решта збігається до секунди, артист, певно, той самий.
     let unlike = same_artist < 0.7 && !all.is_empty() && !theirs.is_empty() && all.iter().all(|our| cyrillic(our)) != theirs.iter().all(|their| cyrillic(their));
@@ -374,7 +493,7 @@ pub(super) fn consider(song: &Song, track: Track) -> Result<Found, Miss> {
     }
     // Кавер, де автора вписали другим артистом.
     let lead = track.artists.first().map(|a| people(&a.name)).unwrap_or_default();
-    let led = lead.is_empty() || unlike || lead.iter().take(2).any(|name| ours_too(name));
+    let led = lead.is_empty() || same_page || unlike || lead.iter().take(2).any(|name| ours_too(name));
     if !led && apart.is_none_or(|s| s > 2.0) {
         return Err(format!("інший виконавець ({})", lead[0]).into());
     }
@@ -393,6 +512,12 @@ pub(super) fn consider(song: &Song, track: Track) -> Result<Found, Miss> {
     let other_guests = !same_album && (!led || !knows(&found.guests, &all.iter().chain(&host.guests).cloned().collect::<Vec<_>>()) || !knows(&host.guests, &theirs.iter().chain(&found.guests).cloned().collect::<Vec<_>>()));
     let limit = if video || other_guests { VIDEO_LENGTH } else { SAME_LENGTH };
     let fit = match apart {
+        _ if guess => {
+            if !same_kind || same_artist < 0.9 || apart.is_none_or(|s| s > 2.0) {
+                return Err("назва в іншій абетці, а решта не збігається".to_string().into());
+            }
+            Fit::Guess
+        }
         _ if !same_kind => Fit::Other,
         // Концерт іншої довжини – то вже інший концерт.
         Some(apart) if apart > VIDEO_LENGTH && !kinds.is_empty() => Fit::Other,
@@ -412,7 +537,7 @@ pub(super) fn consider(song: &Song, track: Track) -> Result<Found, Miss> {
     for (when, by) in [(video, -0.1), (other_guests, -0.08), (same_album, 0.03), (song.explicit && !track.explicit, -0.005)] {
         if when { points += by }
     }
-    Ok(Found { sure: fit == Fit::Same && score > 0.88 && !video && !other_guests && !unnumbered, track, fit, points })
+    Ok(Found { same_album, sure: fit == Fit::Same && score > 0.88 && !video && !other_guests && !unnumbered, track, fit, points })
 }
 
 /// Найкращі спереду: спершу та сама версія, а серед таких ближча довжина важить більше за дрібниці в написанні.
@@ -425,8 +550,9 @@ pub(super) fn queries(song: &Song) -> Vec<String> {
     let artist = song.artists.first().map(String::as_str).unwrap_or_default();
     let title = parse(&song.title);
     let short = if title.bare.is_empty() { &title.core } else { &title.bare };
+    let halves = title.halves.iter().map(|half| format!("{artist} {half}"));
     let mut out: Vec<String> = Vec::new();
-    for query in [format!("{artist} {}", song.title), format!("{artist} {} {} {}", title.core, title.remixer, title.kinds.join(" ")), short.clone(), format!("{artist} {short} {}", parse(&song.album).bare)] {
+    for query in [format!("{artist} {}", song.title), format!("{artist} {} {} {}", title.core, title.remixer, title.kinds.join(" "))].into_iter().chain(halves).chain([short.clone(), format!("{artist} {short} {}", parse(&song.album).bare)]) {
         let query: String = query.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
         if !query.is_empty() && !out.iter().any(|known| words(known) == words(&query)) {
             out.push(query);
@@ -452,12 +578,19 @@ pub(super) struct Hunt<'a> {
     unsized_: VecDeque<String>,
     measured: usize,
     by_length: bool,
-    /// Сторінка артиста в YouTube Music; `None` усередині – його пісні вже переглянуто.
-    artist: Option<Option<String>>,
+    /// Id артиста хоста в нашому каталозі.
+    artist: Option<String>,
+    /// Його повний список переглянуто (лише YouTube Music).
+    listed: bool,
+    /// Артиста питали окремо: пошук пісні його не назвав.
+    named: bool,
     skip: Vec<String>,
     seen: HashMap<String, bool>,
     found: Vec<Found>,
+    guesses: Vec<Found>,
     missed: Vec<(String, Miss)>,
+    /// Кого судили, ще не знаючи сторінки артиста.
+    passed: Vec<(Track, bool)>,
     asked: Vec<String>,
 }
 
@@ -468,7 +601,7 @@ const MEASURE: usize = 3;
 
 impl<'a> Hunt<'a> {
     pub(super) fn new(song: &'a Song, skip: &[String]) -> Self {
-        Self { song, queries: queries(song).into(), unsized_: VecDeque::new(), measured: 0, by_length: false, artist: None, skip: skip.to_vec(), seen: HashMap::new(), found: Vec::new(), missed: Vec::new(), asked: Vec::new() }
+        Self { song, queries: queries(song).into(), unsized_: VecDeque::new(), measured: 0, by_length: false, artist: None, listed: false, named: false, skip: skip.to_vec(), seen: HashMap::new(), found: Vec::new(), guesses: Vec::new(), missed: Vec::new(), passed: Vec::new(), asked: Vec::new() }
     }
 
     /// Наступний запит до каталогу; `None` – досить: або пісню знайдено, або далі шукати нема сенсу.
@@ -483,10 +616,18 @@ impl<'a> Hunt<'a> {
             }
         }
         // Один пошук пісні не дав, а артиста знайшов: його власний список певніший за дальші пошуки.
-        if self.found.is_empty() {
-            if let Some(id) = self.artist.as_mut().and_then(Option::take) {
+        if self.found.first().is_none_or(|best| best.fit != Fit::Same) {
+            if let Some(id) = self.artist.clone().filter(|id| !self.listed && id.len() == 24 && id.starts_with("UC")) {
+                self.listed = true;
                 self.asked.push("пісні артиста".into());
-                return Some(("artistSongs", vec![Value::from(id)]));
+                return Some(("artistSongs", vec![Value::from(id), Value::from(self.language())]));
+            }
+            if self.artist.is_none() && !self.named && !self.by_length && !self.asked.is_empty() {
+                self.named = true;
+                if let Some(name) = self.song.artists.first() {
+                    self.asked.push(format!("артист «{name}»"));
+                    return Some(("search", vec![Value::from(name.as_str()), Value::from(true)]));
+                }
             }
         }
         if self.asked.len() >= MOST {
@@ -506,7 +647,7 @@ impl<'a> Hunt<'a> {
             }
             // Без довжини (0) трек у `seen` не потрапляє: пошук може знати її.
             let id = track.video_id.clone();
-            if let Ok(found) = consider(self.song, track) {
+            if let Some(found) = consider(self.song, track, None).ok().filter(|found| found.fit != Fit::Guess) {
                 self.seen.insert(id, true);
                 self.found.push(found);
             }
@@ -522,7 +663,14 @@ impl<'a> Hunt<'a> {
             asked.push_str(&format!(" {songs}+{}", rows.len().saturating_sub(songs as usize)));
         }
         if self.artist.is_none() {
-            self.artist = self.page_of_artist(rows, reply).map(Some);
+            self.artist = self.page_of_artist(rows, reply);
+            // Тепер відомо, хто він: ті, кого відкинули за іменем в іншій абетці, судимо наново.
+            if self.artist.is_some() {
+                self.missed.clear();
+                for (track, barred) in std::mem::take(&mut self.passed) {
+                    self.judge(track, barred);
+                }
+            }
         }
         for row in rows {
             let track = match serde_json::from_value::<Track>(row.clone()) {
@@ -541,37 +689,87 @@ impl<'a> Hunt<'a> {
             if self.skip.contains(&track.video_id) {
                 continue;
             }
-            let name = format!("{} – {}", track.title, track.artist);
-            let id = track.video_id.clone();
-            match consider(self.song, track) {
-                Ok(_) if row["unavailable"].as_bool().unwrap_or(false) => self.missed.push((name, Miss::Other("недоступна тут".into()))),
-                Ok(found) => self.found.push(found),
-                Err(miss) => {
-                    match &miss {
-                        Miss::Length(host, ours) if !self.by_length => {
-                            self.by_length = true;
-                            self.queries.push_front(longer_or_shorter(self.song, *host, *ours));
-                        }
-                        Miss::Unsized if !sized => self.unsized_.push_back(id),
-                        _ => {}
-                    }
-                    self.missed.push((name, miss));
-                }
-            }
+            self.judge(track, row["unavailable"].as_bool().unwrap_or(false));
         }
         rank(&mut self.found);
+    }
+
+    fn judge(&mut self, track: Track, barred: bool) {
+        let name = format!("{} – {}", track.title, track.artist);
+        if self.artist.is_none() {
+            self.passed.push((track.clone(), barred));
+        }
+        let (id, sized) = (track.video_id.clone(), track.duration > 0.0);
+        match consider(self.song, track, self.artist.as_deref()) {
+            Ok(found) if self.found.iter().chain(&self.guesses).any(|known| known.track.video_id == found.track.video_id) => {}
+            Ok(_) if barred => self.missed.push((name, Miss::Other("недоступна тут".into()))),
+            Ok(found) if found.fit == Fit::Guess => self.guesses.push(found),
+            Ok(found) => self.found.push(found),
+            Err(miss) => {
+                match &miss {
+                    Miss::Length(host, ours) if !self.by_length => {
+                        self.by_length = true;
+                        self.queries.push_front(longer_or_shorter(self.song, *host, *ours));
+                    }
+                    Miss::Unsized if !sized && !self.unsized_.contains(&id) => self.unsized_.push_back(id),
+                    _ => {}
+                }
+                self.missed.push((name, miss));
+            }
+        }
+    }
+
+    /// Назв не порівняти, тож віримо, лише коли підходить одна-єдина пісня: з того самого альбому або з повного списку артиста.
+    fn settle(&mut self) {
+        let best = self.found.first().map(|best| best.fit);
+        if best == Some(Fit::Same) || self.guesses.is_empty() {
+            return;
+        }
+        // «夜に駆ける» – …ni…keru: кана між ієрогліфами вказує на «Yoru ni Kakeru».
+        let read: Vec<Found> = self.guesses.iter().filter(|found| kana_agrees(&self.song.title, &found.track.title)).cloned().collect();
+        if !read.is_empty() {
+            self.guesses = read;
+        }
+        let one = |list: &[&Found]| list.iter().map(|found| parse(&found.track.title).core).collect::<std::collections::HashSet<_>>().len() == 1;
+        let album: Vec<&Found> = self.guesses.iter().filter(|found| found.same_album).collect();
+        let every: Vec<&Found> = self.guesses.iter().collect();
+        let read = every.iter().all(|found| kana_agrees(&self.song.title, &found.track.title));
+        let pick = if one(&album) { album.first() } else if album.is_empty() && best != Some(Fit::Close) && (self.listed || read) && one(&every) { every.first() } else { None };
+        match pick {
+            Some(found) => self.found.insert(0, (*found).clone()),
+            None => self.missed.extend(self.guesses.iter().map(|found| (format!("{} – {}", found.track.title, found.track.artist), Miss::Other("назва в іншій абетці, а таких пісень кілька".into())))),
+        }
+    }
+
+    /// Мова, якою список артиста найімовірніше збіжиться з назвою хоста.
+    fn language(&self) -> &'static str {
+        let title = &self.song.title;
+        if title.chars().any(hangul) {
+            "ko"
+        } else if title.chars().any(|c| kana(c) || ideograph(c)) {
+            "ja"
+        } else if cyrillic(title) {
+            ""
+        } else {
+            "en"
+        }
     }
 
     fn page_of_artist(&self, rows: &[Value], reply: &Value) -> Option<String> {
         let ours: Vec<String> = self.song.artists.first().map(|name| people(name)).unwrap_or_default();
         let cards = reply["artists"].as_array().into_iter().flatten().map(|card| (&card["title"], &card["browseId"]));
         let people_of = rows.iter().flat_map(|row| row["artists"].as_array().into_iter().flatten()).map(|artist| (&artist["name"], &artist["id"]));
-        cards.chain(people_of).find_map(|(name, id)| {
-            let (name, id) = (name.as_str()?, id.as_str()?);
-            // Лише канали YouTube: у Spotify такого списку нема.
-            let same = || people(name).iter().take(2).any(|name| ours.iter().take(2).any(|our| close(our, name) > 0.9));
-            (id.len() == 24 && id.starts_with("UC") && same()).then(|| id.to_string())
-        })
+        let named = cards.chain(people_of).find_map(|(name, id)| {
+            let (name, id) = (name.as_str()?, id.as_str().filter(|id| !id.is_empty())?);
+            people(name).iter().take(2).any(|name| ours.iter().take(2).any(|our| close(our, name) > 0.9)).then(|| id.to_string())
+        });
+        // Питали самого артиста, а каталог назвав його іншою абеткою: «아이유» на «IU».
+        let first = || {
+            let card = reply["artists"].as_array()?.first()?;
+            let name = card["title"].as_str()?;
+            (self.named && self.asked.last()?.starts_with("артист") && strangers(name, self.song.artists.first()?)).then(|| card["browseId"].as_str().map(str::to_string))?
+        };
+        named.or_else(first)
     }
 
     pub(super) fn any(&self) -> bool {
@@ -580,6 +778,7 @@ impl<'a> Hunt<'a> {
 
     /// Найкращі спереду; порожньо – причина в журналі.
     pub(super) fn done(mut self) -> Vec<Found> {
+        self.settle();
         if self.found.is_empty() {
             log::info!("«Слухати разом»: нічого не підійшло для {}", self.why());
         }
@@ -655,7 +854,7 @@ mod tests {
     }
 
     fn fit(host: Entry, ours: Entry) -> Option<Fit> {
-        consider(&song(host), track(ours)).ok().map(|found| found.fit)
+        consider(&song(host), track(ours), None).ok().map(|found| found.fit)
     }
 
     fn reply(tracks: impl IntoIterator<Item = Track>) -> Value {
@@ -677,9 +876,9 @@ mod tests {
     fn length_decides_between_two_recordings_of_the_same_song() {
         assert_eq!(best(LONG, &[SHORT, LONG]), Some(track(LONG).video_id));
         assert_eq!(best(SHORT, &[LONG, SHORT]), Some(track(SHORT).video_id));
-        let miss = consider(&song(LONG), track(SHORT)).unwrap_err();
+        let miss = consider(&song(LONG), track(SHORT), None).unwrap_err();
         assert_eq!(miss.to_string(), "інша довжина: у хоста 5:02, тут 2:28");
-        assert_eq!(consider(&song(SHORT), track(LONG)).unwrap_err().to_string(), "інша довжина: у хоста 2:28, тут 5:02");
+        assert_eq!(consider(&song(SHORT), track(LONG), None).unwrap_err().to_string(), "інша довжина: у хоста 2:28, тут 5:02");
         // Ремастер, радіоверсія й альбомна – лише в межах довжини.
         assert_eq!(fit(("Faithless", "Insomnia", "Reverence", 527.0), ("Faithless", "Insomnia (Radio Edit)", "Reverence", 215.0)), None);
         assert_eq!(fit(("Queen", "Bohemian Rhapsody - Remastered 2011", "", 354.0), ("Queen", "Bohemian Rhapsody", "Greatest Hits", 358.0)), Some(Fit::Same));
@@ -729,7 +928,7 @@ mod tests {
         let mut hunt = Hunt::new(&host, &[]);
         hunt.next();
         hunt.add(&reply([track(("GoldenBoys", "ANIMA", "ANIMA", 261.0)), other]));
-        assert_eq!(hunt.next().unwrap(), ("artistSongs", vec![Value::from(page)]));
+        assert_eq!(hunt.next().unwrap(), ("artistSongs", vec![Value::from(page), Value::from("en")]));
         hunt.add(&reply([track(("ReoNa", "ANIMA", "unknown", 270.0)), track(("ReoNa", "ANIMA -Naked Style.-", "Naked", 314.0))]));
         assert_eq!(hunt.next(), None);
         assert_eq!(hunt.done()[0].track.album_name(), "unknown");
@@ -740,6 +939,88 @@ mod tests {
         alien.artists[0].id = page.into();
         hunt.add(&reply([alien]));
         assert_eq!(hunt.next().unwrap().0, "search");
+    }
+
+    #[test]
+    fn kana_and_hangul_are_read_aloud() {
+        for (text, latin) in [("ないない", "nainai"), ("シルエット", "Shiruetto"), ("きょう", "kyo"), ("ヨアソビ", "YOASOBI"), ("봄날", "bomnal"), ("방탄소년단", "Bangtan Sonyeondan")] {
+            assert!(close(&words(text).join(" "), &words(latin).join(" ")) > 0.8, "{text}: {} / {}", sound(text, true), sound(&words(latin).join(" "), true));
+        }
+    }
+
+    #[test]
+    fn either_half_of_a_bilingual_title_is_enough() {
+        for (host, ours) in [
+            (("ReoNa", "Nainai", "", 254.0), ("ReoNa", "ないない - Nainai", "А", 255.0)),
+            (("ReoNa", "ないない", "", 254.0), ("ReoNa", "ないない - Nainai", "А", 255.0)),
+            (("Aimer", "残響散歌", "", 184.0), ("Aimer", "残響散歌 - Zankyosanka", "А", 185.0)),
+            (("IU", "밤편지", "", 253.0), ("IU", "Through the Night (밤편지)", "А", 254.0)),
+            (("Aimer", "残響散歌 - Zankyosanka", "", 184.0), ("Aimer", "Zankyosanka", "А", 185.0)),
+        ] {
+            assert_eq!(fit(host, ours), Some(Fit::Same), "{host:?} / {ours:?}");
+        }
+        assert_eq!(fit(("Aimer", "Zankyosanka", "", 184.0), ("Aimer", "残響散歌 (From \"THE FIRST TAKE\") - Zankyosanka (From \"THE FIRST TAKE\")", "А", 185.0)), Some(Fit::Other));
+        assert_eq!(fit(("ReoNa", "Nainai", "", 254.0), ("ReoNa", "生命線 - Seimeisen", "А", 254.0)), None);
+        assert_eq!(fit(("Ado", "うっせぇわ", "", 208.0), ("Ado", "うっせぇわ(ガイド無しカラオケ)[原曲歌手:Ado]", "А", 208.0)), None);
+    }
+
+    #[test]
+    fn titles_in_strange_scripts_need_the_only_song_that_fits() {
+        let page = "UCv8_ZHaN1nPlQfS8F2CRgYg";
+        let mut host = song(("BTS", "Spring Day", "You Never Walk Alone", 274.0));
+        let by = |title: &'static str, album: &'static str, duration: f64| {
+            let mut track = track(("BTS", title, album, duration));
+            track.artists[0].id = page.into();
+            track
+        };
+        let play = |host: &Song, list: &[Track]| {
+            let mut hunt = Hunt::new(host, &[]);
+            hunt.next();
+            hunt.add(&reply([by("Dynamite", "Dynamite", 199.0)]));
+            assert_eq!(hunt.next().unwrap().0, "artistSongs");
+            hunt.add(&reply(list.iter().cloned()));
+            hunt.done().first().map(|found| (found.track.title.clone(), found.sure))
+        };
+        // Єдина пісня такої довжини – і лише «схожа версія».
+        assert_eq!(play(&host, &[by("봄날", "A", 275.0), by("피 땀 눈물", "B", 217.0)]), Some(("봄날".into(), false)));
+        // Дві – не вгадуємо, хіба одна з них з того самого альбому.
+        assert_eq!(play(&host, &[by("봄날", "A", 275.0), by("소우주", "B", 274.0)]), None);
+        assert_eq!(play(&host, &[by("봄날", "You Never Walk Alone", 275.0), by("소우주", "B", 274.0)]), Some(("봄날".into(), false)));
+        // Довжина не та.
+        assert_eq!(play(&host, &[by("봄날", "You Never Walk Alone", 280.0)]), None);
+        // Кана вирішує між двома: «ни» й «керу» є лише в одній.
+        let yoru = song(("BTS", "Yoru ni Kakeru", "", 261.0));
+        assert_eq!(play(&yoru, &[by("夜に駆ける", "A", 262.0), by("怪物", "B", 261.0)]), Some(("夜に駆ける".into(), false)));
+        // Назви однією абеткою порівнюємо як завжди.
+        host.title = "Fire".into();
+        assert_eq!(play(&host, &[by("Dope", "You Never Walk Alone", 274.0)]), None);
+    }
+
+    #[test]
+    fn the_artist_is_known_by_his_page_when_the_name_is_in_another_script() {
+        let host = song(("IU", "Through the Night", "", 253.0));
+        let mut hunt = Hunt::new(&host, &[]);
+        hunt.next();
+        hunt.add(&reply([]));
+        assert_eq!(hunt.next().unwrap(), ("search", vec![Value::from("IU"), Value::from(true)]));
+        hunt.add(&serde_json::json!({ "tracks": [], "artists": [{ "title": "아이유", "browseId": "UCTUR0sVEkD8T5MlSHqgaI_Q" }] }));
+        assert_eq!(hunt.next().unwrap().0, "artistSongs");
+        let mut night = track(("아이유", "Through the Night", "А", 254.0));
+        night.artists[0].id = "UCTUR0sVEkD8T5MlSHqgaI_Q".into();
+        hunt.add(&reply([night]));
+        assert_eq!(hunt.done()[0].fit, Fit::Same);
+        // Пісня була вже в першій видачі, лише артиста ще не впізнали.
+        let host = song(("米津玄師", "Lemon", "", 256.0));
+        let mut lemon = track(("Kenshi Yonezu", "Lemon", "Lemon", 257.0));
+        lemon.artists[0].id = "UCC_OGcKdYY-aWFvVMFVGbzw".into();
+        let mut hunt = Hunt::new(&host, &[]);
+        hunt.next();
+        hunt.add(&reply([lemon]));
+        hunt.next();
+        hunt.add(&serde_json::json!({ "tracks": [], "artists": [{ "title": "Kenshi Yonezu", "browseId": "UCC_OGcKdYY-aWFvVMFVGbzw" }] }));
+        assert_eq!(hunt.next(), None);
+        assert_eq!(hunt.done()[0].fit, Fit::Same);
+        assert_eq!(fit(("BTS", "봄날", "", 274.0), ("BTS (방탄소년단)", "봄날", "А", 275.0)), Some(Fit::Same));
     }
 
     #[test]
@@ -851,9 +1132,9 @@ mod tests {
     #[test]
     fn guests_are_read_in_the_language_of_youtube_music() {
         let host = song(("A$AP Rocky; Drake; 2 Chainz", "F**kin' Problems (feat. Drake & 2 Chainz)", "", 233.0));
-        let found = consider(&host, track(("A$AP Rocky", "F**kin' Problems (за участю виконавців Drake і 2 Chainz)", "А", 234.0))).unwrap();
+        let found = consider(&host, track(("A$AP Rocky", "F**kin' Problems (за участю виконавців Drake і 2 Chainz)", "А", 234.0)), None).unwrap();
         assert!(found.sure);
-        assert!(consider(&song(("Eminem; Rihanna", "Love The Way You Lie", "", 263.0)), track(("Eminem", "Love The Way You Lie (feat. Rihanna)", "А", 264.0))).unwrap().sure);
+        assert!(consider(&song(("Eminem; Rihanna", "Love The Way You Lie", "", 263.0)), track(("Eminem", "Love The Way You Lie (feat. Rihanna)", "А", 264.0)), None).unwrap().sure);
     }
 
     #[test]

@@ -79,7 +79,8 @@ const notaApi = (() => {
     throw new Error(say("YouTube Music ще не завантажився"));
   };
 
-  const call = async (endpoint, body, web = null) => {
+  // `titles` – мова назв у цій одній відповіді: інтерфейс і акаунт лишаються як є.
+  const call = async (endpoint, body, web = null, titles = "") => {
     await waitForConfig();
     const headers = {
       "content-type": "application/json",
@@ -99,7 +100,7 @@ const notaApi = (() => {
       method: "POST",
       credentials: "include",
       headers,
-      body: JSON.stringify({ context: web || pageContext(), ...body }),
+      body: JSON.stringify({ context: web || (titles ? { ...pageContext(), client: { ...pageContext().client, hl: titles } } : pageContext()), ...body }),
     });
     if (!response.ok) throw new Error(say("YouTube Music відповів {status}", { status: response.status }));
     return response.json();
@@ -969,10 +970,10 @@ const notaApi = (() => {
   };
 
   // Пошук губить навіть найвідоміші пісні. Повний список артиста (до сотні, з довжинами й альбомами) – ні.
-  const artistSongs = async (browseId) => {
-    const data = await call("browse", { browseId });
+  const artistSongs = async (browseId, titles = "") => {
+    const data = await call("browse", { browseId }, null, titles);
     const more = findKey(findNode(data, "musicShelfRenderer"), "browseEndpoint", (e) => e && /^VL/.test(e.browseId || ""));
-    const list = more ? await call("browse", { browseId: more.browseId, params: more.params }) : data;
+    const list = more ? await call("browse", { browseId: more.browseId, params: more.params }, null, titles) : data;
     return { tracks: collectSections(list).flatMap((section) => section.items).filter((item) => item.type === "track") };
   };
 
