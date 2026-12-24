@@ -74,18 +74,16 @@ pub(crate) fn emit_player(app: &AppHandle) {
         let show = wanted && !cfg.private_mode;
         (show, show && cfg.discord_lyrics)
     };
-    let line = if show_line {
+    let lyrics = {
         let lyrics = shared.lyrics.locked();
-        let key = np.track.as_ref().map(|t| t.video_id.as_str()).unwrap_or_default();
-        if lyrics.status == "synced" && lyrics.key == key {
-            // Ефективний час тексту = позиція + ручний офсет (той самий знак/формула, що в ui/now.js).
-            let at = np.position + np.offset + 0.3;
-            lyrics.lines.iter().rev().find(|l| l.t <= at).map(|l| l.text.trim().to_string()).unwrap_or_default()
-        } else {
-            String::new()
-        }
-    } else {
-        String::new()
+        let ours = np.track.as_ref().is_some_and(|t| t.video_id == lyrics.key);
+        if show_line && ours && lyrics.status == "synced" { shared.discord.cues(&lyrics) } else { Default::default() }
+    };
+    // Той самий знак ручного зсуву, що в ui/now.js; рядок з'являється на 0,3 с раніше за голос.
+    let zero = {
+        let seen = if np.service == Source::Spotify { &shared.spotify_seen } else { &shared.engine_seen }.locked().filter(|_| np.status == "playing");
+        let position = np.position + seen.map(|t| t.elapsed().as_secs_f64().min(5.0)).unwrap_or(0.0) + np.offset + 0.3;
+        Instant::now().checked_sub(Duration::from_secs_f64(position.max(0.0))).unwrap_or_else(Instant::now)
     };
     let presence = match (&np.track, np.paused, np.status.as_str()) {
         _ if !show_status => None,
@@ -99,7 +97,8 @@ pub(crate) fn emit_player(app: &AppHandle) {
             video_id: String::new(),
             started_at: discord::now_unix() - np.position.round() as i64,
             duration: np.duration.round() as i64,
-            line,
+            lyrics,
+            zero,
             listen: String::new(),
             company: String::new(),
             lang: i18n::current(),
@@ -113,14 +112,16 @@ pub(crate) fn emit_player(app: &AppHandle) {
             spotify: track.is_spotify(),
             started_at: discord::now_unix() - np.position.round() as i64,
             duration: np.duration.round() as i64,
-            line,
+            lyrics,
+            zero,
             listen: listen::share_url(app).unwrap_or_default(),
             company: listen::company(app),
             lang: i18n::current(),
         }),
         _ => None,
     };
-    shared.discord.update(presence);
+    // Наступний трек ще вантажиться: стара картка мить почекає, щоб не витрачати оновлення на її зникнення.
+    shared.discord.update(presence, show_status && np.status == "loading");
     #[cfg(windows)]
     taskbar::update(app, np.track.is_some(), np.paused, &np.status, np.position, np.duration);
     #[cfg(windows)]

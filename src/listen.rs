@@ -400,8 +400,12 @@ fn no_button(app: &AppHandle, np: &NowPlaying) -> &'static str {
 
 /// Стежить за кнопкою в статусі Discord: зміну видно в діалозі, а причину – в журналі.
 pub(crate) fn watch_button(app: &AppHandle, np: &NowPlaying) {
-    let now = no_button(app, np);
     let listen = app.state::<Listen>();
+    // Між треками музики мить нема, але картка лишається (`discord::HOLD`), і кнопка на ній теж.
+    if np.status == "loading" && listen.button.locked().is_some() {
+        return;
+    }
+    let now = no_button(app, np);
     let before = listen.button.locked().replace(now);
     if before == Some(now) {
         return;

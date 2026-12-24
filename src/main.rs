@@ -3,6 +3,7 @@
 mod choices;
 mod commands;
 mod config;
+mod cues;
 mod discord;
 mod engine;
 mod files;
