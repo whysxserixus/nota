@@ -179,6 +179,7 @@ class LocalBackend(private val context: Context) : Backend {
     private val main = Handler(Looper.getMainLooper())
     private val listener = { push() }
     private var lyricsFor = ""
+    private var shownQueue: List<JSONObject>? = null
     private var ticker: Runnable? = null
     private var warmup: Runnable? = null
 
@@ -186,6 +187,7 @@ class LocalBackend(private val context: Context) : Backend {
         Player.init()
         Net.watch()
         Stats.init(context)
+        Downloads.init()
         Resume.restore()
         // Створення двигуна займає головний потік: спершу малюємо збережене, тоді вмикаємо його.
         Choreographer.getInstance().postFrameCallback { main.post { Engine.start(context) } }
@@ -212,10 +214,14 @@ class LocalBackend(private val context: Context) : Backend {
         var wait = 3_000L
         var online = Net.online
         snapshotFlow { Engine.status to Net.online }.collectLatest { (status, now) ->
-            if (now && !online) wait = 500
+            if (now && !online) {
+                wait = 500
+                Player.online()
+            }
             online = now
             if (status == EngineStatus.Ready) wait = 3_000
-            if (status !is EngineStatus.Failed || !now) return@collectLatest
+            // Із завантаженими піснями сторінка відкривається й без мережі.
+            if (status !is EngineStatus.Failed || !now && !Downloads.any) return@collectLatest
             delay(wait)
             wait = (wait * 2).coerceIn(3_000, 60_000)
             Engine.retry()
@@ -247,12 +253,18 @@ class LocalBackend(private val context: Context) : Backend {
         val state = Player.playerState()
         UiState.applyPlayerState(state)
         Resume.onPlayer(state)
-        UiState.applyQueue(Player.queueView())
+        // Стан приходить щосекунди, а черга з сотень завантажених пісень міняється рідко.
+        if (Player.queue !== shownQueue) {
+            shownQueue = Player.queue
+            UiState.applyQueue(Player.queueView())
+        }
         Sync.onPlayer()
         val track = Player.current
         val id = track?.let { Player.id(it) }.orEmpty()
         // Поки двигуна нема, просити в нього текст марно; збережений показуємо одразу.
-        if (id != lyricsFor && (id.isEmpty() || Engine.status == EngineStatus.Ready || LyricsCache.has(context, id))) {
+        if (id != lyricsFor && !Net.online && !LyricsCache.has(context, id)) {
+            if (UiState.lyrics.status != "none") UiState.applyLyrics(JSONObject().put("status", "none"))
+        } else if (id != lyricsFor && (id.isEmpty() || Engine.status == EngineStatus.Ready || LyricsCache.has(context, id))) {
             lyricsFor = id
             UiState.applyLyrics(JSONObject().put("status", if (id.isEmpty()) "idle" else "loading"))
             if (track != null) loadLyrics(id, track)
@@ -305,7 +317,7 @@ class LocalBackend(private val context: Context) : Backend {
 
     private var prefetching = false
     private fun prefetch() {
-        if (prefetching) return
+        if (prefetching || !Net.online) return
         val upcoming = Player.queue.drop(Player.index + 1).take(3)
         upcoming.forEach { t ->
             val cover = t.optString("cover")

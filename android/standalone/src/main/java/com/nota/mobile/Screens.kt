@@ -2,6 +2,7 @@ package com.nota.mobile
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -122,6 +123,7 @@ sealed interface Route {
     data class Stats(val days: Int = 30) : Route
     data class Wrapped(val period: String = "month") : Route
     data class Page(val id: String, val kind: String) : Route
+    data class Downloads(val group: String = "", val query: String = "") : Route
 }
 
 class Nav(root: Route) {
@@ -160,7 +162,7 @@ fun playRadio(backend: Backend, track: JSONObject) {
     }
 }
 
-private fun tracksOf(data: JSONObject): List<JSONObject> =
+internal fun tracksOf(data: JSONObject): List<JSONObject> =
     objects(data.optJSONArray("sections")).flatMap { objects(it.optJSONArray("items")) }
         .filter { it.optString("type").ifEmpty { "track" } == "track" && !it.optBoolean("unavailable") }
 
@@ -193,19 +195,13 @@ fun Ctx.playItem(item: ShelfItem) {
     if (item.type == "track") playRadio(backend, item.raw) else playCollection(backend, item)
 }
 
-fun Ctx.trackMenu(track: TrackUi) = listOf(
-    MenuAction(tr("Грати наступним")) { backend.queueAdd(listOf(track.raw), true) },
-    MenuAction(tr("В чергу")) { backend.queueAdd(listOf(track.raw), false) },
-    MenuAction(tr("Радіо від треку")) { playRadio(backend, track.raw) },
-)
-
 fun LazyListScope.trackItems(ctx: Ctx, tracks: List<TrackUi>, currentId: String?, numbered: Boolean = false, extras: List<String?> = emptyList(), keyPrefix: String, radio: Boolean = false) {
     itemsIndexed(tracks, key = { i, t -> "$keyPrefix:$i:${t.videoId}" }) { i, t ->
         Box(Modifier.padding(horizontal = 16.dp, vertical = 1.dp)) {
             TrackRow(
                 t, first = i == 0, last = i == tracks.lastIndex, current = t.videoId == currentId,
                 onPlay = { if (radio) playRadio(ctx.backend, t.raw) else ctx.backend.play(tracks.map { it.raw }, i) },
-                menu = ctx.trackMenu(t), extra = extras.getOrNull(i), number = if (numbered) i + 1 else null,
+                extra = extras.getOrNull(i), number = if (numbered) i + 1 else null,
             )
         }
     }
@@ -248,7 +244,8 @@ fun LazyListScope.blockItems(ctx: Ctx, block: Block, index: Int, currentId: Stri
                             columns[c].forEach { t ->
                                 val current = t.optString("videoId") == currentId
                                 Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { playRadio(ctx.backend, t) }.padding(6.dp),
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                        .combinedClickable(onLongClick = { SongMenu.show(ShelfItem.from(t)) }) { playRadio(ctx.backend, t) }.padding(start = 6.dp, top = 6.dp, bottom = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Art(t.optString("cover"), 120, Modifier.size(52.dp), RoundedCornerShape(8.dp))
@@ -256,6 +253,7 @@ fun LazyListScope.blockItems(ctx: Ctx, block: Block, index: Int, currentId: Stri
                                         Text(t.optString("title"), style = type(15f, 600), color = if (current) tone.primary else tone.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(t.optString("artist"), style = type(13f), color = tone.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
+                                    MenuButton({ SongMenu.show(ShelfItem.from(t)) })
                                 }
                             }
                         }
@@ -504,6 +502,7 @@ fun LibraryView(ctx: Ctx, route: Route.Library) {
                             PillButton(tr("Слухати"), { ctx.backend.play(data.tracks.map { it.raw }, 0) }, icon = Icons.Rounded.PlayArrow, height = 48.dp)
                             PillButton(tr("Перемішати"), { ctx.backend.play(data.tracks.shuffled().map { it.raw }, 0) }, icon = Icons.Rounded.Shuffle, primary = false, height = 48.dp)
                         }
+                        DownloadRow(ctx, data.tracks.map { it.raw }, Downloads.Group("VLLM", "playlist", tr("Улюблені треки"), data.tracks.first().cover, data.tracks.map { it.videoId }), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp))
                         Text(
                             "${data.tracks.size} ${plural(data.tracks.size, "трек", "треки", "треків")}",
                             style = type(14f), color = tone.onSurfaceVariant, modifier = Modifier.padding(start = 24.dp, bottom = 12.dp),
@@ -859,6 +858,11 @@ fun PageView(ctx: Ctx, route: Route.Page) {
                         PillButton(tr("Слухати"), { ctx.backend.play(allTracks, 0) }, icon = Icons.Rounded.PlayArrow)
                         PillButton(tr("Перемішати"), { ctx.backend.play(allTracks.shuffled(), 0) }, icon = Icons.Rounded.Shuffle, primary = false)
                     }
+                    if (allTracks.isNotEmpty() && route.kind != "artist") DownloadRow(
+                        ctx, allTracks,
+                        Downloads.Group(route.id, route.kind, header.optString("title"), header.optString("cover"), allTracks.map { it.optString("videoId") }),
+                        Modifier.padding(top = 12.dp),
+                    )
                 }
             }
         }

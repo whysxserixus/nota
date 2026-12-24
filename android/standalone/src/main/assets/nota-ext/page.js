@@ -6,6 +6,7 @@
   const waiting = [];
   const run = (message) => {
     if (message.type === "cmd") window.__nota.cmd(message.action, message.value);
+    else if (message.type === "copies") window.__notaOffline.run(message.action, message.value);
     else if (message.type === "ping") tell("engine_pong");
     else if (message.type === "rpc") window.__nota.rpc(message.id, message.method, typeof message.args === "string" ? JSON.parse(message.args) : message.args);
   };

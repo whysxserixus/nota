@@ -25,7 +25,7 @@ abstract class EngineScript : DefaultTask() {
             };
         """.trimIndent()
         val dir = output.get().asFile.resolve("nota-ext").apply { mkdirs() }
-        dir.resolve("engine.js").writeText(shim + "\n" + inject)
+        dir.resolve("engine.js").writeText(listOf(shim, inject, src.resolve("engine_offline.js").readText()).joinToString("\n"))
     }
 }
 

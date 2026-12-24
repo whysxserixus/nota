@@ -136,9 +136,9 @@ private fun Backdrop(cover: String) {
     )
 }
 
-private fun albumId(track: TrackUi): String = track.raw.optJSONObject("album")?.optString("id").orEmpty()
+internal fun albumId(track: TrackUi): String = track.raw.optJSONObject("album")?.optString("id").orEmpty()
 
-private fun artistId(track: TrackUi): String {
+internal fun artistId(track: TrackUi): String {
     val artists = track.raw.optJSONArray("artists") ?: return ""
     return (0 until artists.length()).firstNotNullOfOrNull { artists.optJSONObject(it)?.optString("id")?.ifEmpty { null } }.orEmpty()
 }
@@ -168,6 +168,7 @@ private fun NowHeader(ctx: Ctx, track: TrackUi, onClose: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Art(track.cover, 240, Modifier.size(88.dp), RoundedCornerShape(radius))
         Column(Modifier.weight(1f).padding(start = 16.dp)) { TrackTitle(ctx, track, onClose, 22f, center = false) }
+        MenuButton({ SongMenu.show(track) })
     }
 }
 
@@ -185,8 +186,10 @@ private fun CoverPane(ctx: Ctx, track: TrackUi, onClose: () -> Unit, modifier: M
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Art(track.cover, 720, Modifier.size(minOf(maxWidth, maxHeight)), RoundedCornerShape(radius))
         }
-        Column(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            TrackTitle(ctx, track, onClose, 24f, center = true)
+        Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.width(48.dp))
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { TrackTitle(ctx, track, onClose, 24f, center = true) }
+            MenuButton({ SongMenu.show(track) })
         }
         WavyProgress(
             ratio = { if (durationMs > 0) UiState.displayedPositionMs().toFloat() / durationMs else 0f },
@@ -505,10 +508,9 @@ private fun QueuePane(ctx: Ctx) {
                 ) {
                     TrackRow(
                         t, first = i == 0, last = i == queue.lastIndex, current = i == UiState.queueIndex,
-                        onPlay = { ctx.backend.queuePlay(i) }, menu = emptyList(),
+                        onPlay = { ctx.backend.queuePlay(i) }, queueIndex = i,
                         trailing = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (i != UiState.queueIndex) IconBtn(Icons.Rounded.Close, tr("Прибрати"), { ctx.backend.queueRemove(i) })
                                 Icon(
                                     Icons.Rounded.DragHandle, tr("Перетягнути"), tint = tone.onSurfaceVariant,
                                     modifier = Modifier.size(40.dp).padding(8.dp).pointerInput(i, queue.size) {
