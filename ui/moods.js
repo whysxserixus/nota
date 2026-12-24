@@ -1,6 +1,7 @@
 "use strict";
 
-// Плитки настроїв і жанрів увімкненого сервісу на порожній сторінці пошуку та сторінка обраної категорії.
+// Mood and genre tiles of the enabled service on the empty search page, and the page of the chosen
+// category.
 const moodGroups = new Map();
 function cachedMoods() {
   const lang = `${service} ${i18n.lang}`;

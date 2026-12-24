@@ -1,13 +1,14 @@
 "use strict";
 
-// Один увімкнений сервіс: YouTube Music або Spotify. Назви сторінок спільні (home, search, library, page), а звідки
-// їх брати, вирішує `render` (views.js): `VIEWS` чи `SPOTIFY_VIEWS`. Навігація в кожного сервісу своя.
+// One enabled service: YouTube Music or Spotify. Page names are shared (home, search, library, page), and
+// `render` (views.js) decides where to take them from: `VIEWS` or `SPOTIFY_VIEWS`. Each service has its own
+// navigation.
 let service = "youtube";
 const onSpotify = () => service === "spotify";
 const SERVICE_NAMES = { youtube: "YouTube Music", spotify: "Spotify" };
 const savedNavigation = { youtube: null, spotify: null };
 
-// Туди, де в увімкненому сервісі були востаннє, або на головну.
+// To where the user last was in the enabled service, or to the home page.
 function openSavedNavigation() {
   const back = savedNavigation[service];
   historyStack.splice(0, historyStack.length, ...(back ? back.stack : []));
@@ -16,7 +17,7 @@ function openSavedNavigation() {
   else navigate({ name: "home" });
 }
 
-// `start` – перше відкриття сторінки: навігацію далі веде `openPage`.
+// `start` – the first opening of the page: from there `openPage` handles the navigation.
 function applyService(next, { start = false } = {}) {
   if (next === service && document.documentElement.dataset.service) return;
   if (!start) savedNavigation[service] = { stack: historyStack.slice(), index: historyIndex };
@@ -55,7 +56,7 @@ async function chooseService(next) {
   }
 }
 
-// Перемикач стоїть у бічній панелі та в налаштуваннях.
+// The switch is in the side bar and in the settings.
 function paintServiceSwitch() {
   for (const box of document.querySelectorAll("[data-service-switch]")) {
     box.replaceChildren(
@@ -69,12 +70,12 @@ if (!onPhone) $("spotify-account").append(spotifySetup(true));
 listen("service", (event) => applyService(event.payload));
 paintServiceSwitch();
 
-// Сторінки Spotify
+// Spotify pages
 
 const SP_CACHE_MS = 5 * 60 * 1000;
 const HOURS = 6 * 3600 * 1000;
 const spCache = new Map();
-// Квота Spotify невелика: те саме за кілька хвилин удруге не питаємо.
+// The Spotify quota is small: the same thing is not asked for twice within a few minutes.
 async function sp(command, args, keep = SP_CACHE_MS) {
   const key = pageKey(command, args);
   const hit = spCache.get(key);
@@ -87,12 +88,13 @@ async function sp(command, args, keep = SP_CACHE_MS) {
   spCache.set(key, { at: Date.now(), data });
   return data;
 }
-// Бібліотека змінилась: забуваємо її сторінки, а пошук, топи й добірки (або з `all` – лише пошук) ще згодяться.
+// The library changed: forget its pages, while the search, tops and collections (or with `all` only the
+// search) are still good.
 function spChanged(all = false) {
   const kept = all ? /^\["spotify_search"/ : /^\["(spotify_search|yt)"|"shelf":"(tracks|artists)"/;
   for (const key of [...spCache.keys()]) if (!kept.test(key)) spCache.delete(key);
 }
-// Топи міняються раз на добу, решта полиць – від дій користувача.
+// Tops change once a day, the other shelves with the user's actions.
 const spShelf = (shelf) => sp("spotify_home", { shelf }, ["tracks", "artists"].includes(shelf) ? HOURS : SP_CACHE_MS);
 const spSearch = (query, kind = null, offset = 0) => sp("spotify_search", { query, kind, offset }, HOURS);
 window.addEventListener("spotify", () => {
@@ -107,7 +109,8 @@ window.addEventListener("spotify", () => {
 const spLink = (kind, id) => h("button", { class: "secondary", type: "button", onclick: () => openSpotify(`spotify:${kind}:${id}`) }, icon("forward"), t("Відкрити в Spotify"));
 const spHead = (title, ...extra) => h("div", { class: "home-head" }, h("h1", { text: title }), spotifyLogo(), ...extra);
 
-// Без входу (або без дозволу на відтворення) замість сторінки – кроки під'єднання. На телефоні ввійти не можна.
+// Without a sign-in (or permission for playback) the steps to connect are shown instead of the page. Signing
+// in is not possible on the phone.
 function spGate() {
   if (onPhone || (spotify.signedIn && spotify.full)) return null;
   return [
@@ -116,7 +119,8 @@ function spGate() {
   ];
 }
 
-// Список, що довантажується кнопкою: `more(next)` повертає { items, next }, `draw(items, from)` – перелік від `from`.
+// A list loaded further by a button: `more(next)` returns { items, next }, `draw(items, from)` – the list
+// starting at `from`.
 function spList(first, more, draw) {
   const items = [...first.items];
   const box = h("div", { "data-grows": "" });
@@ -144,7 +148,7 @@ function spList(first, more, draw) {
         button.disabled = false;
       }
     });
-    // Намальоване лишається на місці: нове стає в кінець.
+    // What is drawn stays in place: new items go to the end.
     const fresh = draw(items, drawn);
     drawn = items.length;
     if (list) list.append(...fresh.childNodes);
@@ -156,7 +160,7 @@ function spList(first, more, draw) {
   box.size = () => items.length;
   box.grow = (size) => grow(() => items.length >= size);
   box.rest = async () => {
-    // Для «Слухати» й «Перемішати» потрібен увесь список, але не безмежний: 10 сторінок – це 500 треків.
+    // "Play" and "Shuffle" need the whole list, but not an endless one: 10 pages are 500 tracks.
     let pages = 0;
     await grow(() => pages++ >= 10);
     return items;
@@ -183,9 +187,10 @@ function spPlayButtons(list) {
   ];
 }
 const spGrid = (items, from = 0) => h("div", { class: "grid" }, items.slice(from).map((item) => card(item, items)));
-// Усі треки альбому чи плейлиста (до 500), щоб увімкнути їх просто з картки.
+// All tracks of an album or playlist (up to 500), to play them straight from the card.
 async function spTracks({ type, browseId, cover, title }) {
-  // Сторінка виконавця у Spotify – це його альбоми, а популярне віддає окремий запит.
+  // An artist page in Spotify is their albums, and popular tracks come from a separate
+  // request.
   if (type === "artist") return (await sp("yt", { method: "artistTracks", args: [browseId, title] }, HOURS)).tracks;
   const items = [];
   let offset = 0;
@@ -196,7 +201,7 @@ async function spTracks({ type, browseId, cover, title }) {
   }
   return items;
 }
-// Дальші сторінки альбому приходять без назви й обкладинки самого альбому.
+// Further pages of an album come without the title and cover of the album itself.
 const albumTracks = (page, header, id) => page.items.map((track) => ({ ...track, cover: track.cover || header.cover, album: track.album || { name: header.title, id } }));
 
 async function saveToSpotify(playlist, title, ids) {
@@ -234,7 +239,8 @@ const spCount = (item) => (item.count === null ? "" : `${item.count} ${plural(it
 
 const SPOTIFY_TABS = () => LIBRARY_TABS().filter(([key]) => ["playlists", "songs", "albums", "artists", "history"].includes(key));
 
-// Схоже шукається кількома запитами, тож лише на прохання: кнопка стає списком.
+// Finding similar music takes several requests, so only on demand: the button turns into a
+// list.
 function spMore(label, title, load, draw) {
   const button = h("button", { class: "secondary sp-more", type: "button" }, icon("radio"), label);
   button.addEventListener("click", async () => {
@@ -251,7 +257,8 @@ function spMore(label, title, load, draw) {
   return button;
 }
 
-// Акаунт без Premium: про це сказано й на самій головній, а не лише коли натиснуто «грати».
+// An account without Premium: this is said on the home page too, not only when "play" is
+// pressed.
 const spSilent = () =>
   spotify.premium === false
     ? h(
@@ -446,7 +453,8 @@ for (const id of ["pb-spotify", "now-spotify"]) {
 }
 listen("spotify-error", (event) => toast(event.payload));
 
-// «Грати» без Premium: пояснення з вибором показуємо раз, далі треки одразу відкриваються у Spotify.
+// "Play" without Premium: the explanation with a choice is shown once, after that tracks open in
+// Spotify at once.
 const closePremium = () => hideAnimated($("premium-dialog"));
 let premiumTrack = "";
 listen("spotify-premium", ({ payload }) => {

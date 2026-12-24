@@ -51,12 +51,13 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "0.1-prototype"
-        // Коміт у журналі проби Spotify: видно, яку саме збірку перевіряли.
+        // The commit in the Spotify trial log shows exactly which build was tested.
         val commit = runCatching { providers.exec { commandLine("git", "rev-parse", "--short", "HEAD") }.standardOutput.asText.get().trim() }.getOrDefault("")
         buildConfigField("String", "COMMIT", "\"$commit\"")
     }
     buildTypes {
-        // Той самий ключ, що й у debug: оновлення стає поверх, дані лишаються. Без debuggable Android компілює застосунок наперед.
+        // The same key as in debug: an update installs on top, the data stays. Without debuggable, Android
+        // compiles the app ahead of time.
         release {
             signingConfig = signingConfigs.getByName("debug")
         }
@@ -92,7 +93,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.media:media:1.7.0")
-    // Емулятор на ПК: -PnotaAbi=x86_64
+    // Emulator on the PC: -PnotaAbi=x86_64
     val abi = providers.gradleProperty("notaAbi").getOrElse("arm64-v8a")
     implementation("org.mozilla.geckoview:geckoview-$abi:161.0.20261118180411")
 

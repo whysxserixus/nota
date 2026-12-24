@@ -28,7 +28,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
 import java.util.concurrent.Executors
 
-/** Тримає процес живим, поки грає Spotify на телефоні або поки триває вхід у браузері; сповіщення й кнопки гарнітури. */
+/** Keeps the process alive while Spotify plays on the phone or while sign-in continues in the browser; the
+    notification and headset buttons. */
 class SpotifyService : Service() {
     companion object {
         private const val CHANNEL = "spotify"
@@ -37,10 +38,11 @@ class SpotifyService : Service() {
         private const val TOGGLE = "com.nota.mobile.spotify.TOGGLE"
         private const val NEXT = "com.nota.mobile.spotify.NEXT"
         private const val STOP = "com.nota.mobile.spotify.STOP"
-        /** Стільки хвилин паузи – і службу з плеєром закриваємо. */
+        /** After this many minutes of pause the service and the player are closed. */
         private const val IDLE_MINUTES = 20
         private var running = false
-        /** Зупинити просили, поки служба ще вмикалась: Android карає падінням, якщо вона не встигла показати сповіщення. */
+        /** A stop was requested while the service was still starting: Android punishes with a crash if it did
+            not manage to show the notification. */
         private var unwanted = false
 
         fun start(context: Context) {
@@ -49,7 +51,8 @@ class SpotifyService : Service() {
             try {
                 ContextCompat.startForegroundService(context, Intent(context, SpotifyService::class.java))
             } catch (e: IllegalStateException) {
-                // З фону Android служби не запускає: музика ще може заграти, але довго не проживе.
+                // Android does not start services from the background: the music may still
+                // play, but will not live long.
                 SpotifyLog.add("Android не дав запустити службу: ${e.javaClass.simpleName}")
             }
         }
@@ -156,7 +159,7 @@ class SpotifyService : Service() {
         super.onDestroy()
     }
 
-    /** Поки музики не хочуть, процесор і Wi-Fi можуть спати. */
+    /** While no music is wanted, the CPU and Wi-Fi may sleep. */
     @SuppressLint("WakelockTimeout")
     private fun update() {
         val playing = SpotifyPlayer.wanted

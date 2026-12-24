@@ -5,7 +5,8 @@ const historyStack = [];
 let historyIndex = -1;
 let renderToken = 0;
 
-// Кеш радіо за videoId на час сесії: мікси й шелфи головної не смикають двигун повторно за тим самим сідом.
+// Radio cache by videoId for the session: mixes and shelves of the home page do not bother the engine again
+// for the same seed.
 const radioCache = new Map();
 function cachedRadio(videoId) {
   if (!radioCache.has(videoId)) {
@@ -24,7 +25,8 @@ function cachedRadio(videoId) {
   return radioCache.get(videoId);
 }
 
-// Випадковий порядок, який можна повторити: з тим самим `pageSeed` відновлена сторінка складеться так само.
+// A random order that can be repeated: with the same `pageSeed` a restored page is put together the same
+// way.
 let pageSeed = 0;
 function arranged(items) {
   const weight = (item, i) => {
@@ -56,7 +58,8 @@ function navigate(route, { push = true, replace = false, saved } = {}) {
   return render(route, saved);
 }
 
-// Поява сторінки: рухається лише те, що на екрані, – блоки один за одним, а в них перші картки чи рядки.
+// Page appearance: only what is on screen moves – blocks one after another, and in them the first cards
+// or rows.
 function enterPage() {
   if (reducedMotion.matches) return;
   const root = getComputedStyle(document.documentElement);
@@ -77,7 +80,8 @@ function enterPage() {
   for (const [node, delay] of steps) node.animate([{ opacity: 0, transform: "translateY(16px)", offset: 0 }], { ...timing, delay });
 }
 
-/** `saved` – місце з `rest.js`. Повертає true, якщо сторінку показано (а не перебито наступною). */
+/** `saved` – the place from `rest.js`. Returns true if the page was shown (and not superseded by
+    the next one). */
 async function render(route, saved) {
   const token = ++renderToken;
   pageData.clear();
@@ -88,7 +92,8 @@ async function render(route, saved) {
   try {
     const nodes = await (onSpotify() ? SPOTIFY_VIEWS : VIEWS)[route.name](route);
     if (token !== renderToken) return;
-    // У вузькому вікні й на телефоні бічної панелі нема: перемикач сервісу стоїть угорі головної.
+    // A narrow window and the phone have no side bar: the service switch is at the top of the
+    // home page.
     if (route.name === "home") nodes.unshift(h("div", { class: "service-switch home-switch", role: "radiogroup", "aria-label": t("Сервіс"), "data-service-switch": "" }));
     view.replaceChildren(...nodes);
     if (route.name === "home") paintServiceSwitch();
@@ -109,7 +114,7 @@ async function render(route, saved) {
 
 const refresh = () => historyStack[historyIndex] && render(historyStack[historyIndex]);
 
-// У Spotify кожне радіо коштує кілька запитів, а квота невелика.
+// In Spotify each radio costs several requests, and the quota is small.
 const personalSeeds = () => (onSpotify() ? 1 : 3);
 async function personalRadios() {
   let recent;
@@ -191,7 +196,8 @@ async function mixShelf() {
   } catch (_) {
     return null;
   }
-  // Історія в Nota ще коротка – Spotify сам знає, що слухали цього місяця й раніше.
+  // The history in Nota is still short – Spotify itself knows what was played this month
+  // and earlier.
   if (onSpotify() && seeds.favorites.length < 5) seeds = await sp("yt", { method: "mixSeeds", args: [] }, HOURS).catch(() => seeds);
   const few = onSpotify();
   const favorites = seeds.favorites;
@@ -226,8 +232,9 @@ async function mixShelf() {
   if (seeds.forgotten.length >= 5) {
     mixes.push({ title: t("Давно не слухав"), sub: t("Колись крутив часто, а тепер забув"), covers: seeds.forgotten.slice(0, 4), build: async () => shuffled(seeds.forgotten) });
   }
-  // Збираємо мікси у фоні одразу після рендеру головної – клік по картці стає миттєвим (радіо-кеш не дублює двигун).
-  // Квота Spotify невелика, тож там мікс збирається, лише коли його відкрили.
+  // Mixes are put together in the background right after the home page is rendered – clicking a card becomes
+  // instant (the radio cache does not repeat engine calls). The Spotify quota is small, so there a mix is put
+  // together only when opened.
   if (!few) setTimeout(() => {
     for (const mix of mixes) {
       if (!mix.pending) mix.pending = mix.build().catch(() => []);

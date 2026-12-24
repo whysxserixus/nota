@@ -20,7 +20,7 @@ function statRows(data) {
     rows.push(statRow("heart", compact.format(data.likes), plural(data.likes, "вподобання", "вподобання", "вподобань"), t("{n} вподобань", { n: exact.format(data.likes) })));
   }
   if (data.released) {
-    // Про старі альбоми Spotify знає лише рік, а «1979» розібралося б як 1 січня.
+    // For old albums Spotify knows only the year, and "1979" would be parsed as 1 January.
     const date = new Date(data.released.length === 10 ? `${data.released}T00:00:00` : NaN);
     const label = Number.isNaN(date.getTime()) ? data.released : date.toLocaleDateString(i18n.locale, { day: "numeric", month: "long", year: "numeric" });
     rows.push(statRow("calendar", label, t("– реліз")));
@@ -130,8 +130,9 @@ function translated(i, original) {
   return text && text.toLowerCase() !== original.trim().toLowerCase() ? text : "";
 }
 
-// Тексту нема – як на телефоні показуємо велику обкладинку (клас `no-lyrics`). Поки текст шукається,
-// режим не міняємо секунду: зазвичай текст встигає, і екран не блимає обкладинкою.
+// No lyrics – show a large cover as on the phone (class `no-lyrics`). While the lyrics are being
+// searched for, the mode does not change for a second: usually the lyrics make it, and the screen
+// does not flash the cover.
 let coverTimer = 0;
 function syncCoverMode() {
   const now = $("now");
@@ -200,7 +201,7 @@ function appendLyricsSource(box) {
   if (lyrics.source) box.append(h("div", { class: "ly-source", text: t("Джерело тексту: {source}", { source: lyrics.source }) }));
 }
 
-// Рядок загоряється трохи раніше за перше слово.
+// A line lights up a little before its first word.
 const LINE_LEAD = 0.12;
 function findLine(time) {
   let lo = 0;
@@ -218,8 +219,8 @@ function findLine(time) {
   return found;
 }
 
-// Активний рядок ширший (`font-stretch`). Ширина літер міняється одразу, а плавність дає масштаб:
-// анімована `font-stretch` верстала б текст наново щокадру.
+// The active line is wider (`font-stretch`). The letter width changes at once, and the smoothness
+// comes from scaling: an animated `font-stretch` would lay the text out anew on every frame.
 function stretchLines(models) {
   if (reducedMotion.matches) return () => {};
   const size = ({ node, words }) => [words.reduce((sum, word) => sum + word.node.offsetWidth, 0), node.offsetHeight];
@@ -227,7 +228,7 @@ function stretchLines(models) {
   return () => {
     const now = lines.map(([model]) => size(model));
     lines.forEach(([{ node }, width, height], i) => {
-      // Слова перейшли на інший рядок – масштаб тут не допоможе.
+      // The words moved to another line – scaling will not help here.
       if (now[i][1] !== height || now[i][0] === width) return;
       const root = getComputedStyle(node);
       node.animate([{ scale: `${width / now[i][0]} 1`, offset: 0 }], { duration: parseFloat(root.getPropertyValue("--t")), easing: root.getPropertyValue("--spring").trim() });
@@ -235,7 +236,8 @@ function stretchLines(models) {
   };
 }
 
-// Повертає, за скільки секунд на екрані знову щось зміниться: 0 – слово саме заливається.
+// Returns in how many seconds something will change on screen again: 0 – a word is being
+// filled right now.
 function paintLyrics(time) {
   const index = findLine(time);
   if (index !== activeLine) {
@@ -262,8 +264,9 @@ function paintLyrics(time) {
   }
   let wait = index + 1 < lineModels.length ? lineModels[index + 1].start - LINE_LEAD - time : Infinity;
   if (index < 0) return wait;
-  // Заливка слів – кожен крок циклу, але DOM пишемо лише там, де значення змінилось (фактично активне слово).
-  // Нова позиція з двигуна буває трохи позаду інтерполяції – такий крок назад не показуємо, щоб заливка не смикалась.
+  // Word filling is done on every step of the loop, but the DOM is written only where the value changed (in
+  // effect the active word). A new position from the engine is sometimes slightly behind the interpolation –
+  // such a step back is not shown, so that the filling does not jerk.
   if (time < wordsTime && wordsTime - time < 0.4) time = wordsTime;
   wordsTime = time;
   for (const item of lineModels[index].words) {
@@ -309,8 +312,9 @@ function closeNow() {
   syncQueueButton();
 }
 
-// Вікно, яке цілком закрили інші, Chromium вважає видимим (див. `window_covered`), тож поки щось грає, питаємо самі:
-// у закритому вікні хвиля, обкладинка й заливка слів стоять. На телефоні питати нема про що.
+// Chromium considers a window fully covered by others to be visible (see `window_covered`), so while
+// something plays we ask ourselves: in a covered window the wave, cover and word filling stand still. On the
+// phone there is nothing to ask about.
 const sight = { watched: false, covered: false, timer: 0 };
 const unseen = () => document.hidden || sight.covered;
 function watchCover() {
@@ -338,16 +342,18 @@ function syncSeen() {
   syncMotion();
   frame();
 }
-// Вікно, на яке навели мишу чи перейшли, вже видно – не чекаємо наступного опитування.
+// A window that was hovered or switched to is already visible – do not wait for the next
+// poll.
 for (const type of ["focus", "pointerover"]) window.addEventListener(type, () => sight.covered && checkCovered());
 
-// Жива обкладинка: рухається сам малюнок (`cover-*` в app.css), кадри робить композитор без JS.
-// Рух іде, лише поки його видно; без малюнка чи з вимкненою у Windows анімацією лишається звичайна обкладинка.
+// Animated cover: the picture itself moves (`cover-*` in app.css), the frames are made by the compositor
+// without JS. It moves only while visible; without a picture or with animation turned off in Windows the
+// ordinary cover remains.
 let coverMotion = false;
 function syncMotion() {
   const cover = $("now-cover");
   const stage = $("now-stage");
-  // Поки вантажиться обкладинка наступного треку, рух не скидаємо.
+  // While the cover of the next track loads, the motion is not reset.
   const drawn = cover.complete ? cover.naturalWidth > 0 : stage.classList.contains("alive");
   const alive = coverMotion && !reducedMotion.matches && !cover.hidden && drawn;
   stage.classList.toggle("alive", alive);
@@ -391,8 +397,8 @@ document.addEventListener("mousemove", () => {
   idleTimer = setTimeout(() => document.body.classList.add("idle"), 2500);
 });
 
-// Офсети тексту (с) per-videoId живуть у застосунку (їх бачить Rust → Discord, і вони синхронізуються
-// на телефон). Тут тримаємо кеш, бо lyricOffset() кличе синхронний rAF-цикл frame().
+// Lyrics offsets (s) per videoId live in the app (Rust sees them → Discord, and they sync to the
+// phone). A cache is kept here, because lyricOffset() is called by the synchronous rAF loop frame().
 const offsetCache = {};
 const offsetLoaded = new Set();
 function lyricOffset() {
@@ -408,7 +414,7 @@ async function loadOffset(id) {
     offsetLoaded.delete(id);
     return;
   }
-  // Не затираємо значення, яке користувач щойно змінив, поки летів запит.
+  // Do not overwrite a value the user has just changed while the request was in flight.
   if (!(id in offsetCache)) offsetCache[id] = Number.isFinite(value) ? value : 0;
   if (currentId() === id) {
     activeLine = -2;
@@ -444,8 +450,8 @@ function syncQueueButton() {
   $("pb-queue").setAttribute("aria-pressed", String(shown));
 }
 
-// DOM чіпаємо лише тоді, коли значення справді змінилось: смуга – через --ratio (лише transform у CSS),
-// час – раз на секунду.
+// The DOM is touched only when a value really changed: the bar through --ratio (only a transform in
+// CSS), the time once a second.
 const shown = { ratio: "", now: "", total: "" };
 function playedRatio() {
   if (scrubRatio != null) return scrubRatio;
@@ -466,9 +472,10 @@ function frame() {
   loopFrame ||= requestAnimationFrame(stepLyrics);
 }
 
-// Цикл тексту крутиться, лише коли текст видно, трек грає і є що заливати: між словами й у програшах він спить.
-// Пауза між кроками тримає близько 60 кроків за секунду: на моніторі 180 Гц кожен кадр коштував цілого ядра.
-// 12 мс менші за кадр 60 Гц, тож там крок припадає на кожен кадр.
+// The lyrics loop runs only when the lyrics are visible, the track plays and there is something to fill:
+// between words and in instrumental breaks it sleeps. The pause between steps keeps about 60 steps per
+// second: on a 180 Hz monitor every frame cost a whole core. 12 ms is less than a 60 Hz frame, so there a
+// step falls on every frame.
 const STEP_PAUSE = 12;
 let loopTimer = 0;
 let loopFrame = 0;

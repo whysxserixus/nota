@@ -19,7 +19,7 @@
   };
   const number = (value) => (Number.isFinite(value) && value > 0 ? value : 0);
   const isAd = (p) => p.classList.contains("ad-showing") || p.classList.contains("ad-interrupting");
-  // Під час реклами getPlayerState стоїть на −1 чи 1 і на паузу не зважає, тож питаємо саме відео.
+  // During an ad getPlayerState stays at -1 or 1 and ignores a pause, so ask the video itself.
   const stateOf = (p) => {
     const video = isAd(p) ? document.querySelector("video") : null;
     return video ? (video.paused ? 2 : 1) : p.getPlayerState();
@@ -67,7 +67,7 @@
 
   const site = { store: null, tidying: false };
 
-  /** Копію, завантажену самим YouTube Music, вмикає `engine_offline.js` (є лише в телефонній Nota). */
+  /** A copy downloaded by YouTube Music itself is started by `engine_offline.js` (only in the phone Nota). */
   const begin = (p, start = 0) => {
     if (want.local && window.__notaOffline) window.__notaOffline.play(want.id, start);
     else p.loadVideoById(want.id, start);
@@ -203,8 +203,9 @@
       if (done) done();
     }, 16);
   };
-  // Таймер сну: довге стишення, потім пауза. Стан лишається «грає», бо звук ще чути; пауза, відтворення
-  // чи нове стишення просто займають той самий `ramp`. 0 – передумали: гучність повертається.
+  // Sleep timer: a long fade, then a pause. The state stays "playing" because the sound can still be
+  // heard; a pause, playback or a new fade simply take over the same `ramp`. 0 – changed their mind:
+  // the volume returns.
   let dozing = false;
   const doze = (p, ms) => {
     if (!ms) {
@@ -241,7 +242,8 @@
   };
 
   let crossfade = 0;
-  // Таймер сну «в кінці треку»: стільки секунд наприкінці звук стихає.
+  // Sleep timer "at the end of the track": the sound fades for this many seconds at the
+  // end.
   let sleepTail = 0;
   const edgeFade = () => {
     const tail = Math.max(crossfade, sleepTail);
@@ -338,8 +340,9 @@
         return;
       }
 
-      // Свіже завантаження: GeckoView ще мить віддає id попереднього треку. Не чіпаємо його
-      // перші ~1.2 с, щоб застарілий id не спричинив зайвий reload і паузу вже коректного треку.
+      // Fresh load: GeckoView returns the id of the previous track for a moment longer. Leave it
+      // alone for the first ~1.2 s, so that a stale id does not cause a needless reload and a
+      // pause of the already correct track.
       if (Date.now() - want.loadedAt < 1200) return;
 
       mute(p);
@@ -352,7 +355,8 @@
     } catch (_) {}
   };
 
-  // Через еквалайзер та інші ефекти звук чути трохи пізніше, ніж каже плеєр: без поправки слова пісні випереджали б його.
+  // Through the equaliser and other effects the sound is heard slightly later than the player says: without a
+  // correction the words of the song would run ahead of it.
   const lag = () => (audio.source && audio.ctx.outputLatency) || 0;
   const read = () => {
     const p = player();
@@ -385,8 +389,9 @@
         return { ...base, videoId: want.id, status: "ended", position: want.lastDuration, duration: want.lastDuration };
       }
       const stuck = want.id && code === -1 && !base.ad && Math.abs(base.position - want.from) < 0.5 && Date.now() - want.waitFrom > 12000;
-      // Трек завантажено, але сторінка так і не впізнала його й нічого не почала грати (не грає,
-      // не буферизує, без тривалості) – це помилка завантаження, а не пауза користувача.
+      // The track was loaded, but the page never recognised it and started nothing (not
+      // playing, not buffering, no duration) – that is a loading error, not a pause by the
+      // user.
       const stalled = want.id && !base.ad && !isWanted(now.id) && !want.lastDuration && code !== 1 && code !== 3 && Date.now() - want.loadedAt > 12000;
       if (stuck || stalled) {
         base.status = "error";
@@ -423,7 +428,8 @@
   const load = (p, id, title, length, start = 0, paused = false, local = false) => {
     const now = Date.now();
     Object.assign(want, { id, title, length, local, alias: "", loadedAt: now, waitFrom: now, reloads: 0, ended: false, from: start, lastPosition: start, lastDuration: 0 });
-    // Пауза ще стихає (250 мс), а вже вмикають інший трек: її кінець не має зупинити новий.
+    // The pause is still fading (250 ms) while another track is being started: its end must
+    // not stop the new one.
     clearInterval(fadeTimer);
     fadeTimer = 0;
     fadingOut = false;
@@ -434,7 +440,8 @@
     else begin(p, start);
   };
 
-  // `gains` – підсилення смуг у дБ або null, коли еквалайзер вимкнено; пресети знає той, хто шле команду.
+  // `gains` – band gains in dB, or null when the equaliser is off; the sender of the command knows the
+  // presets.
   const audio = { ctx: null, source: null, comp: null, makeup: null, video: null, compressor: false, gains: null, bands: null, pre: null, normalize: false, norm: null, effect: "none", fx: null, analyser: null };
   const BAND_HZ = [60, 170, 500, 1500, 5000, 12000];
   const EFFECTS = {
@@ -476,13 +483,15 @@
       return { input, output };
     },
   };
-  // Підсилення смуг; попередній рівень знижуємо на найбільший підйом, щоб звук не хрипів.
+  // Band gains; the level before them is lowered by the greatest boost so that the sound
+  // does not clip.
   const tuneEq = () => {
     const now = audio.ctx.currentTime;
     audio.bands.forEach((band, i) => band.gain.setTargetAtTime(audio.gains[i], now, 0.02));
     audio.pre.gain.setTargetAtTime(Math.pow(10, -Math.max(0, ...audio.gains) / 20), now, 0.02);
   };
-  // Нормалізація: YouTube дає гучність треку в `loudnessDb` – компенсуємо, щоб усі треки звучали на одному рівні.
+  // Normalisation: YouTube gives the track loudness in `loudnessDb` – compensate for it so that all tracks
+  // sound at the same level.
   const updateNorm = () => {
     if (!audio.norm) return;
     let db = 0;
@@ -527,7 +536,7 @@
     tail.connect(audio.analyser);
     tail.connect(audio.ctx.destination);
   };
-  // Другий `createMediaElementSource` для того самого елемента кидає помилку, тож джерела пам'ятаємо.
+  // A second `createMediaElementSource` for the same element throws, so the sources are remembered.
   const sources = new WeakMap();
   const sourceOf = (ctx, video) => {
     let source = sources.get(video);
@@ -570,7 +579,7 @@
     }
     route();
   };
-  // Налаштування могли прийти раніше за елемент відео, або сторінка створила новий.
+  // The settings may have arrived before the video element, or the page created a new one.
   const keepGraph = () => {
     const wanted = audio.source || audio.gains || audio.fx || audio.compressor || audio.normalize;
     if (wanted && audio.video !== document.querySelector("video")) soundGraph();
@@ -602,7 +611,8 @@
   const SPECTRUM_BARS = 48;
   let spectrumTimer = 0;
   let spectrumUntil = 0;
-  // Інтерфейс повторює запит, поки показує спектр; без нового запиту потік сам стихає.
+  // The interface repeats the request while it shows the spectrum; without a new request
+  // the stream stops by itself.
   const watchSpectrum = () => {
     spectrumUntil = Date.now() + 5000;
     if (spectrumTimer) return;

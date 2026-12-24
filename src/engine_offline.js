@@ -1,5 +1,6 @@
-// Завантаження самого YouTube Music (потрібна передплата). Право на копію, її шифрування, строк дії й програвання –
-// справа сайту: тут лише натискаємо його «Завантажити», читаємо стан і вмикаємо копію тим самим переходом, що й він.
+// Downloading by YouTube Music itself (needs a subscription). The right to a copy, its encryption, expiry and
+// playback are the site's business: here we only press its "Download", read the state and start the copy with
+// the same navigation the site uses.
 (() => {
   "use strict";
   if (window.top !== window || !window.__nota || window.__notaOffline) return;
@@ -9,7 +10,7 @@
     const store = window.__nota.store();
     return (store && store.getState().entities) || null;
   };
-  // Ключ запису – protobuf у base64: 0x12, довжина, id, далі вид запису.
+  // The record key is protobuf in base64: 0x12, length, id, then the kind of the record.
   const idOf = (key) => {
     try {
       const raw = atob(decodeURIComponent(key));
@@ -19,7 +20,7 @@
     }
   };
 
-  // Кнопка меню сайту вміє виконати будь-яку його команду.
+  // The site's menu button can carry out any of its commands.
   const resolve = (command) => {
     const app = document.querySelector("ytmusic-app");
     if (!app) return;
@@ -48,13 +49,15 @@
 
   const network = () => window.yt && window.yt.networkStatusManager && window.yt.networkStatusManager.instance;
 
-  // Без мережі сайт бере копію, а з мережею – потік: `copy` каже, звідки грає зараз.
+  // Offline the site takes the copy, online the stream: `copy` tells where it plays from
+  // now.
   let opening = { id: "", until: 0, copy: false, start: 0, since: 0, at: 0, pushes: 0 };
-  /** Без мережі прямий loadVideoById зависає: копію знає лише перехід самого сайту. */
+  /** Offline a direct loadVideoById hangs: only the site's own navigation knows about the copy. */
   const play = (id, start) => {
     const app = document.querySelector("ytmusic-app");
     if (!app) return;
-    // Що мережі нема, сайт дізнається із запізненням і встиг би взяти потік замість копії.
+    // The site learns with a delay that the network is gone and might still take the stream
+    // instead of the copy.
     const net = network();
     if (net && !navigator.onLine && net.isNetworkAvailable()) net.networkStatusHint(false);
     opening = { id, until: Date.now() + 8000, copy: net ? !net.isNetworkAvailable() : !navigator.onLine, start, since: Date.now(), at: Date.now(), pushes: 6 };
@@ -69,16 +72,17 @@
     };
     app.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, composed: true, detail: { endpoint } }));
   };
-  /** Сайт іще відкриває копію: чужий id у плеєрі – це попередній трек. */
+  /** The site is still opening the copy: a foreign id in the player is the previous track. */
   const busy = (now) => {
     if (now === opening.id) opening.until = 0;
     return Date.now() < opening.until;
   };
 
-  /** Мережа є лише на вигляд: сайтові про це сказали ми. */
+  /** The network only seems to be there: we were the ones who told the site so. */
   let dead = false;
   let stalledAt = 0;
-  /** Мережа зникла посеред завантаженої пісні: щойно запас потоку вичерпано, далі з того ж місця грає копія. */
+  /** The network went away in the middle of a downloaded song: once the stream buffer runs out, the copy
+      plays on from the same place. */
   const rescue = () => {
     const id = window.__nota.copy();
     const player = document.getElementById("movie_player");
@@ -108,7 +112,8 @@
     play(id, at);
   };
 
-  /** На завантаженому роботою телефоні сайт інколи відкриває пісню й не вмикає її: стоїть готова, а Nota чекає. */
+  /** On a phone busy with work the site sometimes opens a song and does not start it: it stands ready while
+      Nota waits. */
   const push = () => {
     const player = document.getElementById("movie_player");
     const media = document.querySelector("video");
@@ -120,11 +125,11 @@
       opening.at = Date.now();
       player.playVideo();
     } else if (!opening.copy && !navigator.onLine && state !== 1 && Date.now() - opening.since > 3000) {
-      // Мережа зникла, поки пісня відкривалась потоком: починаємо з копії.
+      // The network went away while the song was opening as a stream: start from the copy.
       play(opening.id, opening.start);
     }
   };
-  /** Поставили на паузу, поки пісня відкривалась: сама вона вже не вмикається. */
+  /** Paused while the song was opening: it will not start by itself any more. */
   const calm = () => {
     opening.pushes = 0;
   };
@@ -165,7 +170,8 @@
     return items;
   };
 
-  /** Скільки копій у сховищі сайту: у свій стан він читає їх лише за кілька секунд після запуску. */
+  /** How many copies are in the site's storage: it reads them into its state only a few seconds
+      after launch. */
   const stored = async () => {
     const base = (await indexedDB.databases()).find((d) => d.name.startsWith("PersistentEntityStoreDb"));
     if (!base) return 0;
@@ -186,7 +192,8 @@
   const report = async () => {
     const all = entities();
     if (!all || asking || (all === seen && !first)) return;
-    // Порожній стан одразу після запуску ще не означає, що завантажених пісень нема.
+    // An empty state right after launch does not yet mean that there are no downloaded
+    // songs.
     if (first && !Object.keys(all.transfer || {}).length) {
       asking = true;
       const left = await stored().catch(() => 1);
@@ -223,7 +230,8 @@
     else if (action === "storage") storage();
   };
 
-  // Після повернення мережі сайт перевіряє її один раз і, якщо поспішив, лишається «без інтернету»: завантаження стоять.
+  // When the network returns, the site checks it once and, if it was too early, stays "offline": downloads
+  // are stalled.
   const wake = () => {
     const net = network();
     if (net && navigator.onLine && !dead && !net.isNetworkAvailable()) net.sendNetworkCheckRequest();

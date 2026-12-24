@@ -98,7 +98,8 @@ class PlayerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             Intent.ACTION_MEDIA_BUTTON -> {
-                // Процесу могло не бути: черга й двигун піднімаються тут, без екрана.
+                // The process might not have existed: the queue and the engine are brought
+                // up here, without a screen.
                 if (Backends.active == null) Backends.obtain("local") { LocalBackend(applicationContext) }
                 androidx.media.session.MediaButtonReceiver.handleIntent(session, intent)
             }
@@ -130,7 +131,8 @@ class PlayerService : Service() {
     private fun update() {
         val track = Player.current
         val state = Player.playerState()
-        // Поки трек вантажиться, кнопка – «пауза»: автомобіль і навушники бачать, що музику вже ввімкнено.
+        // While a track loads the button is "pause": the car and the headphones see that the music
+        // is already on.
         val playing = Player.wanted
         val position = (state.optDouble("position", 0.0) * 1000).toLong()
         val duration = (state.optDouble("duration", 0.0) * 1000).toLong()

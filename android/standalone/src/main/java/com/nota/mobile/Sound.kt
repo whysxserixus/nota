@@ -8,7 +8,7 @@ object Sound {
     val PRESETS get() = listOf("off" to tr("Вимкнено"), "bass" to tr("Більше басів"), "vocal" to tr("Голос"))
     val CROSSFADE get() = listOf(0 to tr("Вимкнено")) + listOf(2, 3, 5, 8).map { it to tr("{n} с", "n" to it) }
 
-    /** Підсилення 6 смуг у дБ, як у `src/sound.rs`. */
+    /** Gains of the 6 bands in dB, as in `src/sound.rs`. */
     private val GAINS = mapOf(
         "bass" to listOf(6.0, 4.5, 0.0, 0.0, 0.0, 0.0),
         "vocal" to listOf(-3.0, -1.5, 1.0, 3.5, 3.0, 1.0),

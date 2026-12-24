@@ -45,7 +45,8 @@ impl Saved {
     }
 }
 
-/// Позиція поточного треку: пишеться часто й окремо від черги (`position.json` поруч із `session.json`).
+/// Position of the current track: written often and separately from the queue (`position.json` next to
+/// `session.json`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Spot {
@@ -54,7 +55,8 @@ pub struct Spot {
     pub listen: Option<Listen>,
 }
 
-/// Файл черги сервісу. YouTube Music лишається в `session.json`, як у старих версіях Nota.
+/// Queue file of the service. YouTube Music stays in `session.json`, as in older Nota
+/// versions.
 pub fn path(youtube: &Path, service: Source) -> PathBuf {
     match service {
         Source::Spotify => youtube.with_file_name("session-spotify.json"),
@@ -68,7 +70,7 @@ pub fn spot_path(path: &Path) -> PathBuf {
     path.with_file_name(name.replacen("session", "position", 1))
 }
 
-/// Стирає чергу й позицію (вихід з акаунта).
+/// Erases the queue and position (signing out of the account).
 pub fn forget(path: &Path) {
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(spot_path(path));
@@ -153,7 +155,7 @@ mod tests {
         let dir = temp("old");
         let path = dir.join("session.json");
         fs::create_dir_all(&dir).unwrap();
-        // Так писала Nota 0.5.7: без `source`.
+        // Nota 0.5.7 wrote it this way: without `source`.
         let old = r#"{"queue":[
             {"videoId":"dQw4w9WgXcQ","title":"A","artist":"X","artists":[{"name":"X","id":"UC1"}],"album":null,"duration":213.0,"cover":"https://i.ytimg.com/a.jpg","explicit":false},
             {"videoId":"aaaaaaaaaaa","title":"B","artist":"Y","artists":[],"album":{"name":"Z","id":"MPRE"},"duration":100.0,"cover":"","explicit":true}

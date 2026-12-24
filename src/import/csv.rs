@@ -1,5 +1,5 @@
-//! CSV зі списком треків: Exportify (exportify.app, exportify.net), TuneMyMusic, Soundiiz або власна таблиця.
-//! Колонки шукаємо за назвою, роздільник – за рядком заголовка.
+//! CSV with a list of tracks: Exportify (exportify.app, exportify.net), TuneMyMusic, Soundiiz or the user's
+//! own table. Columns are found by name, the separator by the header row.
 
 use super::Song;
 use crate::spotify;
@@ -18,7 +18,8 @@ const ALBUM: &[&str] = &["album name", "album title", "album", "альбом"];
 const DURATION: &[&str] = &["track duration ms", "duration ms", "duration", "track duration", "length", "time", "тривалість", "длительность"];
 const LINK: &[&str] = &["track uri", "spotify uri", "spotify track uri", "uri", "spotify id", "track id", "url", "track url"];
 
-/// UTF-8 (з BOM чи без) або UTF-16 з BOM – так зберігає Excel «Текст Юнікод».
+/// UTF-8 (with or without a BOM) or UTF-16 with a BOM – that is how Excel saves "Unicode
+/// Text".
 fn decode(bytes: &[u8]) -> Option<String> {
     let wide = |raw: &[u8], unit: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = raw.chunks_exact(2).map(|pair| unit([pair[0], pair[1]])).collect();
@@ -32,8 +33,9 @@ fn decode(bytes: &[u8]) -> Option<String> {
     }
 }
 
-/// Рядки за RFC 4180: лапки ховають роздільник і перенос, подвійні лапки – це одна. Лапка посеред поля без лапок –
-/// звичайний символ (`7" version`). Другим повертає, чи всі лапки закрито.
+/// Rows by RFC 4180: quotes hide the separator and line break, a doubled quote is one quote. A quote in the
+/// middle of an unquoted field is an ordinary character (`7" version`). The second value tells whether all
+/// quotes are closed.
 fn split(text: &str, delimiter: char) -> (Vec<Vec<String>>, bool) {
     let mut rows = Vec::new();
     let mut row = Vec::new();
@@ -79,7 +81,7 @@ fn split(text: &str, delimiter: char) -> (Vec<Vec<String>>, bool) {
     (rows, !quoted)
 }
 
-/// Незакрита лапка проковтнула б решту файлу: тоді читаємо кожен рядок окремо.
+/// An unclosed quote would swallow the rest of the file: then each line is read separately.
 fn records(text: &str, delimiter: char) -> Vec<Vec<String>> {
     match split(text, delimiter) {
         (rows, true) => rows,
@@ -95,14 +97,14 @@ struct Columns {
     title: usize,
     artist: usize,
     album: Option<usize>,
-    /// Колонка й чи сказано в назві, що це мілісекунди.
+    /// The column and whether its name says it holds milliseconds.
     duration: Option<(usize, bool)>,
     link: Option<usize>,
 }
 
 fn columns(header: &[String]) -> Option<Columns> {
     let names: Vec<String> = header.iter().map(|name| plain(name)).collect();
-    // Порядок назв у списку важливий: «Track Name» точніше за «Name».
+    // The order of names in the list matters: "Track Name" is more precise than "Name".
     let find = |wanted: &[&str]| wanted.iter().find_map(|name| names.iter().position(|have| have == name));
     Some(Columns {
         title: find(TITLE)?,
@@ -113,19 +115,21 @@ fn columns(header: &[String]) -> Option<Columns> {
     })
 }
 
-/// Секунди з `215000` (мс), `215`, `3:35` чи `1:02:03`; незрозуміле – 0 (невідомо).
+/// Seconds from `215000` (ms), `215`, `3:35` or `1:02:03`; anything unclear – 0 (unknown).
 fn seconds(raw: &str, millis: bool) -> f64 {
     let raw = raw.trim();
     if raw.contains(':') {
         return raw.split(':').try_fold(0.0, |sum, part| part.trim().parse::<f64>().ok().map(|n| sum * 60.0 + n)).unwrap_or(0.0);
     }
     let Ok(number) = raw.replace(',', ".").parse::<f64>() else { return 0.0 };
-    // Треку на дві години майже не буває, а от 7200+ у колонці без одиниць – це мілісекунди.
+    // A two-hour track hardly ever exists, but 7200+ in a column without units means
+    // milliseconds.
     let value = if millis || number > 7200.0 { number / 1000.0 } else { number };
     if value.is_finite() && value > 0.0 { value } else { 0.0 }
 }
 
-/// «A;B» (exportify.net), «A, B» або «A\, Inc, B» (exportify.app ховає кому в імені за скісною рискою).
+/// "A;B" (exportify.net), "A, B" or "A\, Inc, B" (exportify.app escapes a comma in a name with a
+/// backslash).
 fn artists(raw: &str) -> Vec<String> {
     let separator = if raw.contains(';') { ';' } else { ',' };
     let mut out = vec![String::new()];
@@ -140,16 +144,16 @@ fn artists(raw: &str) -> Vec<String> {
     out.into_iter().map(|name| name.trim().to_string()).filter(|name| !name.is_empty()).collect()
 }
 
-/// `spotify:track:<id>`, посилання open.spotify.com або голий id.
+/// `spotify:track:<id>`, an open.spotify.com link or a bare id.
 fn track_id(raw: &str) -> String {
     let id = raw.trim().split(['?', '#']).next().unwrap_or_default().rsplit([':', '/']).next().unwrap_or_default();
     if spotify::valid_id(id) { id.to_string() } else { String::new() }
 }
 
-/// Пісні й кількість рядків, які довелося пропустити.
+/// Songs and the number of rows that had to be skipped.
 pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Song>, usize), Flaw> {
     let text = decode(bytes).ok_or(Flaw::Encoding)?;
-    // Excel інколи ставить перед заголовком підказку `sep=;`.
+    // Excel sometimes puts a `sep=;` hint before the header.
     let text = match text.split_once('\n') {
         Some((first, rest)) if first.trim().trim_matches('"').to_lowercase().starts_with("sep=") => rest.to_string(),
         _ => text,

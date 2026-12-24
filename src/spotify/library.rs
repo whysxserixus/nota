@@ -1,12 +1,12 @@
-//! Зміни в бібліотеці Spotify: вподобання, збережені альбоми й плейлисти, власні плейлисти. Потрібен вхід із
-//! дозволом на зміни (`auth::can_edit`); без нього кожна дія відповідає `Fault::Edit`.
+//! Changes in the Spotify library: likes, saved albums and playlists, own playlists. Needs a sign-in with
+//! permission to make changes (`auth::can_edit`); without it every action answers `Fault::Edit`.
 
 use super::api::{request, text, valid_id};
 use super::{Fault, Spotify};
 use crate::*;
 use reqwest::Method;
 
-/// Стільки треків Spotify приймає за один запит.
+/// This many tracks Spotify accepts per request.
 const BATCH: usize = 100;
 const KNOWN_LIMIT: usize = 2000;
 
@@ -29,7 +29,8 @@ fn editable(app: &AppHandle) -> Result<(), Fault> {
     if app.state::<Spotify>().can_edit() { Ok(()) } else { Err(Fault::Edit) }
 }
 
-/// Чи є трек, альбом або плейлист у бібліотеці. Відповідь пам'ятаємо: трек вмикають не раз, а квота невелика.
+/// Whether a track, album or playlist is in the library. The answer is remembered: a track is played more
+/// than once, and the quota is small.
 pub(super) async fn saved(app: &AppHandle, kind: &str, id: &str) -> Result<bool, Fault> {
     let uri = uri(kind, id)?;
     let spotify = app.state::<Spotify>();
@@ -59,7 +60,7 @@ pub(super) async fn save(app: &AppHandle, kind: &str, id: &str, on: bool) -> Res
     Ok(())
 }
 
-/// «Не подобається» у Spotify нема, тож список веде сама Nota: `spotify_dislikes.json` на цьому ПК.
+/// Spotify has no "Dislike", so Nota keeps the list itself: `spotify_dislikes.json` on this PC.
 pub(crate) struct Dislikes {
     path: Option<std::path::PathBuf>,
     ids: Mutex<std::collections::BTreeSet<String>>,
@@ -93,7 +94,8 @@ pub(super) async fn rating(app: &AppHandle, id: &str) -> Result<&'static str, Fa
     Ok(if saved(app, "track", id).await? { "LIKE" } else { "INDIFFERENT" })
 }
 
-/// Вподобання – це «Улюблені треки» Spotify, дизлайк – список Nota. Дизлайк прибирає трек з улюблених, якщо можна.
+/// A like is Spotify's "Liked songs", a dislike is Nota's list. A dislike removes the track from the liked
+/// ones, if possible.
 pub(super) async fn rate(app: &AppHandle, id: &str, status: &str) -> Result<(), Fault> {
     let on = status == "LIKE";
     if on || saved(app, "track", id).await.unwrap_or(false) {
@@ -106,8 +108,8 @@ pub(super) async fn rate(app: &AppHandle, id: &str, status: &str) -> Result<(), 
     Ok(())
 }
 
-/// Дописує треки в плейлист; з порожнім `playlist` спершу створює приватний з назвою `title`. Якщо обірвалось
-/// посередині, `count` каже, скільки треків справді записано.
+/// Appends tracks to a playlist; with an empty `playlist` it first creates a private one named `title`. If
+/// interrupted midway, `count` says how many tracks were really written.
 pub(super) async fn add(app: &AppHandle, playlist: &str, title: String, ids: &[String]) -> Result<Written, Fault> {
     editable(app)?;
     let uris = ids.iter().map(|id| uri("track", id)).collect::<Result<Vec<_>, _>>()?;
@@ -134,7 +136,7 @@ pub(super) async fn add(app: &AppHandle, playlist: &str, title: String, ids: &[S
     Ok(Written { id, title, count })
 }
 
-/// Подробиці треку, яких нема в списках.
+/// Track details that lists do not have.
 pub(super) async fn song(app: &AppHandle, id: &str) -> Result<Value, Fault> {
     if !valid_id(id) {
         return Err(Fault::NotFound);
@@ -142,7 +144,7 @@ pub(super) async fn song(app: &AppHandle, id: &str) -> Result<Value, Fault> {
     let mut found = details(&request(app, Method::GET, &format!("/tracks/{id}"), &[], None).await?);
     let (handle, id) = (app.clone(), id.to_string());
     let plays = move || handle.state::<Shared>().history.read(|plays| plays.iter().filter(|play| play.track.video_id == id).count());
-    // Скільки слухали інші, Spotify більше не каже: показуємо власні прослуховування.
+    // Spotify no longer says how many others listened: show the user's own plays.
     found["own"] = tauri::async_runtime::spawn_blocking(plays).await.unwrap_or(0).into();
     Ok(found)
 }

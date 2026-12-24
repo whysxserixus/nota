@@ -1,5 +1,5 @@
-//! Методи `engine_api.js` мовою Spotify: ті самі назви й той самий вигляд відповідей, тож головна, мікси, радіо,
-//! вечірка й пульт працюють одним кодом у будь-якому сервісі. Кличе `engine_call`.
+//! The methods of `engine_api.js` in Spotify's terms: the same names and the same shape of answers, so the
+//! home page, mixes, radio, party and remote work with one code in any service. Called by `engine_call`.
 
 use super::browse::{self, search_types};
 use super::{library, radio, Fault, Spotify};
@@ -10,7 +10,8 @@ const RELEASES_PER_ARTIST: u32 = 5;
 const RELEASE_ARTISTS: usize = 8;
 const RELEASES: usize = 20;
 
-/// Настрої шукаємо серед плейлистів, жанри – фільтром `genre:` серед треків і артистів.
+/// Moods are searched for among playlists, genres with the `genre:` filter among tracks and
+/// artists.
 const MOODS: [(&str, &str, &str); 9] = [
     ("Енергія", "workout", "#c2185b"), ("Релакс", "chill", "#00796b"), ("Фокус", "focus", "#3949ab"), ("Вечірка", "party", "#8e24aa"), ("Сон", "sleep", "#455a64"),
     ("Романтика", "romance", "#d81b60"), ("Сумне", "sad", "#546e7a"), ("Гарний настрій", "feel good", "#ef6c00"), ("У дорогу", "road trip", "#2e7d32"),
@@ -91,7 +92,7 @@ async fn answer(app: &AppHandle, method: &str, args: &[Value]) -> Result<Value, 
     }
 }
 
-/// Інтерфейс відрізняє треки від карток за полем `type`.
+/// The interface tells tracks from cards by the `type` field.
 fn typed(tracks: Vec<Track>) -> Vec<Value> {
     tracks
         .into_iter()
@@ -118,7 +119,8 @@ async fn mood(app: &AppHandle, params: &str) -> Result<Value, Fault> {
     }
 }
 
-/// Свіже від кількох артистів: по запиту на кожного, тож інтерфейс тримає відповідь кілька годин.
+/// New releases from several artists: one request for each, so the interface keeps the answer for
+/// several hours.
 async fn releases_of(app: &AppHandle, ids: &[String]) -> Result<Value, Fault> {
     let mut fresh = Vec::new();
     for id in ids.iter().take(RELEASE_ARTISTS) {
@@ -129,7 +131,7 @@ async fn releases_of(app: &AppHandle, ids: &[String]) -> Result<Value, Fault> {
             Err(_) => break,
         }
     }
-    // Дати релізів – «РРРР-ММ-ДД», тож порівнюються як текст.
+    // Release dates are "YYYY-MM-DD", so they compare as text.
     let since = logs::stamp(stats::now_unix() - 365 * 86_400);
     fresh.retain(|(date, _)| date.as_str() > &since[..10]);
     fresh.sort_by(|a, b| b.0.cmp(&a.0));

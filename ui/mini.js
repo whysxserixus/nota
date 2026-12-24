@@ -62,7 +62,7 @@ function applyPlayer(next) {
   next = player;
   receivedAt = performance.now();
 
-  // Стан приходить щосекунди: у DOM пишемо лише змінене.
+  // The state arrives every second: only what changed is written to the DOM.
   const title = next.hasTrack ? next.title : t("Нічого не грає");
   if (el.title.textContent !== title) el.title.textContent = title;
   if (el.like.hidden !== !next.canRate) el.like.hidden = !next.canRate;
@@ -153,7 +153,8 @@ function findActive(time) {
   return found;
 }
 
-// DOM оновлюємо лише при зміні значень; смуга рухається через --ratio (у CSS це лише transform).
+// The DOM is updated only when values change; the bar moves through --ratio (only a transform in
+// CSS).
 const shown = { ratio: "", now: "", total: "", percent: "" };
 function frame() {
   const time = position();
@@ -241,7 +242,8 @@ document.addEventListener("keydown", (event) => {
 document.addEventListener("contextmenu", (event) => event.preventDefault());
 
 let volumeHeld = false;
-// Відсоток поруч і підказка; DOM чіпаємо лише при зміні значення чи мови.
+// The percentage alongside and the tooltip; the DOM is touched only when the value or
+// language changes.
 function showVolume(value) {
   if (el.volume.value !== String(value)) el.volume.value = String(value);
   const label = t("Гучність: {value}\u00a0%", { value });

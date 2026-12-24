@@ -1,7 +1,7 @@
 "use strict";
 
-// Схована сторінка плеєра Spotify: офіційний Web Playback SDK. Звітує Nota, що звучить, і виконує її команди;
-// чергу тут не ведемо – SDK щоразу отримує один трек (`spotify/sdk.rs`).
+// Hidden page of the Spotify player: the official Web Playback SDK. Reports to Nota what is playing and
+// carries out its commands; no queue is kept here – the SDK gets one track at a time (`spotify/sdk.rs`).
 (() => {
   const { invoke } = window.__TAURI__.core;
   const send = (kind, data = null) => invoke("spotify_event", { kind, data }).catch(() => {});
@@ -13,21 +13,24 @@
   let rejected = null;
   let timer = 0;
 
-  // Гучність: власна (`gain`), стишення в кінці треку з наростанням наступного (`fade.over` секунд) і таймер сну.
-  // Два треки SDK разом не грає, тож це не кросфейд: між ними тиша.
+  // Volume: its own (`gain`), the fade at the end of a track with the next one fading in (`fade.over`
+  // seconds) and the sleep timer. The SDK does not play two tracks together, so this is not a crossfade:
+  // there is silence between them.
   const STEP = 200;
   const fade = { gain: 1, over: 0, rise: 1, doze: null, sent: 1, at: 0, state: null, timer: 0 };
   const clamp = (value) => Math.min(1, Math.max(0, value));
   function level() {
     const now = performance.now();
-    // Між треками лічильник стоїть: за час завантаження гучність не має встигнути вирости.
+    // Between tracks the counter stands still: the volume must not manage to grow during
+    // loading.
     const passed = Math.min(2 * STEP, now - fade.at);
     fade.at = now;
     const { state } = fade;
     let volume = 1;
     if (state && fade.over && state.duration > fade.over * 3000) {
       const left = (state.duration - state.position - (state.paused ? 0 : now - state.seen)) / 1000;
-      // Трек, що стих, починає наступний з тиші: `rise` лишається там, де його спинив кінець.
+      // A track that faded out starts the next one from silence: `rise` stays where the end
+      // stopped it.
       fade.rise = Math.min(clamp(left / fade.over), fade.rise + passed / (fade.over * 1000));
       volume = fade.rise;
     } else {
@@ -45,7 +48,7 @@
   }
   function hear(state) {
     fade.state = state && { paused: state.paused, position: state.position, duration: state.duration, seen: performance.now() };
-    // Таймер сну поставив паузу: наступне «грати» звучить на повну.
+    // The sleep timer paused: the next "play" sounds at full volume.
     if (fade.doze && (!state || state.paused)) fade.doze = null;
     applyVolume();
   }
@@ -63,7 +66,8 @@
       duration: state.duration || 0,
     };
   };
-  // Події приходять лише на зміни, а позиція потрібна щосекунди, поки грає.
+  // Events arrive only on changes, while the position is needed every second during
+  // playback.
   const report = (state) => {
     clearTimeout(timer);
     hear(state);
@@ -97,7 +101,8 @@
       fade.doze = ms ? { from: performance.now(), ms } : null;
       applyVolume();
     },
-    // Глушить саме цей трек: якщо вже грає інший, команда запізнилась.
+    // Silences this very track: if another one is already playing, the command came too
+    // late.
     hush: async (id) => {
       const state = await player.getCurrentState();
       if (state && !state.paused && brief(state).id === id) await player.pause();
@@ -151,7 +156,8 @@
     player.addListener("account_error", ({ message }) => fail("account", message));
     player.addListener("playback_error", ({ message }) => fail("playback", message));
     player.connect().then(
-      // Справжню причину (`authentication_error`, `account_error`) SDK каже трохи пізніше за саму відмову.
+      // The SDK gives the real reason (`authentication_error`, `account_error`) a little later than
+      // the failure itself.
       (ok) => ok || setTimeout(() => fail("connect"), 1500),
       (error) => fail("connect", error),
     );

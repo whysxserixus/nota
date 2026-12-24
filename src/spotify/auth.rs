@@ -1,5 +1,6 @@
-//! Вхід у Spotify: Authorization Code + PKCE без client secret. Схема (власний Client ID користувача, адреса
-//! повернення на 127.0.0.1:8898) – та сама, що в Rustify (MIT, https://github.com/OfficialLew/rustify).
+//! Spotify sign-in: Authorization Code + PKCE without a client secret. The scheme (the user's own Client ID,
+//! return address at 127.0.0.1:8898) is the same as in Rustify (MIT,
+//! https://github.com/OfficialLew/rustify).
 
 use super::{host, store, Fault, Spotify};
 use crate::*;
@@ -12,18 +13,20 @@ use tokio::{
 
 const AUTH_URL: &str = "https://accounts.spotify.com/authorize";
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
-/// Цю адресу користувач вписує в Dashboard. Для PKCE Spotify приймає будь-який порт на 127.0.0.1 з тим самим
-/// шляхом, тож коли 8898 зайнятий, беремо вільний.
+/// The user enters this address in the Dashboard. For PKCE Spotify accepts any port on 127.0.0.1 with the
+/// same path, so when 8898 is busy we take a free one.
 pub(super) const REDIRECT_URI: &str = "http://127.0.0.1:8898/callback";
 const REDIRECT_PORT: u16 = 8898;
 const REDIRECT_PATH: &str = "/callback";
-/// Для імпорту – лише читання: власні плейлисти (зокрема приватні й спільні) та улюблені треки.
+/// Import needs reading only: own playlists (private and collaborative ones included) and liked
+/// songs.
 const READ: &str = "playlist-read-private playlist-read-collaborative user-library-read";
-/// Для режиму Spotify – ще головна сторінка, підписки на артистів і звук (профіль вимагає сам Web Playback SDK).
+/// Spotify mode also needs the home page, followed artists and sound (the profile is required by the Web
+/// Playback SDK itself).
 const LISTEN: &str = "user-top-read user-read-recently-played user-follow-read streaming user-read-email user-read-private user-modify-playback-state";
 
-/// Вподобання, альбоми в бібліотеці, власні й спільні плейлисти. Хто ввійшов раніше, слухає й без цього, а зміни
-/// Nota просить дозволити окремо.
+/// Likes, albums in the library, own and collaborative playlists. Those who signed in earlier can listen
+/// without this too, and Nota asks for permission to make changes separately.
 const EDIT: &str = "user-library-modify playlist-modify-private playlist-modify-public";
 
 fn scopes(listen: bool) -> String {
@@ -38,15 +41,15 @@ pub(super) fn can_edit(granted: &str) -> bool {
     granted_all(granted, EDIT)
 }
 
-/// Чи вистачає виданих прав на режим Spotify.
+/// Whether the granted scopes are enough for Spotify mode.
 pub(super) fn can_listen(granted: &str) -> bool {
     granted_all(granted, LISTEN)
 }
 const WAIT: Duration = Duration::from_secs(300);
-/// Оновлюємо токен трохи раніше, ніж він згорить.
+/// The token is refreshed a little before it expires.
 const MARGIN: i64 = 60;
 
-/// Сеанс у пам'яті. Без `Debug`, щоб токени не потрапили в журнал.
+/// The session in memory. Without `Debug`, so that tokens do not get into the log.
 #[derive(Clone)]
 pub(super) struct Session {
     pub access: String,
@@ -95,17 +98,17 @@ fn authorize_url(client_id: &str, redirect: &str, scope: &str, state: &str, chal
 #[derive(Debug, PartialEq)]
 enum Callback {
     Code(String),
-    /// Користувач відмовив на сторінці Spotify.
+    /// The user refused on the Spotify page.
     Denied,
-    /// Spotify повернув іншу помилку.
+    /// Spotify returned another error.
     Refused,
-    /// Чужий `state`: це не відповідь на наш запит, чекаємо далі.
+    /// A foreign `state`: not an answer to our request, keep waiting.
     Foreign,
-    /// Не наша адреса (favicon тощо).
+    /// Not our address (favicon and so on).
     Other,
 }
 
-/// `target` – шлях із запиту браузера: `/callback?code=…&state=…`.
+/// `target` – the path from the browser request: `/callback?code=…&state=…`.
 fn parse_callback(target: &str, expected: &str) -> Callback {
     let Some(url) = target.starts_with('/').then(|| reqwest::Url::parse(&format!("http://127.0.0.1{target}")).ok()).flatten() else {
         return Callback::Other;
@@ -162,7 +165,7 @@ async fn serve(mut socket: TcpStream, state: String, done: mpsc::Sender<Result<S
     }
 }
 
-/// Кожне з'єднання – в окремому завданні: браузер любить відкрити порожнє «про запас».
+/// Each connection gets its own task: the browser likes to open an empty spare one.
 async fn wait_for_code(listener: TcpListener, state: String, cancel: oneshot::Receiver<()>, wait: Duration) -> Result<String, Fault> {
     let (done, mut result) = mpsc::channel(1);
     let accept = async {
@@ -199,13 +202,13 @@ struct Tokens {
     #[serde(default)]
     refresh_token: Option<String>,
     expires_in: i64,
-    /// Нема поля – видано все, що просили.
+    /// No field – everything requested was granted.
     #[serde(default)]
     scope: Option<String>,
 }
 
-/// Що означає відмова адреси токенів. Лише `invalid_grant` на оновленні закінчує сеанс; збій мережі,
-/// 429 чи 5xx збереженого входу не чіпають.
+/// What a refusal from the token address means. Only `invalid_grant` on refresh ends the session; a
+/// network failure, 429 or 5xx leave the saved sign-in alone.
 fn token_fault(status: u16, body: &str, refreshing: bool) -> Fault {
     let reply: Value = serde_json::from_str(body).unwrap_or_default();
     match (status, reply["error"].as_str().unwrap_or_default()) {
@@ -229,7 +232,7 @@ async fn token_request(http: &reqwest::Client, form: &[(&str, &str)], refreshing
     serde_json::from_str(&body).map_err(|_| Fault::Refused)
 }
 
-/// Веде користувача на сторінку Spotify й чекає, поки браузер повернеться. Нічого не зберігає.
+/// Takes the user to the Spotify page and waits for the browser to come back. Saves nothing.
 pub(super) async fn sign_in(http: &reqwest::Client, client_id: &str, listen: bool, cancel: oneshot::Receiver<()>, open: impl FnOnce(&str)) -> Result<Session, Fault> {
     let (listener, redirect) = listener().await?;
     let (pkce, state) = (pkce(), random_text::<24>());
@@ -257,14 +260,14 @@ pub(super) async fn sign_in(http: &reqwest::Client, client_id: &str, listen: boo
     })
 }
 
-/// Чи годиться токен із пам'яті. `rejected` – той, на який Spotify щойно відповів 401: якщо в пам'яті вже інший,
-/// його встиг оновити паралельний запит.
+/// Whether the token in memory is usable. `rejected` – the one Spotify has just answered with 401: if memory
+/// already holds another, a parallel request managed to refresh it.
 fn usable(session: &Session, now: i64, rejected: Option<&str>) -> bool {
     session.expires_at > now + MARGIN && rejected != Some(session.access.as_str())
 }
 
-/// Чинний токен доступу. Замок тримаємо весь час оновлення: Spotify може замінити refresh token, і другий
-/// одночасний запит зі старим отримав би відмову.
+/// A valid access token. The lock is held for the whole refresh: Spotify may replace the refresh token,
+/// and a second simultaneous request with the old one would be refused.
 pub(super) async fn access_token(app: &AppHandle, rejected: Option<&str>) -> Result<String, Fault> {
     let spotify = app.state::<Spotify>();
     let mut slot = spotify.session.lock().await;
@@ -334,7 +337,7 @@ mod tests {
     #[test]
     fn import_asks_only_to_read() {
         assert!(!can_listen(&scopes(false)) && can_listen(&scopes(true)));
-        // Вхід, зроблений до появи змін у бібліотеці, далі грає.
+        // A sign-in made before library changes appeared keeps playing.
         let before = format!("{READ} {LISTEN}");
         assert!(can_listen(&before) && !can_edit(&before) && can_edit(&scopes(true)));
         assert!(!scopes(false).contains("modify") && !scopes(false).contains("streaming"));
@@ -392,7 +395,7 @@ mod tests {
         assert!(usable(&session("a", now + 3600), now, None));
         assert!(!usable(&session("a", now + 30), now, None));
         assert!(!usable(&session("a", now + 3600), now, Some("a")));
-        // Поки чекали замка, інший запит уже отримав новий токен.
+        // Another request got a new token while we waited for the lock.
         assert!(usable(&session("b", now + 3600), now, Some("a")));
         assert!(!usable(&Session::restored(session("", 0).stored), now, None));
     }

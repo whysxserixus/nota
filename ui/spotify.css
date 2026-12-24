@@ -1,4 +1,5 @@
-/* Під'єднання Spotify та імпорт плейлиста. Логотип – за правилами Spotify: білий на темному, не вужчий за 70 px. */
+/* Connecting Spotify and importing a playlist. The logo follows Spotify's rules: white on dark, no narrower
+   than 70 px. */
 .spotify-logo {
   width: 104px;
   height: auto;
@@ -204,7 +205,7 @@
   }
 }
 
-/* Увімкнений сервіс: чуже для нього ховається цілком. */
+/* The enabled service: what is foreign to it is hidden completely. */
 html[data-service="spotify"] .yt-only,
 html:not([data-service="spotify"]) .sp-only {
   display: none !important;
@@ -254,11 +255,11 @@ html:not([data-service="spotify"]) .sp-only {
   border-radius: var(--r-md, 16px);
   background: var(--surface-low);
 }
-/* Чотири кнопки в рядку: до звичайних трьох додається «Відкрити в Spotify». */
+/* Four buttons in a row: "Open in Spotify" is added to the usual three. */
 html[data-service="spotify"] {
   --row-actions: 154px;
 }
-/* Номер стає позначкою поточного треку, а під мишею – кнопкою «грати». */
+/* The number becomes the mark of the current track, and under the mouse the "play" button. */
 html[data-service="spotify"] .track:is(:hover, .current) .track-num span,
 html[data-service="spotify"] .track.current:hover .track-num svg:last-child {
   display: none;
@@ -275,7 +276,7 @@ html[data-service="spotify"] .track.current:not(:hover) .track-num svg:last-chil
 .premium-dialog > .sp-note {
   margin: 12px 0 0;
 }
-/* Без обкладинки (або вона не завантажилась) – нота, а не порожній квадрат. */
+/* Without a cover (or if it failed to load) – a note, not an empty square. */
 html[data-service="spotify"] :is(.track-art, .card-art, .q-art, .pb-cover, .hero-art, .now-stage, .side-recent-cover, .pick-art, .suggestion-art):not(:has(img:not([hidden]))) {
   position: relative;
 }
@@ -308,7 +309,7 @@ html[data-service="spotify"] :is(.track-art, .card-art, .q-art, .pb-cover, .hero
   color: inherit;
   cursor: pointer;
 }
-/* Логотип стоїть біля назви сторінки, а не посередині між нею й кнопкою. */
+/* The logo stands next to the page title, not halfway between it and the button. */
 .home-head .spotify-logo:not(:last-child) {
   margin-right: auto;
 }
@@ -317,13 +318,14 @@ html[data-service="spotify"] :is(.track-art, .card-art, .q-art, .pb-cover, .hero
   height: 48px;
   background: var(--surface-high);
 }
-/* Місце в панелі потрібне назві, а «Відкрити в Spotify» є в рядку треку й на екрані «Зараз грає». */
+/* The title needs the space in the bar, and "Open in Spotify" is in the track row and on the "Now
+   playing" screen. */
 @media (max-width: 1399px) {
   .pb-left .spotify-mark {
     display: none;
   }
 }
-/* Обкладинки Spotify показуємо цілими, з невеликим заокругленням. */
+/* Spotify covers are shown whole, with slightly rounded corners. */
 html[data-service="spotify"] :is(.track-art, .card:not(.card-artist) .card-art, .q-art, .pb-cover, .hero:not(.artist) .hero-art, .now-cover) {
   border-radius: 4px;
 }

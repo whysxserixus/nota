@@ -10,14 +10,15 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Журнал проби Spotify, який друг надсилає одним натисканням. Ні токенів, ні Client ID, ні пошти в ньому нема. */
+/** Spotify trial log that a friend sends with one tap. It contains no tokens, no Client ID and no email. */
 object SpotifyLog {
     private const val LIMIT = 1500
     private val lines = ArrayDeque<String>()
     private val file get() = File(App.context.noBackupFilesDir, "spotify-log.txt")
     private val clock = SimpleDateFormat("dd.MM HH:mm:ss", Locale.ROOT)
 
-    // Довгі рядки без пробілів – токени, коди входу й ідентифікатори; адреса пошти буває в тексті помилок.
+    // Long strings without spaces are tokens, sign-in codes and identifiers; an email address may
+    // appear in error texts.
     private val secret = Regex("[A-Za-z0-9_\\-.~+/=]{28,}")
     private val mail = Regex("[^\\s@]+@[^\\s@]+")
 

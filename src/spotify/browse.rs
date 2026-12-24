@@ -1,6 +1,7 @@
-//! Каталог і бібліотека Spotify для режиму Spotify: ті самі прості об'єкти track/album/playlist/artist, що й в
-//! `engine_api.js`, тож інтерфейс малює їх тими ж картками. Лише те, що дозволяє тариф Personal (схема на грудень
-//! 2026): добірок, нових релізів і топ-треків артиста Spotify стороннім застосункам більше не віддає.
+//! Spotify catalogue and library for Spotify mode: the same plain track/album/playlist/artist objects as in
+//! `engine_api.js`, so the interface draws them with the same cards. Only what the Personal tier allows
+//! (schema as of December 2026): Spotify no longer gives third-party apps its collections, new releases and
+//! an artist's top tracks.
 
 use super::api::{list, next, request, text, valid_id};
 use super::{Fault, Spotify};
@@ -8,7 +9,7 @@ use crate::playback::{Ref, Source};
 use crate::*;
 
 const LIBRARY_LIMIT: u32 = 50;
-/// Більше пошук і альбоми артиста Spotify не віддає.
+/// Spotify's search and artist albums return no more than this.
 const SMALL_LIMIT: u32 = 10;
 const SEARCH_END: u32 = 1000;
 const SHELF: u32 = 20;
@@ -29,7 +30,7 @@ pub(super) struct TrackItem {
     unavailable: bool,
 }
 
-/// Альбом, плейлист або артист.
+/// An album, playlist or artist.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Card {
@@ -40,17 +41,17 @@ pub(super) struct Card {
     title: String,
     subtitle: String,
     cover: String,
-    /// Скільки треків; `None` – Spotify не сказав.
+    /// How many tracks; `None` – Spotify did not say.
     count: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub(super) struct Page {
     header: Option<Card>,
-    /// Власний плейлист: прибрати його з бібліотеки означало б видалити.
+    /// An own playlist: removing it from the library would mean deleting it.
     own: bool,
     pub items: Vec<Item>,
-    /// З якого місця просити далі (число або курсор); порожній – це кінець.
+    /// Where to ask from next (a number or a cursor); empty means the end.
     next: Option<Value>,
 }
 
@@ -63,7 +64,8 @@ pub(super) struct Found {
 }
 
 impl Page {
-    /// Плейлисти самих слухачів: редакційних (власник – Spotify) стороннім застосункам не віддають.
+    /// Playlists of listeners themselves: editorial ones (owned by Spotify) are not given to
+    /// third-party apps.
     pub(super) fn listeners(&self) -> impl Iterator<Item = String> + '_ {
         self.items.iter().filter_map(|item| match item {
             Item::Card(card) if card.subtitle != "Spotify" && card.count.is_none_or(|count| count >= 10) => Some(card.browse_id.clone()),
@@ -71,7 +73,7 @@ impl Page {
         })
     }
 
-    /// Лише треки, які можна ввімкнути.
+    /// Only tracks that can be played.
     pub(super) fn playable(self) -> Vec<Track> {
         self.items.into_iter().filter_map(|item| match item { Item::Track(t) if !t.unavailable => Some(t.track), _ => None }).collect()
     }
@@ -87,14 +89,15 @@ fn names(artists: &Value) -> Vec<String> {
     list(artists).iter().map(|a| text(&a["name"])).filter(|n| !n.is_empty()).collect()
 }
 
-/// Найменша картинка, якій вистачає `width` пікселів; Spotify дає їх від найбільшої.
+/// The smallest picture that is at least `width` pixels wide; Spotify lists them from the
+/// largest.
 fn cover(images: &Value, width: u64) -> String {
     let images = list(images);
     let fits = images.iter().rev().find(|i| i["width"].as_u64().is_some_and(|w| w >= width));
     fits.or(images.first()).map(|i| text(&i["url"])).unwrap_or_default()
 }
 
-/// Подкасти, локальні файли й вилучені треки (null) пропускаємо: грати їх Nota не вміє.
+/// Podcasts, local files and removed tracks (null) are skipped: Nota cannot play them.
 fn track(value: &Value, album: Option<&Value>) -> Option<Item> {
     let id = value["id"].as_str().filter(|id| valid_id(id))?;
     if value["is_local"].as_bool().unwrap_or(false) || value["type"].as_str().is_some_and(|kind| kind != "track") {
@@ -149,13 +152,13 @@ fn playlist_card(value: &Value) -> Option<Card> {
         title: text(&value["name"]),
         subtitle: text(&value["owner"]["display_name"]),
         cover: cover(&value["images"], 300),
-        // `tracks` – стара назва `items`.
+        // `tracks` is the old name of `items`.
         count: value["items"]["total"].as_u64().or_else(|| value["tracks"]["total"].as_u64()),
     })
 }
 
-/// Сторінка Spotify (`items`, `limit`, `offset`, `next`) → `Page`. Відлік іде за запитаними місцями, а не за
-/// показаними треками: пропущений подкаст не має зсувати наступну сторінку.
+/// A Spotify page (`items`, `limit`, `offset`, `next`) → `Page`. Counting goes by the places requested, not
+/// the tracks shown: a skipped podcast must not shift the next page.
 fn page(value: &Value, parse: impl Fn(&Value) -> Option<Item>) -> Page {
     Page { header: None, own: false, items: list(&value["items"]).iter().filter_map(parse).collect(), next: next(value).map(Value::from) }
 }
@@ -185,7 +188,8 @@ fn window(limit: u32, offset: u32) -> Vec<(&'static str, String)> {
     vec![("limit", limit.to_string()), ("offset", offset.to_string())]
 }
 
-/// Останні 50 прослуховувань – більше Spotify не віддає. Один трек слухають і по кілька разів, а в списку він один.
+/// The last 50 plays – Spotify gives no more. One track may be played several times, but it is in the list
+/// once.
 async fn recent(app: &AppHandle) -> Result<Page, Fault> {
     let mut page = page(&get(app, "/me/player/recently-played", &[("limit", LIBRARY_LIMIT.to_string())]).await?, wrapped_track);
     let mut seen = std::collections::HashSet::new();
@@ -194,7 +198,8 @@ async fn recent(app: &AppHandle) -> Result<Page, Fault> {
     Ok(page)
 }
 
-/// Полиця головної. Кожна – окремий запит, тож збій однієї не ховає решти.
+/// A shelf of the home page. Each is a separate request, so a failure of one does not hide
+/// the rest.
 pub(super) async fn home(app: &AppHandle, shelf: &str) -> Result<Page, Fault> {
     let mut page = match shelf {
         "recent" => {
@@ -212,7 +217,7 @@ pub(super) async fn home(app: &AppHandle, shelf: &str) -> Result<Page, Fault> {
     Ok(page)
 }
 
-/// Найчастіше слухані за `short_term` (місяць), `medium_term` (пів року) або `long_term`.
+/// Most played over `short_term` (a month), `medium_term` (half a year) or `long_term`.
 pub(super) async fn top(app: &AppHandle, range: &str) -> Result<Vec<Track>, Fault> {
     let mut args = window(LIBRARY_LIMIT, 0);
     args.push(("time_range", range.to_string()));
@@ -229,7 +234,7 @@ pub(super) async fn one(app: &AppHandle, id: &str) -> Result<Track, Fault> {
     }
 }
 
-/// Останні власні альбоми й сингли артиста з датами виходу.
+/// The artist's own latest albums and singles with release dates.
 pub(super) async fn albums_of(app: &AppHandle, id: &str, limit: u32) -> Result<Vec<(String, Card)>, Fault> {
     if !valid_id(id) {
         return Err(Fault::NotFound);
@@ -240,7 +245,7 @@ pub(super) async fn albums_of(app: &AppHandle, id: &str, limit: u32) -> Result<V
     Ok(list(&value["items"]).iter().filter_map(|album| Some((text(&album["release_date"]), album_card(album)?))).collect())
 }
 
-/// `kind` – лише один тип (кнопка «Показати ще»), інакше все разом.
+/// `kind` – one type only (the "Show more" button), otherwise everything together.
 pub(super) async fn search(app: &AppHandle, query: &str, kind: Option<&str>, offset: u32) -> Result<Found, Fault> {
     let kind = match kind {
         None => "track,artist,album,playlist",
@@ -250,7 +255,7 @@ pub(super) async fn search(app: &AppHandle, query: &str, kind: Option<&str>, off
     search_types(app, query, kind, offset).await
 }
 
-/// `types` – через кому, як їх називає Spotify.
+/// `types` – comma-separated, as Spotify names them.
 pub(super) async fn search_types(app: &AppHandle, query: &str, types: &str, offset: u32) -> Result<Found, Fault> {
     let mut args = window(SMALL_LIMIT, offset.min(SEARCH_END - SMALL_LIMIT));
     args.push(("q", query.chars().take(250).collect()));
@@ -258,7 +263,7 @@ pub(super) async fn search_types(app: &AppHandle, query: &str, types: &str, offs
     Ok(found(&get(app, "/search", &args).await?))
 }
 
-/// `from` – `next` попередньої сторінки: число, а для артистів – id останнього з них.
+/// `from` – `next` of the previous page: a number, or for artists the id of the last one.
 pub(super) async fn library(app: &AppHandle, kind: &str, from: &Value) -> Result<Page, Fault> {
     let args = window(LIBRARY_LIMIT, from.as_u64().unwrap_or(0) as u32);
     match kind {
@@ -285,8 +290,8 @@ fn followed(value: &Value) -> Page {
     }
 }
 
-/// Альбом, плейлист чи артист. Перший запит альбому й плейлиста віддає і заголовок, і початок списку – зайвої
-/// квоти не витрачаємо.
+/// An album, playlist or artist. The first request for an album or playlist returns both the header and the
+/// start of the list – no extra quota is spent.
 pub(super) async fn open(app: &AppHandle, kind: &str, id: &str, offset: u32) -> Result<Page, Fault> {
     if !valid_id(id) {
         return Err(Fault::NotFound);
@@ -294,7 +299,8 @@ pub(super) async fn open(app: &AppHandle, kind: &str, id: &str, offset: u32) -> 
     let args = window(LIBRARY_LIMIT, offset);
     match (kind, offset) {
         ("album", 0) => Ok(album(&get(app, &format!("/albums/{id}"), &[]).await?)),
-        // Сторінка треків альбому не каже, з якого він альбому: назву й обкладинку додасть інтерфейс із заголовка.
+        // A page of album tracks does not say which album it is: the interface adds the title and cover
+        // from the header.
         ("album", _) => Ok(page(&get(app, &format!("/albums/{id}/tracks"), &args).await?, |v| track(v, None))),
         ("playlist", 0) => {
             let user = app.state::<Spotify>().session.lock().await.as_ref().map(|s| s.stored.user.clone());
@@ -320,7 +326,8 @@ fn playlist(value: &Value) -> Page {
     Page { header: playlist_card(value), ..page(items, wrapped_track) }
 }
 
-/// Вмикає один трек на пристрої `device` (плеєр Nota): чергою керує Nota, а не Spotify.
+/// Starts one track on the device `device` (Nota's player): the queue is managed by Nota,
+/// not Spotify.
 pub(super) async fn play(app: &AppHandle, device: &str, id: &str, start: f64) -> Result<(), Fault> {
     let body = serde_json::json!({ "uris": [format!("spotify:track:{id}")], "position_ms": (start * 1000.0).round() as u64 });
     request(app, reqwest::Method::PUT, "/me/player/play", &[("device_id", device.to_string())], Some(body)).await.map(|_| ())

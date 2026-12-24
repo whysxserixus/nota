@@ -5,7 +5,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-/// Після 1 МБ журнал переїжджає в `nota.log.1` (попередній `.1` затирається).
+/// After 1 MB the log moves to `nota.log.1` (the previous `.1` is overwritten).
 const LIMIT: u64 = 1_000_000;
 
 struct FileLog {
@@ -43,7 +43,8 @@ impl log::Log for FileLog {
     fn flush(&self) {}
 }
 
-/// Пише `log::*` у `<dir>/nota.log`. Без теки (не вдалось визначити AppData) журнал лише в stderr debug-збірки.
+/// Writes `log::*` to `<dir>/nota.log`. Without a folder (AppData could not be determined) the log goes only
+/// to stderr of a debug build.
 pub fn init(dir: Option<PathBuf>) {
     let Some(dir) = dir else { return };
     let _ = fs::create_dir_all(&dir);
@@ -57,7 +58,7 @@ pub fn file() -> Option<&'static Path> {
     LOG.get().map(|log| log.path.as_path())
 }
 
-/// `2026-12-07 10:15:00Z` з Unix-часу (UTC), без сторонніх крейтів.
+/// `2026-12-07 10:15:00Z` from Unix time (UTC), without third-party crates.
 pub(crate) fn stamp(unix: i64) -> String {
     let days = unix.div_euclid(86_400);
     let secs = unix.rem_euclid(86_400);

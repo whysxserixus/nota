@@ -31,7 +31,7 @@ import kotlin.coroutines.resume
 private const val CONNECT_MS = 25_000L
 private const val ANSWER_MS = 30_000L
 
-/** Чекає, поки бекенд зможе відповідати. Винятком – причина, якщо він не може. */
+/** Waits until the backend can answer. Throws with the reason if it cannot. */
 private suspend fun Backend.awaitLink(limit: Long) {
     val status = withTimeoutOrNull(limit) { snapshotFlow { link }.first { it != EngineStatus.Starting } }
     if (status is EngineStatus.Failed) error(status.reason)
@@ -50,7 +50,7 @@ private suspend fun Backend.ask(method: String, args: Array<out Any?>): Any? {
     return data
 }
 
-/** null – відповіді нема, хоч би з якої причини. */
+/** null – no answer, whatever the reason. */
 suspend fun Backend.call(method: String, vararg args: Any?): Any? = try {
     awaitLink(CONNECT_MS)
     ask(method, args)
@@ -60,7 +60,7 @@ suspend fun Backend.call(method: String, vararg args: Any?): Any? = try {
     null
 }
 
-/** Для дотиків, зроблених до готовності двигуна: чекає довго й не здається після першої невдачі. */
+/** For taps made before the engine is ready: waits long and does not give up after the first failure. */
 suspend fun Backend.patient(method: String, vararg args: Any?): JSONObject? {
     withTimeoutOrNull(120_000) { snapshotFlow { link }.first { it == EngineStatus.Ready } } ?: return null
     return call(method, *args) as? JSONObject
@@ -68,18 +68,18 @@ suspend fun Backend.patient(method: String, vararg args: Any?): JSONObject? {
 
 suspend fun Backend.obj(method: String, vararg args: Any?): JSONObject? = call(method, *args) as? JSONObject
 
-/** Як `obj`, але невдача – виняток із причиною для екрана. */
+/** Like `obj`, but a failure is an exception with a reason for the screen. */
 suspend fun Backend.need(method: String, vararg args: Any?): JSONObject {
     awaitLink(CONNECT_MS)
     return ask(method, args) as? JSONObject ?: error(tr("YouTube Music не відповів"))
 }
 
-/** Вміст екрана: `value` лишається й тоді, коли оновити його не вдалося. */
+/** Screen content: `value` stays even when refreshing it failed. */
 data class Fetch<T>(val value: T?, val error: String?, val loading: Boolean)
 
 /**
- * Спершу збережене (`cached`), тоді свіже. Невдачу повторює сам: через 3, 6, 12… 60 с,
- * а щойно зв'язок з'явився – одразу.
+ * First the saved copy (`cached`), then the fresh one. Retries a failure by itself: after
+ * 3, 6, 12… 60 s, and at once when the connection comes back.
  */
 @Composable
 fun <T : Any> fetch(backend: Backend, key: Any, cached: () -> T? = { null }, fresh: () -> Boolean = { false }, block: suspend () -> T): Fetch<T> {
@@ -110,7 +110,8 @@ fun <T : Any> fetch(backend: Backend, key: Any, cached: () -> T? = { null }, fre
     return state
 }
 
-/** Стан під збереженим вмістом або замість нього. Коли зв'язку нема, причину вже каже смужка вгорі. */
+/** State shown below the saved content or instead of it. When there is no connection, the strip at the
+    top already gives the reason. */
 fun LazyListScope.fetchItems(backend: Backend, state: Fetch<*>, retry: () -> Unit) {
     val again: @Composable () -> Unit = { PillButton(tr("Спробувати ще раз"), { Engine.retryIfFailed(backend); retry() }, primary = false, height = 40.dp) }
     when {
@@ -129,7 +130,7 @@ fun Engine.retryIfFailed(backend: Backend) {
     if (backend is LocalBackend && status is EngineStatus.Failed) retry()
 }
 
-/** Смужка над вмістом: що саме зараз не так зі зв'язком. Коли все добре, її нема. */
+/** Strip above the content: what exactly is wrong with the connection now. Absent when all is well. */
 @Composable
 fun ConnectionBar(backend: Backend) {
     val link = backend.link
@@ -153,7 +154,7 @@ fun ConnectionBar(backend: Backend) {
     }
 }
 
-/** Перше, що видно після запуску: одним дотиком далі з того самого місця. */
+/** The first thing seen after launch: one tap continues from the same place. */
 @Composable
 fun ContinueCard(backend: Backend) {
     val track = UiState.track ?: return

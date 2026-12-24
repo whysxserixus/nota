@@ -164,8 +164,8 @@
         window.addEventListener("pagehide", away);
         document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && away());
         show(s.opening, s.openingText, false, false);
-        // Chrome і Edge лишаються на сторінці, якщо схеми нема; Firefox і Safari показали б помилку
-        // замість сторінки, тож їм – через невидимий iframe.
+        // Chrome and Edge stay on the page if the scheme is missing; Firefox and Safari
+        // would show an error instead of the page, so they go through an invisible iframe.
         if (/Chrome\//.test(navigator.userAgent)) {
           location.href = link;
         } else {
@@ -174,7 +174,8 @@
           frame.src = link;
           document.body.append(frame);
         }
-        // Nota відкрилась – вкладка втратила фокус. Ні – схеми nota:// нема, пропонуємо завантажити.
+        // Nota opened – the tab lost focus. If not, there is no nota:// scheme, so offer the
+        // download.
         setTimeout(() => {
           if (left) show(s.opening, s.openingText, false, true);
           else show(s.missing, s.missingText, true, true);

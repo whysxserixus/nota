@@ -79,7 +79,8 @@ const notaApi = (() => {
     throw new Error(say("YouTube Music ще не завантажився"));
   };
 
-  // `titles` – мова назв у цій одній відповіді: інтерфейс і акаунт лишаються як є.
+  // `titles` – the language of titles in this one answer: the interface and the account
+  // stay as they are.
   const call = async (endpoint, body, web = null, titles = "") => {
     await waitForConfig();
     const headers = {
@@ -168,7 +169,8 @@ const notaApi = (() => {
 
   const isExplicit = (node) => JSON.stringify(node.badges || node.subtitleBadges || "").includes("EXPLICIT");
 
-  // У спільній видачі рядок починається з виду запису, а артист без власної сторінки йде слідом: «Пісня • ReoNa».
+  // In mixed results a row starts with the kind of the entry, and an artist without a page of their own
+  // follows it: "Song • ReoNa".
   const ROW_KIND = /^(Пісня|Песня|Song|Відео|Видео|Video|Серія|Епізод|Эпизод|Серия|Episode)$/i;
   const looseArtist = (loose) => loose.filter((label) => !ROW_KIND.test(label)).slice(0, 1).map((name) => ({ name, id: "" }));
 
@@ -486,7 +488,8 @@ const notaApi = (() => {
     return { playlistId, saved, own: false };
   };
 
-  // Запасний шлях для міксів (id RD…), яких browse не віддав: беремо через next, як звичайне радіо.
+  // Fallback for mixes (id RD…) that browse did not return: take them through next, like an
+  // ordinary radio.
   const mixPage = async (playlistId) => {
     const data = await call("next", {
       playlistId,
@@ -520,7 +523,8 @@ const notaApi = (() => {
     if (header) header.library = libraryOf(data, browseId);
     const sections = collectSections(data);
 
-    // Персональні мікси нескінченні (continuation віддає тисячі треків), тож від них – лише перша сторінка.
+    // Personal mixes are endless (continuation returns thousands of tracks), so only the first page is
+    // taken from them.
     const endless = mix && !/^RDCLAK/.test(playlistId);
     if (all && !endless && shelf && sections.length) {
       const target = sections.reduce((a, b) => (b.items.length > a.items.length ? b : a));
@@ -559,7 +563,7 @@ const notaApi = (() => {
 
   const NOT_ARTIST = /^(Профіль|Профиль|Подкаст|Profile|Podcast)(\s|$)/;
 
-  // `every` – разом з однойменними треками: вони бувають різної довжини.
+  // `every` – together with tracks of the same title: their lengths may differ.
   const search = async (query, every = false) => {
     const onlySongs = () => call("search", { query, params: SONGS_FILTER });
     const [mixed, songs] = await Promise.all([call("search", { query }), onlySongs().catch(() => (every ? onlySongs() : null))]);
@@ -631,7 +635,8 @@ const notaApi = (() => {
     return { moods, sections };
   };
 
-  // Без `params` – плитки настроїв і жанрів групами, з `params` – добірки обраної категорії.
+  // Without `params` – mood and genre tiles in groups, with `params` – the collections of
+  // the chosen category.
   const moods = async (params = "") => {
     const browseId = "FEmusic_moods_and_genres";
     if (params) return { sections: collectSections(await call("browse", { browseId: browseId + "_category", params })) };
@@ -969,7 +974,8 @@ const notaApi = (() => {
     return [`${first} ${song.title}`, `${song.artist} ${song.title}`, `${song.title} ${first}`].some((t) => songKey(t) === title);
   };
 
-  // Пошук губить навіть найвідоміші пісні. Повний список артиста (до сотні, з довжинами й альбомами) – ні.
+  // Search loses even the best-known songs. The artist's full list (up to a hundred, with durations and
+  // albums) does not.
   const artistSongs = async (browseId, titles = "") => {
     const data = await call("browse", { browseId }, null, titles);
     const more = findKey(findNode(data, "musicShelfRenderer"), "browseEndpoint", (e) => e && /^VL/.test(e.browseId || ""));
@@ -977,7 +983,7 @@ const notaApi = (() => {
     return { tracks: collectSections(list).flatMap((section) => section.items).filter((item) => item.type === "track") };
   };
 
-  // Спільна видача пошуку не показує довжини: її знає сторінка самого треку.
+  // Mixed search results show no duration: the page of the track itself knows it.
   const track = async (videoId) => {
     const row = findKey(await call("next", { videoId, isAudioOnly: true }), "playlistPanelVideoRenderer", (r) => r && r.videoId === videoId);
     return row ? fromPanelVideo(row) : null;

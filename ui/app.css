@@ -197,8 +197,9 @@ body.fullscreen .titlebar,
 body.fullscreen .win-resize {
   display: none;
 }
-/* Над «Зараз грає» рядок заголовка лишається: за нього тягнуть вікно. Вирізи пропускають дотики до кнопок «згорнути» й
-   «на весь екран» (48px, відступи 24px і 20px), а кнопки вікна стоять лівіше від другої. */
+/* The title bar row stays above "Now playing": the window is dragged by it. The cut-outs let clicks through
+   to the "Minimize" and "Full screen" buttons (48px, offsets 24px and 20px), and the window buttons are to
+   the left of the second one. */
 body:has(> #now:not([hidden], .closing)) .titlebar {
   --cut: calc(100% - 78px);
   padding-right: 84px;
@@ -274,7 +275,7 @@ body:has(> #now:not([hidden], .closing)) .window-controls:not(:hover, :focus-wit
   transition: opacity var(--t-effects) var(--effects);
   pointer-events: none;
 }
-/* Біля верхнього краю графіка підпис над точкою обрізався б. */
+/* Near the top edge of the graph the label above a point would be cut off. */
 .eq-point.high::after {
   top: 100%;
   bottom: auto;
@@ -390,7 +391,7 @@ body:has(> #now:not([hidden], .closing)) .window-controls:not(:hover, :focus-wit
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Меню правої кнопки (menu.js): прозора плівка на все вікно ловить дотик повз меню. */
+/* Context menu (menu.js): a transparent layer over the whole window catches a click outside the menu. */
 .menu-scrim {
   position: fixed;
   inset: 0;
@@ -691,7 +692,7 @@ html.remote .shell {
 }
 
 .main {
-  /* Ширина вмісту сторінки: на ширшому вікні топбар і сторінка стоять по центру. */
+  /* Width of the page content: in a wider window the top bar and the page are centred. */
   --page-width: 1400px;
   --page-side: calc((100% - var(--page-width)) / 2);
   position: relative;
@@ -710,7 +711,7 @@ html.remote .shell {
   gap: 4px;
   padding: 16px max(24px, var(--page-side) - 8px) 8px max(16px, var(--page-side) - 16px);
 }
-/* Кнопки не стискаються: у тісному рядку поступається текст, повзунок або рядок переноситься. */
+/* Buttons do not shrink: in a tight row the text or slider gives way, or the row wraps. */
 .icon-btn {
   flex: none;
   position: relative;
@@ -1216,7 +1217,8 @@ html.remote .shell {
   transform: translateY(12px) scale(0.6);
   transition: opacity var(--t-effects) var(--effects), transform var(--t-fast) var(--spring-fast);
 }
-/* Кольори й форма плавні лише у видимої кнопки: інакше нова тема анімувала б сотні схованих. */
+/* Colours and shape are animated only for a visible button: otherwise a new theme would animate
+   hundreds of hidden ones. */
 :is(.card:hover, .card:focus-visible, .card.current) .card-play {
   transition: opacity var(--t-effects) var(--effects), transform var(--t-fast) var(--spring-fast), border-radius var(--t-fast) var(--spring-fast), background-color var(--t-effects) var(--effects), color var(--t-effects) var(--effects);
 }
@@ -1279,8 +1281,9 @@ html.remote .shell {
   grid-template-columns: 48px minmax(0, 5fr) minmax(0, 3fr) var(--row-actions, 116px) 52px;
   padding-left: 16px;
 }
-/* Порція рядків довгого списку (`rowParts`): поза екраном браузер її не рахує й не малює, а висоту знає наперед.
-   --row – рядок разом із проміжком. Виступ лишає видимою рамку фокуса крайніх рядків. */
+/* A chunk of rows of a long list (`rowParts`): off screen the browser neither lays it out nor draws it, but
+   knows its height in advance.
+   --row – a row together with its gap. The overhang keeps the focus outline of the outer rows visible. */
 .rows {
   flex: none;
   display: flex;
@@ -1293,7 +1296,7 @@ html.remote .shell {
 .rows:empty {
   height: calc(var(--rows) * var(--row) - 2px);
 }
-/* Рядок, який тягнуть, виходить за межі своєї порції. */
+/* A row being dragged goes outside its chunk. */
 .rows.lifted {
   content-visibility: visible;
 }
@@ -1820,8 +1823,9 @@ html.remote .shell {
   height: 48px;
   background: var(--surface-high);
 }
-/* Кожна дія – один раз на екрані: поки «Зараз грає» відкрито, дії з піснею стоять біля обкладинки, а таймер сну –
-   у нижній панелі. Де панелі чи її правого краю нема (повний екран, вузьке вікно), таймер лишається біля обкладинки. */
+/* Each action is on screen once: while "Now playing" is open, the song actions are next to the cover and the
+   sleep timer is in the bottom bar. Where the bar or its right edge is absent (full screen, narrow window),
+   the timer stays next to the cover. */
 body:has(> #now:not([hidden], .closing)) .pb-left :is(.rate, .pb-playlist, .spotify-mark) {
   display: none;
 }
@@ -1961,8 +1965,8 @@ body:has(> #now:not([hidden], .closing)) .pb-left :is(.rate, .pb-playlist, .spot
   text-align: left;
 }
 
-/* Смуга прогресу рухається лише через transform/translate від --ratio: без перерахунку розмітки й
-   перемальовування на кожному кадрі. 100cqw – ширина .bar (і доріжки). */
+/* The progress bar moves only through transform/translate from --ratio: no layout or repaint on
+   every frame. 100cqw – the width of .bar (and of the track). */
 .bar {
   --ratio: 0;
   position: relative;
@@ -2025,7 +2029,8 @@ body:has(> #now:not([hidden], .closing)) .pb-left :is(.rate, .pb-playlist, .spot
   border-radius: 0;
   background: none;
 }
-/* Хвиля ширша за доріжку на один період (24px) і зсунута назад на --ratio, щоб стояти на місці, поки смуга росте. */
+/* The wave is wider than the track by one period (24px) and shifted back by --ratio, so that it stands still
+   while the bar grows. */
 .pb-center:has(#pb-play [data-shown="pause"]) .bar-fill::before {
   content: "";
   position: absolute;
@@ -2101,7 +2106,7 @@ body:has(> #now:not([hidden], .closing)) .pb-left :is(.rate, .pb-playlist, .spot
 .volume:active::-webkit-slider-thumb {
   width: 2px;
 }
-/* Гучність у відсотках поруч із повзунком: фіксована ширина й табличні цифри, щоб нічого не стрибало. */
+/* Volume in percent next to the slider: fixed width and tabular figures, so that nothing jumps. */
 .vol-value {
   flex: none;
   width: 38px;
@@ -2191,10 +2196,11 @@ body:has(#pb-play [data-shown="pause"]) .now-cover {
   object-fit: cover;
   display: block;
 }
-/* Жива обкладинка (`syncMotion`): дрейф, наближення й нахил – окремі transform-и з різними періодами,
-   тож рух не повторюється помітно. Найменший масштаб ховає краї при найбільшому зсуві й нахилі.
-   Кроки (`steps`) – рівно 30 кадрів за секунду для всіх чотирьох разом: рух повільний, а на моніторі 180 Гц
-   плавна крива коштувала цілого ядра. Проміжні точки – синусоїда, бо `steps` не має згладжування. */
+/* Animated cover (`syncMotion`): drift, zoom and tilt are separate transforms with different periods, so
+   the motion does not visibly repeat. The smallest scale hides the edges at the greatest shift and tilt.
+   The steps (`steps`) give exactly 30 frames per second for all four together: the motion is slow, and on a
+   180 Hz monitor a smooth curve cost a whole core. The intermediate points follow a sine, because `steps`
+   has no easing. */
 .now-stage {
   position: relative;
   width: 100%;
@@ -2346,7 +2352,7 @@ body:has(#pb-play [data-shown="pause"]) .now-cover {
     margin-top: 12px;
   }
 }
-/* Низьке вікно: першими поступаються статистика, назва й обкладинка, кнопки лишаються цілими. */
+/* Low window: the statistics, title and cover give way first, the buttons stay whole. */
 @media (max-height: 900px) and (max-width: 1023px) {
   .now-stats {
     display: none;
@@ -2398,7 +2404,7 @@ body:has(#pb-play [data-shown="pause"]) .now-cover {
   font-weight: 750;
   font-stretch: 110%;
 }
-/* Перенесена під заголовок, кнопка стоїть рівно під ним. */
+/* Moved below the title, the button stands exactly under it. */
 .now-queue-head .text-btn {
   margin-left: -16px;
 }
@@ -2467,7 +2473,8 @@ body.fullscreen .now-bg {
   filter: blur(120px) saturate(1.8);
   animation: drift 40s steps(300) infinite alternate;
 }
-/* Кроки – 30 кадрів за секунду, як у живої обкладинки: кожен кадр розмиває весь екран. Проміжні точки – крива ease-in-out. */
+/* The steps give 30 frames per second, like the animated cover: every frame blurs the whole screen. The
+   intermediate points follow an ease-in-out curve. */
 @keyframes drift {
   0% {
     transform: scale(1.1) rotate(0deg) translate(0%, 0%);
@@ -2499,7 +2506,7 @@ body.fullscreen .now-cover {
   width: min(100%, 52vh, max(96px, 100vh - 460px));
   border-radius: var(--r-xxl);
 }
-/* Низький екран: поступається обкладинка, а далі колонка прокручується – кнопки не вилазять за край. */
+/* Low screen: the cover gives way, and then the column scrolls – the buttons do not go past the edge. */
 @media (max-height: 900px) {
   body.fullscreen .now-left {
     overflow-y: auto;
@@ -2543,17 +2550,19 @@ body.fullscreen .now-controls .pb-timeline {
 body.fullscreen .now-controls .pb-timeline .time {
   display: block;
 }
-/* Великий blur дорогий: дрейф фону стоїть, поки трек на паузі або вікно сховане. */
+/* A large blur is expensive: the background drift stands still while the track is paused or
+   the window is hidden. */
 body.fullscreen:has(#pb-play [data-shown="play"]) .now-bg,
 html.page-hidden .now-bg {
   animation-play-state: paused;
 }
-/* `!important`: селектор хвилі має id і без нього переважує. */
+/* `!important`: the wave selector has an id and wins without it. */
 html.page-hidden .bar-fill::before {
   animation-play-state: paused !important;
 }
-/* Тексту нема (або він шукається довше секунди): як на телефоні – замість тексту велика обкладинка
-   з назвою й кнопками по центру, без другої маленької копії зліва. Зміна режиму – коротка поява. */
+/* No lyrics (or the search takes longer than a second): as on the phone, a large cover with the
+   title and buttons in the centre instead of the lyrics, without the second small copy on the left.
+   The mode change is a short fade-in. */
 .now-left,
 .now-lyrics {
   animation: now-swap-a var(--t) var(--effects);
@@ -2690,7 +2699,7 @@ body.fullscreen.idle .now-fullscreen {
 .ly-line.active {
   transform: scale(1.04);
   font-stretch: 120%;
-  /* Окремий шар: заливка слова перемальовує лише свій рядок, а не весь текст. */
+  /* A separate layer: filling a word repaints only its own line, not all the lyrics. */
   will-change: opacity;
 }
 .ly-line.active .ly-word {
@@ -2946,7 +2955,7 @@ body.fullscreen.idle .now-fullscreen {
   outline-offset: 0;
 }
 
-/* Гість «Слухати разом»: компактна плашка-чип над панеллю плеєра. */
+/* "Listen along" guest: a compact chip above the player bar. */
 .listen-banner {
   position: fixed;
   left: 50%;
@@ -3020,7 +3029,7 @@ body.fullscreen .listen-banner {
   width: 16px;
   height: 16px;
 }
-/* Хост: кнопка з навушниками підсвічена (aria-pressed), кількість слухачів – бейджем. */
+/* Host: the headphones button is highlighted (aria-pressed), the number of listeners is a badge. */
 #listen-open {
   position: relative;
 }
@@ -3074,7 +3083,7 @@ body.fullscreen .listen-banner {
 .listen-paused span {
   flex: 1;
 }
-/* Гість «Слухати разом» керує лише гучністю. */
+/* A "Listen along" guest controls only the volume. */
 html.listen-guest :is(#pb-prev, #pb-next, #pb-play, #pb-shuffle, #pb-repeat, #pb-progress, #now-controls) {
   opacity: 0.38;
   pointer-events: none;
@@ -3465,7 +3474,7 @@ html.remote #pb-mini {
   }
 }
 
-/* Коротке завантаження не блимає крутилкою. */
+/* A short load does not flash a spinner. */
 .loading {
   animation: fade-in var(--t-effects) var(--effects) 150ms backwards;
 }
@@ -3758,7 +3767,7 @@ html.remote #pb-mini {
   #go-forward {
     display: none;
   }
-  /* Ті самі кнопки у вузькому вікні ПК: рядок пошуку віддає їм місце. */
+  /* The same buttons in a narrow PC window: the search field gives its space to them. */
   .topbar {
     gap: 0;
   }

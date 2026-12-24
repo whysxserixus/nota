@@ -1,12 +1,13 @@
-//! Ручний зсув тексту (lyric offset) per-videoId: мапа у `lyric_offsets.json` поруч із config.json.
-//! Бачить Rust (щоб Discord-статус показував той самий рядок, що й UI) і доступний UI/пульту через
-//! команди. Значення – секунди; семантика знаку як в UI: ефективний час тексту = позиція + offset.
+//! Manual lyrics offset per videoId: a map in `lyric_offsets.json` next to config.json. Rust sees
+//! it (so that the Discord status shows the same line as the UI), and the UI/remote reach it
+//! through commands. The value is in seconds; the sign means the same as in the UI: effective
+//! lyrics time = position + offset.
 
 use crate::*;
 use std::collections::HashMap;
 use std::path::Path;
 
-/// Читає мапу videoId→offset(с) із файлу; відсутній/зламаний файл → порожня.
+/// Reads the videoId→offset(s) map from the file; a missing/broken file → empty.
 pub(crate) fn load(path: Option<&Path>) -> HashMap<String, f64> {
     let Some(path) = path else { return HashMap::new() };
     std::fs::read_to_string(path)
@@ -15,12 +16,13 @@ pub(crate) fn load(path: Option<&Path>) -> HashMap<String, f64> {
         .unwrap_or_default()
 }
 
-/// Офсет треку в секундах; 0, якщо не задано.
+/// Track offset in seconds; 0 if not set.
 pub(crate) fn get(shared: &Shared, video_id: &str) -> f64 {
     shared.lyric_offsets.locked().get(video_id).copied().unwrap_or(0.0)
 }
 
-/// Зберігає офсет треку (округлення до 0.1 с; 0 прибирає запис) і атомарно пише файл.
+/// Saves the track offset (rounded to 0.1 s; 0 removes the entry) and writes the file
+/// atomically.
 pub(crate) fn set(shared: &Shared, video_id: &str, offset: f64) {
     let offset = if offset.is_finite() { (offset * 10.0).round() / 10.0 } else { 0.0 };
     {

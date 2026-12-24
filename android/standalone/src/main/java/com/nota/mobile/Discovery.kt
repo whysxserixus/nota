@@ -33,10 +33,10 @@ object Discovery {
         return discover(context).map { pc.copy(base = it.base) }.firstOrNull { probe(it.base, it.token) }
     }
 
-    /** Швидка перевірка, чи живий збережений ПК за відомою адресою – без сканування мережі. */
+    /** Quick check whether the saved PC is alive at the known address – without scanning the network. */
     fun reachable(pc: Transfer.Pc): Boolean = probe(pc.base, pc.token)
 
-    /** Пейринг у два кроки: ПК і телефон показують однаковий код, далі чекаємо «Дозволити» на ПК. */
+    /** Two-step pairing: the PC and the phone show the same code, then we wait for "Allow" on the PC. */
     fun pair(found: Found, phone: String, onCode: (String) -> Unit): Transfer.Pc {
         val start = call("${found.base}/api/pair", JSONObject().put("name", phone), 10_000)
         val ticket = start.optString("ticket")
@@ -197,9 +197,11 @@ object Handoff {
 
     @Volatile var pending: Queue? = null
 
-    /** Локальних файлів ПК телефон не має: їх у черзі не забираємо, а замість поточного такого йде наступний трек. */
+    /** The phone does not have the PC's local files: they are left out of the queue, and if the current track
+        is one, the next track takes its place. */
     fun current(): Queue? {
-        // Черга Spotify теж лишається на ПК: на телефоні Nota грає лише YouTube Music.
+        // The Spotify queue stays on the PC too: on the phone Nota plays only YouTube
+        // Music.
         if (UiState.spotify) return null
         val all = UiState.queue
         val now = all.getOrNull(UiState.queueIndex) ?: return null
@@ -215,9 +217,10 @@ object Handoff {
     )
 }
 
-/** Обмін статистикою з курсорами: телефон шле лише нове з минулого разу, ПК відповідає лише своїм новим. */
+/** Statistics exchange with cursors: the phone sends only what is new since last time, the PC answers only
+    with its own new entries. */
 object StatsSync {
-    /** Перекриття на випадок треку, що почався до попередньої синхронізації, а записався після неї. */
+    /** Overlap for a track that started before the previous sync but was recorded after it. */
     private const val OVERLAP = 86_400L
 
     fun with(context: Context, pc: Transfer.Pc) {

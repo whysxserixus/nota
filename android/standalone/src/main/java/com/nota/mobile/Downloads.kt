@@ -33,8 +33,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Пісні, які YouTube Music сам завантажив у свою сторінку (потрібна передплата). Копії, їхній захист і строк дії –
- * справа сайту (`src/engine_offline.js`); тут – черга завантаження, список для екрана й відповідь, що зіграє без мережі.
+ * Songs that YouTube Music itself downloaded into its page (needs a subscription). The copies, their
+ * protection and expiry are the site's business (`src/engine_offline.js`); here are the download queue, the
+ * list for the screen and the answer to what will play offline.
  */
 object Downloads {
     class Copy(val track: JSONObject, val state: String, val bytes: Long, val total: Long, val expires: Long) {
@@ -42,21 +43,22 @@ object Downloads {
         val ready get() = state == "complete" && (expires == 0L || expires * 1000 > System.currentTimeMillis())
     }
 
-    /** Альбом чи плейлист, завантажений разом. */
+    /** An album or playlist downloaded as a whole. */
     class Group(val id: String, val type: String, val title: String, val cover: String, val ids: List<String>)
 
-    /** Скільки пісень сайт качає водночас і скільки спроб дістає одна. */
+    /** How many songs the site downloads at once and how many attempts each one gets. */
     private const val PARALLEL = 3
     private const val TRIES = 3
     private const val STALLED_MS = 60_000L
-    /** Сайт навіть не взявся: цю пісню він не віддає. */
+    /** The site did not even start: it does not provide this song. */
     private const val REFUSED_MS = 20_000L
     private const val STEP_MS = 1_500L
     const val RESERVE = 1_000_000_000L
-    /** Opus 256 кбіт/с – стільки віддає YouTube Music. Довгі записи – майже завжди відео, а їх сайт зберігає з картинкою. */
+    /** Opus 256 kbps is what YouTube Music serves. Long recordings are almost always videos, and the site
+        stores those with the picture. */
     private const val SONG_BYTES = 34_000L
     private const val VIDEO_BYTES = 120_000L
-    /** Довші за 20 хв записи з плейлистом не качаємо: один десятигодинний «loop» займає 4 ГБ. */
+    /** Recordings over 20 min are not downloaded with a playlist: a single ten-hour "loop" takes 4 GB. */
     private const val LONG_SECONDS = 20 * 60
     private const val WARN_DAYS = 7
 
@@ -71,17 +73,17 @@ object Downloads {
         private set
     var groups by mutableStateOf<List<Group>>(emptyList())
         private set
-    /** Скільки пісень було в поточному завданні – для «12 з 62». */
+    /** How many songs the current job had – for "12 of 62". */
     var batch by mutableStateOf(0)
         private set
-    /** Чому завантаження стоїть; null – не стоїть. */
+    /** Why the download is stalled; null – it is not. */
     var problem by mutableStateOf<String?>(null)
         private set
     var paused by mutableStateOf(false)
         private set
     var wifiOnly by mutableStateOf(true)
         private set
-    /** Рушій обіцяє не викидати копії, коли на телефоні закінчується місце. */
+    /** The engine promises not to evict the copies when the phone runs out of space. */
     var persisted by mutableStateOf<Boolean?>(null)
         private set
 
@@ -96,9 +98,9 @@ object Downloads {
     val any get() = copies.values.any { it.ready }
 
     fun has(id: String) = copies[id]?.ready == true
-    /** Без мережі грає лише завантажене. */
+    /** Offline, only downloaded songs play. */
     fun playable(id: String) = Net.online || has(id)
-    /** Скільки разів він слухав кожну пісню: найулюбленіші вгорі, за рівності – новіші. */
+    /** How many times the user listened to each song: favourites on top, newer first on a tie. */
     var plays by mutableStateOf<Map<String, Int>>(emptyMap())
         private set
     val tracks: List<TrackUi> get() = copies.values.filter { it.ready }.map { TrackUi.from(it.track) }.asReversed()
@@ -127,7 +129,7 @@ object Downloads {
             val copy = Copy(item.optJSONObject("track") ?: JSONObject(), item.optString("state"), item.optLong("bytes"), item.optLong("total"), item.optLong("expires"))
             copy.id to copy
         }
-        // Доки статистику не прочитано, порядок – як минулого разу.
+        // Until the statistics are read, the order is the same as last time.
         plays = objects(saved.optJSONArray("copies")).associate { Player.id(it.optJSONObject("track") ?: JSONObject()) to it.optInt("plays") }
         waiting = objects(saved.optJSONArray("waiting"))
         failed = objects(saved.optJSONArray("failed"))
@@ -228,7 +230,7 @@ object Downloads {
         save()
     }
 
-    /** Усе, що сайт робив зараз, лишається на півдорозі й продовжиться з того ж місця. */
+    /** Everything the site was doing stops halfway and later continues from the same place. */
     private fun halt() {
         active.keys.forEach { Engine.copies("pause", it) }
         active.clear()
@@ -260,7 +262,8 @@ object Downloads {
 
     private fun feed() {
         val now = SystemClock.elapsedRealtime()
-        // Сайт качає по одній: поки йде довгий мікс, решта чекає за ним, а не зависла.
+        // The site downloads one at a time: while a long mix is in progress, the rest is
+        // waiting for it, not stuck.
         val moving = active.any { (id, attempt) -> copies[id]?.let { it.bytes != attempt.bytes } == true }
         for ((id, attempt) in active.toList()) {
             val copy = copies[id]
@@ -270,7 +273,7 @@ object Downloads {
                 val count = (tries[id] ?: 0) + 1
                 tries[id] = count
                 val track = waiting.firstOrNull { Player.id(it) == id } ?: continue
-                // Невдалу ставимо в кінець: поки грузяться інші, причина могла минути.
+                // A failed one goes to the end: while others download, the cause may pass.
                 waiting = waiting.filter { it !== track } + if (count < TRIES) listOf(track) else emptyList()
                 if (count >= TRIES) failed = failed + track
                 save()
@@ -285,7 +288,7 @@ object Downloads {
         }
     }
 
-    /** Звіт сторінки: `all` – увесь список, інакше лише зміни. */
+    /** Report from the page: `all` – the whole list, otherwise only the changes. */
     fun onPage(data: JSONObject) {
         val next = LinkedHashMap(if (data.optBoolean("all")) emptyMap() else copies)
         val changed = objects(data.optJSONArray("changed"))
@@ -318,7 +321,7 @@ object Downloads {
         .put("type", "track").put("videoId", item.optString("id")).put("title", item.optString("title")).put("artist", item.optString("artist"))
         .put("album", JSONObject().put("name", item.optString("album")).put("id", "")).put("duration", item.optInt("duration")).put("cover", item.optString("cover"))
 
-    /** Обкладинки тих розмірів, які малюють список, плеєр і сповіщення. */
+    /** Covers in the sizes drawn by the list, the player and the notification. */
     private fun keepCover(track: JSONObject) {
         val cover = track.optString("cover")
         if (cover.isEmpty()) return
@@ -334,7 +337,7 @@ object Downloads {
     fun size(bytes: Long): String =
         if (bytes >= 1_000_000_000) "%.1f %s".format(I18n.locale, bytes / 1e9, tr("ГБ")) else "${bytes / 1_000_000} ${tr("МБ")}"
 
-    /** Екран має показати завантажене: просили пісню, якої без мережі не зіграти. */
+    /** The screen should show the downloads: the requested song cannot be played offline. */
     var offered by mutableStateOf(0)
         private set
     fun offer() {
@@ -347,14 +350,15 @@ object Downloads {
     private fun strings(array: JSONArray?) = (0 until (array?.length() ?: 0)).map { array!!.optString(it) }
 }
 
-/** Тримає процес і Wi-Fi, поки сайт завантажує пісні з вимкненим екраном. */
+/** Keeps the process and Wi-Fi alive while the site downloads songs with the screen off. */
 class DownloadService : Service() {
     companion object {
         private const val CHANNEL = "downloads"
         private const val NOTIFICATION = 3
 
         fun start(context: Context) {
-            // У фоні Android може не дозволити: тоді завантаження піде далі, щойно Nota відкриють.
+            // Android may refuse in the background: then the download continues as soon as
+            // Nota is opened.
             runCatching { ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java)) }
         }
     }

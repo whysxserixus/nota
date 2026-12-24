@@ -9,17 +9,18 @@ import org.json.JSONObject
 import kotlinx.coroutines.launch
 import kotlin.concurrent.thread
 
-/** «Продовжити»: черга, трек і позиція переживають перезапуск. Відновлення лише показує їх, двигун не чіпає. */
+/** "Continue": the queue, track and position survive a restart. Restoring only shows them, the engine is left
+    alone. */
 object Resume {
     private const val BEHIND = 20
     private const val AHEAD = 600
     private const val STEP_MS = 5_000L
 
-    /** Уже щось заграло після запуску – пропонувати продовження нема чого. */
+    /** Something has already played after launch – there is nothing to offer to continue. */
     var begun by mutableStateOf(false)
         private set
 
-    /** Свіжіший трек з іншого пристрою: пропонуємо поруч, а свою чергу не чіпаємо. */
+    /** A more recent track from another device: offer it alongside, leaving our own queue alone. */
     var other by mutableStateOf<Handoff.Queue?>(null)
 
     private val prefs get() = App.context.getSharedPreferences("nota", Context.MODE_PRIVATE)
@@ -40,7 +41,8 @@ object Resume {
             show(tracks, saved!!.optInt("index"), at)
             return
         }
-        // Перший запуск після оновлення: черги ще не зберігали, але прослухане вже є в статистиці.
+        // First launch after an update: the queue was never saved yet, but the statistics
+        // already hold what was played.
         thread {
             val recent = Stats.recentTracks(30)
             if (recent.isNotEmpty()) uiScope.launch {
@@ -56,7 +58,8 @@ object Resume {
         index = Player.index
     }
 
-    /** На кожну зміну плеєра: черга – коли змінилась, позиція – раз на кілька секунд і на паузі. */
+    /** On every player change: the queue – when it changed, the position – once every few
+        seconds and on pause. */
     fun onPlayer(state: JSONObject) {
         if (Player.playing) begun = true
         if (Player.queue !== queue || Player.index != index) {

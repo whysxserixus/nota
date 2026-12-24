@@ -1,21 +1,23 @@
-//! Сторінка головного вікна: поки Nota довго в треї, її вивантажено (about:blank), а на показ вона вантажиться знову.
-//! Вікно лишається тим самим: на його HWND тримаються місце на екрані, кнопки панелі задач, медіаклавіші
-//! й блимання при пейрингу. Що було відкрито, запам'ятовує й відновлює сама сторінка (`ui/rest.js`).
+//! Page of the main window: while Nota stays in the tray for long it is unloaded (about:blank), and it loads
+//! again when shown. The window stays the same: its HWND holds the place on screen, the taskbar buttons, the
+//! media keys and the flashing during pairing. What was open is remembered and restored by the page itself
+//! (`ui/rest.js`).
 
 use crate::*;
 use std::sync::atomic::AtomicU8;
 
 const PAGE_REST: Duration = Duration::from_secs(5 * 60);
-/// Тост, який не було кому показати, застаріває.
+/// A toast that nobody was there to see becomes outdated.
 const NOTICE_TTL: Duration = Duration::from_secs(10);
 
-/// Вантажиться: слухачів подій ще нема.
+/// Loading: there are no event listeners yet.
 const COMING: u8 = 0;
 const HERE: u8 = 1;
 const GONE: u8 = 2;
-/// Змінюється лише в головному потоці, разом із `navigate`: показ і вивантаження не переплітаються.
+/// Changes only on the main thread, together with `navigate`: showing and unloading do not
+/// interleave.
 static PAGE: AtomicU8 = AtomicU8::new(COMING);
-/// Росте з кожним хованням і показом: старий відлік бачить, що він уже не свій.
+/// Grows with every hide and show: an old countdown sees that it is no longer valid.
 static TURN: AtomicU64 = AtomicU64::new(0);
 static HOME: Mutex<Option<tauri::Url>> = Mutex::new(None);
 static NOTICES: Mutex<Vec<Notice>> = Mutex::new(Vec::new());
@@ -27,7 +29,7 @@ struct Notice {
 }
 
 fn rest_after() -> Duration {
-    // Лише для перевірки в debug-збірці: `NOTA_PAGE_REST=10` – вивантажити через 10 с.
+    // Only for checks in a debug build: `NOTA_PAGE_REST=10` – unload after 10 s.
     #[cfg(debug_assertions)]
     if let Some(secs) = std::env::var("NOTA_PAGE_REST").ok().and_then(|v| v.parse().ok()) {
         return Duration::from_secs(secs);
@@ -39,8 +41,8 @@ fn hidden(app: &AppHandle) -> bool {
     app.get_webview_window("main").is_some_and(|main| !main.is_visible().unwrap_or(true))
 }
 
-/// Головне вікно сховали: через `PAGE_REST` питаємо сторінку, чи можна її вивантажити. Вона відповідає
-/// `page_rest` або мовчить, коли відкрито діалог (там міг лишитися набраний текст), – тоді питаємо знову.
+/// The main window was hidden: after `PAGE_REST` ask the page whether it can be unloaded. It answers with
+/// `page_rest`, or stays silent when a dialog is open (typed text may be left there) – then ask again.
 pub(crate) fn rest_later(app: &AppHandle) {
     if !app.state::<Shared>().config.locked().unload_page {
         return;
@@ -58,18 +60,21 @@ pub(crate) fn rest_later(app: &AppHandle) {
     });
 }
 
-/// Сторінка запам'ятала своє місце й зняла слухачів подій: далі вона або порожня, або нова.
+/// The page remembered its place and removed the event listeners: from here it is either
+/// empty or new.
 #[tauri::command]
 pub(crate) fn page_rest(window: WebviewWindow) {
     let main = window.clone();
     let _ = window.run_on_main_thread(move || {
-        // Перехід обриває відповідь на цю ж команду, і Tauri може надіслати її вдруге іншим каналом.
+        // The navigation cuts off the answer to this very command, and Tauri may send it a
+        // second time through another channel.
         if PAGE.load(Ordering::Relaxed) != HERE {
             return;
         }
         let Ok(home) = main.url() else { return };
         *HOME.locked() = Some(home.clone());
-        // Вікно встигли показати, поки сторінка збиралась: слухачів уже нема, тож вантажимо її наново.
+        // The window was shown while the page was getting ready: the listeners are gone, so
+        // load it anew.
         let shown = main.is_visible().unwrap_or(true);
         PAGE.store(if shown { COMING } else { GONE }, Ordering::Relaxed);
         let target = if shown { home } else { "about:blank".parse().expect("about:blank") };
@@ -81,7 +86,7 @@ pub(crate) fn page_rest(window: WebviewWindow) {
     });
 }
 
-/// Головне вікно показують (або ось-ось покажуть): вивантажену сторінку вантажимо знову.
+/// The main window is shown (or is about to be): load the unloaded page again.
 pub(crate) fn wake(app: &AppHandle) {
     TURN.fetch_add(1, Ordering::Relaxed);
     let handle = app.clone();
@@ -100,7 +105,8 @@ pub(crate) fn wake(app: &AppHandle) {
     });
 }
 
-/// Сторінка вже слухає події: віддаємо свіжі повідомлення й запит на пейринг, що прийшли, поки її не було.
+/// The page already listens to events: deliver the fresh messages and the pairing request that came while
+/// it was absent.
 #[tauri::command]
 pub(crate) fn page_ready(app: AppHandle) {
     PAGE.store(HERE, Ordering::Relaxed);
@@ -114,7 +120,7 @@ fn fresh(notices: Vec<Notice>, now: Instant) -> Vec<Notice> {
     notices.into_iter().filter(|n| now.duration_since(n.at) < NOTICE_TTL).collect()
 }
 
-/// Одноразове повідомлення (тост) усім вікнам і пультам; головне вікно, що саме вантажиться, отримає його потім.
+/// A one-off message (toast) to all windows and remotes; a main window that is still loading gets it later.
 pub(crate) fn notice(app: &AppHandle, event: &'static str, payload: impl Serialize) {
     let payload = serde_json::to_value(payload).unwrap_or_default();
     if PAGE.load(Ordering::Relaxed) != HERE {

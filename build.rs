@@ -1,4 +1,5 @@
-/// Коміт збірки: номер версії в тестових збірок однаковий, тож без нього їх не розрізнити.
+/// Build commit: test builds share the same version number, so without it they cannot be
+/// told apart.
 fn stamp() {
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git").args(args).output().ok().filter(|out| out.status.success())?;

@@ -53,7 +53,8 @@ object Stats {
 
     fun since(at: Long): JSONArray = JSONArray(load().filter { it.optLong("at") > at })
 
-    /** Скільки разів грала пісня: за id і за назвою з виконавцем, бо в однієї пісні буває кілька id. */
+    /** How many times a song was played: by id and by title with artist, because one song may have
+        several ids. */
     fun counts(): Map<String, Int> {
         val out = HashMap<String, Int>()
         for (play in load()) {
@@ -68,7 +69,7 @@ object Stats {
 
     fun latest(): Long = load().maxOfOrNull { it.optLong("at") } ?: 0L
 
-    /** Дописує прослуховування з ПК, яких ще немає (ключ – час початку й videoId). */
+    /** Adds plays from the PC that are not here yet (the key is the start time and videoId). */
     fun merge(plays: JSONArray) {
         val f = file ?: return
         val current = load()
@@ -84,7 +85,7 @@ object Stats {
         }
     }
 
-    /** Останні прослухані треки без повторів, найсвіжіший перший. */
+    /** Recently played tracks without repeats, newest first. */
     fun recentTracks(limit: Int): List<JSONObject> = load().sortedByDescending { it.optLong("at") }
         .mapNotNull { it.optJSONObject("track") }.filter { it.optString("videoId").isNotEmpty() }
         .distinctBy { it.optString("videoId") }.take(limit)

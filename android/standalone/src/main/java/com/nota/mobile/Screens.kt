@@ -93,7 +93,7 @@ suspend fun Backend.page(id: String, kind: String): JSONObject {
     return page
 }
 
-/** Збережене належить YouTube Music цього телефона: пульту ПК воно не підходить. */
+/** The saved copy belongs to YouTube Music on this phone: it does not suit the PC remote. */
 private fun Backend.saved(name: String): JSONObject? = if (this is LocalBackend) Store.read(name) else null
 
 sealed interface Load<out T> {
@@ -170,15 +170,16 @@ internal fun tracksOf(data: JSONObject): List<JSONObject> =
 
 fun playCollection(backend: Backend, item: ShelfItem, shuffle: Boolean = false) {
     uiScope.launch {
-        // Першу сторінку граємо одразу, не чекаючи всіх continuation: великий мікс/плейлист із all=true
-        // тягнув десятки запитів через двигун (до ~хвилини до старту).
-        // Збережену сторінку граємо й до готовності двигуна.
+        // The first page plays at once, without waiting for all continuations: a big
+        // mix/playlist with all=true pulled dozens of requests through the engine (up to a
+        // minute before the start). A saved page plays even before the engine is ready.
         val saved = withContext(Dispatchers.IO) { backend.saved("page-${item.id}") }
         var tracks = tracksOf(saved ?: backend.patient("page", item.id) ?: return@launch)
         if (tracks.isEmpty()) return@launch
         if (shuffle) tracks = tracks.shuffled()
         backend.play(tracks, 0)
-        // Решту плейлиста довантажуємо у фоні й доливаємо в чергу (без перемішування – порядок збережено).
+        // The rest of the playlist is loaded in the background and added to the queue (without
+        // shuffling – the order is kept).
         if (item.type == "playlist" && !shuffle && saved == null) {
             uiScope.launch {
                 val full = runCatching { backend.page(item.id, item.type) }.getOrNull() ?: return@launch
@@ -305,7 +306,7 @@ private suspend fun loadHome(backend: Backend, mood: String): HomeData = corouti
     val radios = async { if (mood.isEmpty()) runCatching { personalRadios(backend) }.getOrDefault(emptyList()) else emptyList() }
     val data = home.await()
     var sections = objects(data.optJSONArray("sections"))
-    // Доповнення не тримають Головну: що не встигло, того цього разу нема.
+    // Extras do not hold up Home: whatever is late is left out this time.
     val personal = withTimeoutOrNull(8_000) { radios.await() } ?: emptyList()
     radios.cancel()
     var picks: PicksBlock? = null
@@ -346,7 +347,7 @@ private fun savedHome(backend: Backend, mood: String): HomeData? {
     return if (blocks.isEmpty()) null else HomeData(objects(data.optJSONArray("moods")).map { it.optString("params") to it.optString("title") }, blocks)
 }
 
-/** Коли Головна зовсім недавня, перезапуск і перехід між вкладками її не перетрушують. */
+/** While Home is very recent, a restart or switching tabs does not reshuffle it. */
 private const val HOME_FRESH_MS = 10 * 60_000L
 
 @Composable
@@ -355,7 +356,8 @@ fun HomeView(ctx: Ctx, route: Route.Home) {
         ctx.backend, route to I18n.lang, { savedHome(ctx.backend, route.mood) },
         fresh = { route.nonce == 0 && Store.age("home-${route.mood}") < HOME_FRESH_MS },
     ) { loadHome(ctx.backend, route.mood) }
-    // Мікси й нещодавнє складає сам телефон – вони є завжди, хоч би що з YouTube Music.
+    // Mixes and recent tracks are put together by the phone itself – they are always there,
+    // whatever happens to YouTube Music.
     val mixes by produceState<MixBlock?>(null, route.nonce, I18n.lang) { value = withContext(Dispatchers.IO) { mixBlock() } }
     val recent by produceState(emptyList<ShelfItem>(), ctx.backend, UiState.track == null) {
         value = ctx.backend.recentTracks(20).map { ShelfItem.from(it) }.filter { it.id.isNotEmpty() }
@@ -460,7 +462,8 @@ fun LibraryView(ctx: Ctx, route: Route.Library) {
     val tab = route.tab
     var nonce by remember { mutableIntStateOf(0) }
     val currentId = UiState.track?.videoId
-    // Чи є вхід, знає лише готовий двигун; до того показуємо збережену бібліотеку.
+    // Only a ready engine knows whether the user is signed in; until then show the saved
+    // library.
     if (!UiState.loggedIn && ctx.backend.link == EngineStatus.Ready && (ctx.remoteMode || UiState.ready)) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = viewPadding) {
             item { H1(tr("Бібліотека")) }

@@ -61,18 +61,19 @@ impl Record {
 #[derive(Default)]
 pub struct Query {
     pub title: String,
-    /// Головний виконавець; решта – у `guests`.
+    /// The main artist; the rest are in `guests`.
     pub artist: String,
     pub guests: Vec<String>,
     pub album: String,
     pub duration: f64,
-    /// Назва зі Spotify: уточнення версії стоять у ній за правилами («Назва - Live», «Назва - Remastered 2011»),
-    /// тож текст іншої версії видно й без звірки з YouTube Music – такий відкидаємо.
+    /// A title from Spotify: version qualifiers follow rules there ("Title - Live", "Title - Remastered
+    /// 2011"), so lyrics of another version are visible even without checking against YouTube Music – such
+    /// lyrics are rejected.
     pub spotify: bool,
 }
 
 impl Query {
-    /// Назва без приміток, які не змінюють запису.
+    /// The title without notes that do not change the recording.
     fn plain_title(&self) -> String {
         let title = clean_title(&self.title);
         if self.spotify { spotify_title(&title, &self.guests) } else { title }
@@ -83,8 +84,8 @@ impl Query {
     }
 }
 
-/// «Назва - Remastered 2011», «Назва - From "Фільм"», «Назва (with Гість)» → «Назва». Концерт, ремікс чи
-/// акустика лишаються: це інший запис.
+/// "Title - Remastered 2011", "Title - From "Film"", "Title (with Guest)" → "Title". A concert, remix or
+/// acoustic version stays: it is another recording.
 fn spotify_title(title: &str, guests: &[String]) -> String {
     let mut out = title;
     while let Some((head, tail)) = out.rsplit_once(" - ") {
@@ -108,7 +109,7 @@ pub fn base_url() -> String {
     std::env::var("NOTA_LRCLIB").unwrap_or_else(|_| "https://lrclib.net".to_string())
 }
 
-/// У debug-збірці сценарії підміняють і BetterLyrics.
+/// In a debug build scenarios replace BetterLyrics too.
 fn better_url() -> String {
     #[cfg(debug_assertions)]
     if let Ok(fake) = std::env::var("NOTA_BETTER") {
@@ -229,7 +230,8 @@ pub fn parse_ttml(ttml: &str) -> Vec<Line> {
 }
 
 pub async fn better(http: &reqwest::Client, key: &str, q: &Query) -> Option<Lyrics> {
-    // BetterLyrics не каже, яку саме версію знайшов: для концерту чи ремікса зі Spotify це міг бути текст студійної.
+    // BetterLyrics does not say which version it found: for a concert or remix from Spotify it could be the
+    // studio lyrics.
     if q.spotify && !title_versions(&q.title).is_empty() {
         return None;
     }
@@ -250,7 +252,7 @@ pub async fn better(http: &reqwest::Client, key: &str, q: &Query) -> Option<Lyri
         plain: String::new(),
         source: BETTER.into(),
     })?;
-    // Рядкового тексту з YouTube Music, якому `prefer` віддав би перевагу, у Spotify нема.
+    // Spotify has no line-synced lyrics from YouTube Music that `prefer` would favour.
     (!q.spotify || fits(&found, q.duration)).then_some(found)
 }
 
@@ -491,17 +493,19 @@ pub fn combine(key: &str, ytm: Option<&Ytm>, lrclib: Lyrics) -> Lyrics {
     ytm.and_then(|y| y.plain(key)).unwrap_or(lrclib)
 }
 
-/// Чи це synced-текст з YouTube Music (мітка «YouTube Music…» ставить `Ytm::label`).
+/// Whether these are synced lyrics from YouTube Music (the "YouTube Music…" label is set by
+/// `Ytm::label`).
 fn is_ytm_synced(l: &Lyrics) -> bool {
     l.status == "synced" && l.source.starts_with("YouTube Music")
 }
 
-/// Запас для перевірки узгодженості пословного тексту з треком.
+/// Tolerance for checking that word-by-word lyrics match the track.
 const FITS_GRACE: f64 = 5.0;
 
-/// Чи узгоджений пословний BetterLyrics з треком: останній рядок не виходить за тривалість більше
-/// ніж на `FITS_GRACE`, а перший – починається в межах треку. Інший майстеринг дає сталий зсув,
-/// і такий текст краще поступитися YTM-synced. Без відомої тривалості не судимо.
+/// Whether the word-by-word BetterLyrics text matches the track: the last line does not run past
+/// the duration by more than `FITS_GRACE`, and the first one starts within the track. A different
+/// mastering gives a constant shift, and such lyrics had better give way to the YTM-synced ones.
+/// With an unknown duration we do not judge.
 pub fn fits(words: &Lyrics, duration: f64) -> bool {
     if duration <= 0.0 {
         return true;
@@ -516,8 +520,9 @@ pub fn fits(words: &Lyrics, duration: f64) -> bool {
     last <= duration + FITS_GRACE && first <= duration
 }
 
-/// Якщо є YTM synced-текст, а пословний BetterLyrics не узгоджений з треком (інший реліз, сталий
-/// зсув) – віддаємо перевагу YTM-synced; інакше показуємо пословний. Нема пословного – беремо `lines`.
+/// If there are YTM synced lyrics and the word-by-word BetterLyrics text does not match the track
+/// (another release, a constant shift), prefer the YTM-synced ones; otherwise show the word-by-word
+/// text. No word-by-word text – take `lines`.
 pub fn prefer(words: Option<Lyrics>, lines: Lyrics, duration: f64) -> Lyrics {
     match words {
         Some(w) if !is_ytm_synced(&lines) || fits(&w, duration) => w,
@@ -527,7 +532,8 @@ pub fn prefer(words: Option<Lyrics>, lines: Lyrics, duration: f64) -> Lyrics {
 
 fn pick<'a>(records: &'a [Record], q: &Query) -> Option<&'a Record> {
     let duration = q.duration;
-    // Допуск тривалості ±2 с: у ширші межі (раніше ±6) легко потрапляв інший майстеринг і давав зсув.
+    // Duration tolerance ±2 s: a wider one (±6 before) easily let in a different mastering and
+    // caused a shift.
     let close = |r: &&Record| duration <= 0.0 || (r.duration - duration).abs() <= 2.0;
     let by_diff = |a: &&Record, b: &&Record| {
         (a.duration - duration)
@@ -674,7 +680,7 @@ mod tests {
         ] {
             assert_eq!(spotify(title, &["Halsey", "Khalid"]).plain_title(), plain, "{title}");
         }
-        // У YouTube Music після тире стоїть сама назва.
+        // In YouTube Music the title itself goes after the dash.
         assert_eq!(Query { title: "Rammstein - Radio".into(), ..Default::default() }.plain_title(), "Rammstein - Radio");
     }
 
@@ -687,7 +693,7 @@ mod tests {
         assert_eq!(picked("Hurt - 2011 Remaster"), Some("Hurt"));
         assert_eq!(picked("Hurt - Live at Wembley"), Some("Hurt (Live)"));
         assert_eq!(picked("Hurt - Acoustic"), None);
-        // Поза Spotify усе як було: вирішує тривалість.
+        // Outside Spotify everything is as before: the duration decides.
         assert!(pick(&records, &Query { title: "Hurt - Acoustic".into(), duration: 200.0, ..Default::default() }).is_some());
     }
 
@@ -790,10 +796,10 @@ mod tests {
     #[test]
     fn fits_flags_lyrics_beyond_duration() {
         assert!(fits(&better_lyrics(2.0, 100.0), 200.0));
-        assert!(fits(&better_lyrics(2.0, 203.0), 200.0)); // +3 ≤ запас 5
-        assert!(!fits(&better_lyrics(2.0, 210.0), 200.0)); // останній рядок на +10
-        assert!(!fits(&better_lyrics(250.0, 260.0), 200.0)); // перший рядок за межами треку
-        assert!(fits(&better_lyrics(2.0, 999.0), 0.0)); // тривалість невідома – не судимо
+        assert!(fits(&better_lyrics(2.0, 203.0), 200.0)); // +3 ≤ tolerance 5
+        assert!(!fits(&better_lyrics(2.0, 210.0), 200.0)); // last line at +10
+        assert!(!fits(&better_lyrics(250.0, 260.0), 200.0)); // first line outside the track
+        assert!(fits(&better_lyrics(2.0, 999.0), 0.0)); // duration unknown – do not judge
     }
 
     #[test]

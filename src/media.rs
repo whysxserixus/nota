@@ -1,6 +1,7 @@
-//! Медіаклавіші, коли своєї медіасесії нема в кого взяти: двигун спить (разом зі сторінкою YouTube Music
-//! вивантажується і її сесія) або грає Spotify (плеєр SDK не знає черги Nota). Тоді ⏯ ⏭ ⏮ на клавіатурі
-//! (і в панелі гучності Windows) ловить сесія SMTC головного вікна. Далі знову працює сесія сторінки.
+//! Media keys when there is no media session to borrow: the engine sleeps (its session is unloaded with
+//! the YouTube Music page) or Spotify is playing (the SDK player does not know Nota's queue). Then ⏯ ⏭ ⏮
+//! on the keyboard (and in the Windows volume panel) are caught by the SMTC session of the main window.
+//! Afterwards the page's session works again.
 
 use crate::*;
 use ::windows::{
@@ -13,7 +14,7 @@ use ::windows::{
     Win32::{Foundation::HWND, System::WinRT::ISystemMediaTransportControlsInterop},
 };
 
-/// Що показує сесія.
+/// What the session shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Show {
     title: String,
@@ -22,7 +23,7 @@ struct Show {
 }
 
 static WANTED: Mutex<Option<Show>> = Mutex::new(None);
-/// Сесія й підписка на кнопки (щоб зняти її, коли стане не потрібна).
+/// The session and the button subscription (to remove it when no longer needed).
 static SESSION: Mutex<Option<(SystemMediaTransportControls, i64)>> = Mutex::new(None);
 
 fn wanted(app: &AppHandle) -> Option<Show> {
@@ -30,7 +31,7 @@ fn wanted(app: &AppHandle) -> Option<Show> {
     let pb = shared.playback.locked();
     let track = pb.current();
     let spotify = pb.service == Source::Spotify;
-    // Вікно локальних файлів має свою медіасесію, як і сторінка двигуна.
+    // The local files window has its own media session, like the engine page.
     let files = track.is_some_and(Track::is_local) && app.get_webview_window(local::WINDOW).is_some();
     (spotify || (engine_asleep() && !files)).then(|| Show {
         title: track.map(|t| t.title.clone()).unwrap_or_default(),
@@ -39,18 +40,19 @@ fn wanted(app: &AppHandle) -> Option<Show> {
     })
 }
 
-/// Відкриває, оновлює або знімає сесію. Кличеться на кожну зміну стану, тож без змін виходить одразу.
+/// Opens, updates or removes the session. Called on every state change, so without changes it returns
+/// at once.
 pub(crate) fn update(app: &AppHandle) {
     let next = wanted(app);
     if std::mem::replace(&mut *WANTED.locked(), next.clone()) == next {
         return;
     }
     let Some(hwnd) = app.get_webview_window("main").and_then(|main| main.hwnd().ok()) else { return };
-    // HWND не Send: у потік вікна передаємо число.
+    // HWND is not Send: a number is passed to the window's thread.
     let hwnd = hwnd.0 as isize;
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        // Поки виклик чекав своєї черги, бажане могло змінитись: беремо останнє.
+        // What is wanted may have changed while the call waited its turn: take the latest.
         let result = match WANTED.locked().clone() {
             Some(show) => open(&handle, HWND(hwnd as _), &show),
             None => {

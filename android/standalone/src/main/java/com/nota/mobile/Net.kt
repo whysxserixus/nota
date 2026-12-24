@@ -9,15 +9,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-/** Чи є в телефона мережа взагалі. Чи відповідає сам YouTube Music, знає лише двигун. */
+/** Whether the phone has a network at all. Only the engine knows whether YouTube Music itself answers. */
 object Net {
     var online by mutableStateOf(true)
         internal set
 
-    /** Мобільний інтернет чи роздача: завантажувати музику за замовчуванням не варто. */
+    /** Mobile data or a hotspot: by default music should not be downloaded over it. */
     var metered by mutableStateOf(false)
         private set
-    /** Мережа є, але інтернету за нею Android не бачить: чужий Wi-Fi зі входом, роумінг без пакета. */
+    /** There is a network, but Android sees no internet behind it: someone's Wi-Fi with a login
+        page, roaming without a data plan. */
     var dead = false
         private set
 

@@ -24,7 +24,7 @@ impl Rect {
 pub struct Saved {
     pub rect: Option<Rect>,
     pub maximized: bool,
-    /// Де востаннє стояв міні-плеєр (фізичні пікселі).
+    /// Where the mini player was last (physical pixels).
     pub mini: Option<Rect>,
 }
 
@@ -36,9 +36,10 @@ pub struct Screen {
     pub primary: bool,
 }
 
-/// Розміри головного вікна, логічні пікселі. `default` і `min` – внутрішня область (без рамки),
-/// `frame` – рамка й заголовок навколо неї. `Rect` головного вікна – зовнішня позиція й внутрішній розмір
-/// (так їх читає `outer_position`/`inner_size` і ставить `set_position`/`set_size`).
+/// Sizes of the main window, logical pixels. `default` and `min` are the inner area (without the frame),
+/// `frame` is the frame and title bar around it. The `Rect` of the main window is the outer position and
+/// inner size (that is how `outer_position`/`inner_size` read them and `set_position`/`set_size` set
+/// them).
 #[derive(Clone, Copy, Debug)]
 pub struct Sizes {
     pub default: (f64, f64),
@@ -63,8 +64,9 @@ pub fn choose(saved: Option<Rect>, screens: &[Screen], wanted: &str, sizes: Size
     Some(centered(saved, screen, sizes))
 }
 
-/// Вікно по центру робочої області `screen`. Збережений розмір, що разом з рамкою не влазить у область
-/// (зазвичай це записана геометрія розгорнутого вікна), не беремо – тоді стандартний.
+/// A window centred in the work area of `screen`. A saved size that does not fit the area together
+/// with the frame (usually the recorded geometry of a maximised window) is not used – then the default
+/// one is.
 fn centered(saved: Option<Rect>, screen: &Screen, sizes: Sizes) -> Rect {
     let (w, h) = match saved.filter(|rect| fits(rect, screen, sizes)) {
         Some(rect) => (rect.w, rect.h),
@@ -81,8 +83,8 @@ fn centered(saved: Option<Rect>, screen: &Screen, sizes: Sizes) -> Rect {
     }
 }
 
-/// Вікно, що разом з рамкою влазить у робочу область, лише посуваємо всередину; більше за неї –
-/// ставимо по центру стандартного розміру.
+/// A window that fits the work area together with its frame is only moved inside; a larger one
+/// is centred at the default size.
 fn fit(rect: Rect, screen: &Screen, sizes: Sizes) -> Rect {
     if !fits(&rect, screen, sizes) {
         return centered(None, screen, sizes);
@@ -95,7 +97,7 @@ fn fits(rect: &Rect, screen: &Screen, sizes: Sizes) -> bool {
     rect.w + frame_w <= screen.area.w && rect.h + frame_h <= screen.area.h
 }
 
-/// Обрізає розмір до робочої області й посуває вікно всередину.
+/// Cuts the size to the work area and moves the window inside.
 fn pull_inside(rect: Rect, screen: &Screen, sizes: Sizes) -> Rect {
     let area = screen.area;
     let (frame_w, frame_h) = physical(sizes.frame, screen.scale);
@@ -105,7 +107,8 @@ fn pull_inside(rect: Rect, screen: &Screen, sizes: Sizes) -> Rect {
     Rect { x, y, w, h }
 }
 
-/// Внутрішній розмір: не менший за `min`, але разом з рамкою не більший за робочу область.
+/// Inner size: no smaller than `min`, but together with the frame no larger than the work
+/// area.
 fn clip((w, h): (u32, u32), screen: &Screen, sizes: Sizes) -> (u32, u32) {
     let area = screen.area;
     let (min_w, min_h) = physical(sizes.min, screen.scale);
@@ -118,7 +121,7 @@ pub fn physical((w, h): (f64, f64), scale: f64) -> (u32, u32) {
     ((w * scale).round() as u32, (h * scale).round() as u32)
 }
 
-/// Монітор, на якому центр `rect`; якщо такого нема – основний.
+/// The monitor holding the centre of `rect`; if there is none, the primary one.
 pub fn screen_at(rect: Rect, screens: &[Screen]) -> Option<&Screen> {
     screens
         .iter()
@@ -127,14 +130,15 @@ pub fn screen_at(rect: Rect, screens: &[Screen]) -> Option<&Screen> {
         .or_else(|| screens.first())
 }
 
-/// Посуває `rect` у робочу область `screen` (і зменшує, якщо не влазить).
+/// Moves `rect` into the work area of `screen` (and shrinks it if it does not fit).
 pub fn keep_inside(rect: Rect, screen: &Screen) -> Rect {
     pull_inside(rect, screen, Sizes { default: (0.0, 0.0), min: (0.0, 0.0), frame: (0.0, 0.0) })
 }
 
-/// Де відкрити міні-плеєр. `wanted`: `"same"` – монітор головного вікна `main`,
-/// `""` – де міні-плеєр стояв востаннє, інакше ім'я монітора. `size` і `margin` – логічні
-/// пікселі: розмір рахується в масштабі цільового монітора, тож вікно не обрізається.
+/// Where to open the mini player. `wanted`: `"same"` – the monitor of the main window
+/// `main`, `""` – where the mini player was last, otherwise the monitor name. `size` and
+/// `margin` are logical pixels: the size is computed in the scale of the target monitor, so
+/// the window is not cut off.
 pub fn choose_mini(saved: Option<Rect>, main: Option<Rect>, screens: &[Screen], wanted: &str, size: (f64, f64), margin: f64) -> Option<Rect> {
     let home = |rect: Rect| screens.iter().find(|s| s.area.contains(rect.center()));
     let beside_main = || match main {
@@ -186,7 +190,7 @@ mod tests {
     use super::*;
 
     const SIZES: Sizes = Sizes { default: (1240.0, 800.0), min: (400.0, 560.0), frame: (0.0, 0.0) };
-    /// Рамка Windows 10/11 при 100 %: по 8 px з боків і знизу, заголовок 31 px.
+    /// Windows 10/11 frame at 100 %: 8 px on the sides and bottom, title bar 31 px.
     const FRAMED: Sizes = Sizes { frame: (16.0, 39.0), ..SIZES };
 
     fn screens() -> Vec<Screen> {
@@ -224,13 +228,14 @@ mod tests {
 
     #[test]
     fn frame_counts_toward_the_work_area() {
-        // Геометрія розгорнутого вікна, записана як звичайна: відкриваємо стандартний розмір по центру.
+        // Geometry of a maximised window recorded as a normal one: open the default size in the
+        // centre.
         let maximized = Rect { x: -8, y: -8, w: 1920, h: 1009 };
         assert_eq!(choose(Some(maximized), &screens(), "", FRAMED), Some(Rect { x: 332, y: 100, w: 1240, h: 800 }));
-        // Ноутбук 1366×768 з панеллю задач: стандартний розмір нижчий, по центру.
+        // A 1366×768 laptop with a taskbar: the default size is lower, centred.
         let laptop = vec![Screen { name: "a".into(), area: Rect { x: 0, y: 0, w: 1366, h: 728 }, scale: 1.0, primary: true }];
         assert_eq!(choose(None, &laptop, "", FRAMED), Some(Rect { x: 55, y: 0, w: 1240, h: 689 }));
-        // 150 %: і розмір, і рамка – у пікселях цього монітора.
+        // 150 %: both the size and the frame are in pixels of this monitor.
         assert_eq!(choose(None, &screens(), "\\\\.\\DISPLAY2", FRAMED), Some(Rect { x: 2258, y: 70, w: 1860, h: 1200 }));
     }
 
@@ -289,7 +294,8 @@ mod tests {
 
     #[test]
     fn mini_saved_spot_is_clamped_to_work_area_at_new_scale() {
-        // Збережено при 100 %, а монітор тепер 150 %: вікно росте й не вилазить за низ і правий край.
+        // Saved at 100 %, and the monitor is now at 150 %: the window grows and does not go
+        // past the bottom and right edges.
         let saved = Rect { x: 4200, y: 1300, w: 440, h: 148 };
         assert_eq!(choose_mini(Some(saved), None, &screens(), "", MINI, 24.0), Some(Rect { x: 4480 - 660, y: 1400 - 222, w: 660, h: 222 }));
     }

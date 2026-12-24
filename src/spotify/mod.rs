@@ -1,8 +1,9 @@
-//! Spotify: вхід (`auth`, `store`), читання власних плейлистів для імпорту (`api`), а в режимі Spotify – каталог
-//! (`browse`) і звук через офіційний Web Playback SDK (`sdk`).
+//! Spotify: sign-in (`auth`, `store`), reading own playlists for the import (`api`), and in Spotify mode the
+//! catalogue (`browse`) and sound through the official Web Playback SDK (`sdk`).
 //!
-//! Режим Spotify і YouTube Music ніколи не працюють разом (`service`). Без Premium Nota лише відкриває трек в
-//! офіційному застосунку: слухати Spotify в інших програмах дозволено тільки передплатникам (Developer Policy, IV.1).
+//! Spotify mode and YouTube Music never work together (`service`). Without Premium Nota only opens the track
+//! in the official app: listening to Spotify in other programs is allowed to subscribers only (Developer
+//! Policy, IV.1).
 
 mod api;
 mod auth;
@@ -21,8 +22,9 @@ pub(crate) use sdk::{control, load};
 use crate::*;
 use tokio::sync::watch;
 
-/// Адреса Spotify. У debug-збірці `NOTA_SPOTIFY=http://127.0.0.1:<порт>` підміняє його тестовим сервером,
-/// а посилання замість браузера йдуть туди ж на `/opened`: так сценарії перевіряються без акаунта.
+/// Spotify address. In a debug build `NOTA_SPOTIFY=http://127.0.0.1:<port>` replaces it with a test
+/// server, and links go there to `/opened` instead of the browser: this is how scenarios are checked
+/// without an account.
 fn host(real: &'static str, path: &str) -> String {
     #[cfg(debug_assertions)]
     if let Ok(fake) = std::env::var("NOTA_SPOTIFY") {
@@ -34,7 +36,7 @@ fn host(real: &'static str, path: &str) -> String {
 
 const DASHBOARD: &str = "https://developer.spotify.com/dashboard";
 
-/// Чому не вийшло. Текст бачить користувач, тож без токенів і тіл відповідей.
+/// Why it failed. The user sees the text, so no tokens or response bodies.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Fault {
     SignedOut,
@@ -49,14 +51,14 @@ pub(crate) enum Fault {
     Offline,
     NotListed,
     OwnerPremium,
-    /// Потрібні права, яких імпорт не просив.
+    /// Needs scopes the import did not ask for.
     Scope,
-    /// Вхід без дозволу змінювати бібліотеку.
+    /// A sign-in without permission to change the library.
     Edit,
     Premium,
     Forbidden,
     NotFound,
-    /// Такого у Spotify нема.
+    /// Spotify has no such thing.
     Absent,
     Limited(u64),
     Quota(u64),
@@ -100,19 +102,20 @@ impl std::fmt::Display for Fault {
     }
 }
 
-/// Що бачить інтерфейс.
+/// What the interface sees.
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Status {
     signed_in: bool,
-    /// Чекаємо, поки користувач закінчить на сторінці Spotify.
+    /// Waiting for the user to finish on the Spotify page.
     waiting: bool,
     name: String,
-    /// Прав вистачає на режим Spotify, а не лише на імпорт.
+    /// The scopes are enough for Spotify mode, not only for the import.
     full: bool,
-    /// Є дозвіл змінювати бібліотеку й плейлисти.
+    /// There is permission to change the library and playlists.
     edit: bool,
-    /// Web API підписку не показує, про неї каже лише плеєр. `None` – ще не пробували.
+    /// The Web API does not show the subscription, only the player tells about it. `None` –
+    /// not tried yet.
     premium: Option<bool>,
 }
 
@@ -128,24 +131,24 @@ pub(crate) struct View {
 pub(crate) struct Spotify {
     session: tokio::sync::Mutex<Option<auth::Session>>,
     status: Mutex<Status>,
-    /// Поки ми чекаємо браузер; новий вхід чи скасування відпускає старий.
+    /// While we wait for the browser; a new sign-in or a cancellation releases the old one.
     login: Mutex<Option<oneshot::Sender<()>>>,
-    /// До цього часу Spotify просив не слати запитів.
+    /// Until this time Spotify asked not to send requests.
     quota: Mutex<Option<Instant>>,
     link: watch::Sender<sdk::Link>,
     starting: tokio::sync::Mutex<()>,
     turn: tokio::sync::Mutex<()>,
     want: Mutex<sdk::Want>,
-    /// Що вже знаємо про бібліотеку: `spotify:track:…` → чи є там.
+    /// What we already know about the library: `spotify:track:…` → whether it is there.
     saved: Mutex<HashMap<String, bool>>,
     radio: Mutex<radio::Cache>,
     radio_turn: tokio::sync::Mutex<()>,
-    /// Чому без Premium нема звуку, вже пояснено.
+    /// Why there is no sound without Premium has already been explained.
     told: AtomicBool,
 }
 
 impl Spotify {
-    /// Піднімає збережений вхід; мережі не чіпає.
+    /// Brings up the saved sign-in; does not touch the network.
     pub(crate) fn restore() -> Self {
         let stored = store::load(store::TARGET).unwrap_or_default();
         let status = stored.as_ref().map(|s| Status { signed_in: true, name: s.name.clone(), full: auth::can_listen(&s.scope), edit: auth::can_edit(&s.scope), ..Default::default() }).unwrap_or_default();
@@ -170,7 +173,8 @@ impl Spotify {
     }
 }
 
-/// Чому Spotify тут не заграє: `signin` – нема входу з дозволом на відтворення, `premium` – акаунт без Premium.
+/// Why Spotify will not play here: `signin` – no sign-in with permission for playback, `premium` – an account
+/// without Premium.
 pub(crate) fn mute(app: &AppHandle) -> Option<&'static str> {
     let spotify = app.state::<Spotify>();
     let status = spotify.status.locked();
@@ -181,7 +185,7 @@ pub(crate) fn mute(app: &AppHandle) -> Option<&'static str> {
     }
 }
 
-/// Звуку точно не буде: акаунт без Premium.
+/// There will certainly be no sound: an account without Premium.
 pub(crate) fn silent(app: &AppHandle) -> bool {
     app.state::<Spotify>().status.locked().premium == Some(false)
 }
@@ -207,13 +211,14 @@ fn set_premium(app: &AppHandle, premium: bool) {
     }
 }
 
-/// Усе, що дізналися про акаунт.
+/// Everything learned about the account.
 fn forget(spotify: &Spotify) {
     spotify.saved.locked().clear();
     *spotify.radio.locked() = radio::Cache::default();
 }
 
-/// Сеансу більше нема (вихід або Spotify відкликав доступ): плеєр без входу не грає.
+/// The session is gone (signed out, or Spotify revoked the access): the player does not
+/// play without a sign-in.
 fn signed_out(app: &AppHandle) {
     if service::is_spotify(&app.state::<Shared>()) {
         stop_playback(app);
@@ -223,12 +228,12 @@ fn signed_out(app: &AppHandle) {
     change(app, |status| *status = Status::default());
 }
 
-/// 32 шістнадцяткові символи – так виглядає Client ID у Dashboard.
+/// 32 hexadecimal characters – this is how a Client ID looks in the Dashboard.
 fn valid_client_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Відкриває адресу програмою, яку вибрав користувач (браузер або застосунок Spotify).
+/// Opens the address with the program the user chose (a browser or the Spotify app).
 fn open_url(url: &str) {
     #[cfg(debug_assertions)]
     if std::env::var_os("NOTA_SPOTIFY").is_some() {
@@ -260,7 +265,7 @@ pub(crate) async fn spotify_login(app: AppHandle, client_id: String, listen: boo
         config::save(&app, &cfg);
     }
     let (stop, cancel) = oneshot::channel();
-    // Попередній незавершений вхід тут же скасовується: його `stop` зникає.
+    // A previous unfinished sign-in is cancelled right here: its `stop` disappears.
     *app.state::<Spotify>().login.locked() = Some(stop);
     change(&app, |status| status.waiting = true);
     let result = sign_in(&app, &client_id, listen, cancel).await;
@@ -277,13 +282,14 @@ pub(crate) async fn spotify_login(app: AppHandle, client_id: String, listen: boo
 async fn sign_in(app: &AppHandle, client_id: &str, listen: bool, cancel: oneshot::Receiver<()>) -> Result<(), Fault> {
     let session = auth::sign_in(&app.state::<Shared>().http, client_id, listen, cancel, open_url).await?;
     let spotify = app.state::<Spotify>();
-    // Плеєр попереднього акаунта більше не наш.
+    // The previous account's player is no longer ours.
     sdk::close(app);
     *spotify.quota.locked() = None;
     forget(&spotify);
     spotify.told.store(false, Ordering::Relaxed);
     *spotify.session.lock().await = Some(session);
-    // Сторінка входу пускає будь-кого, а чи дозволено акаунту цей застосунок, видно лише з першого запиту.
+    // The sign-in page lets anyone in, and whether the account is allowed to use this app is seen only
+    // from the first request.
     let checked = async {
         let (user, name) = api::profile(app).await?;
         let mut slot = spotify.session.lock().await;
@@ -316,7 +322,8 @@ pub(crate) fn spotify_cancel(app: AppHandle) {
     }
 }
 
-/// Відключення: токени зникають і з пам'яті, і з Credential Manager, а з ними й черга Spotify.
+/// Disconnecting: the tokens disappear both from memory and from Credential Manager, and the
+/// Spotify queue with them.
 #[tauri::command]
 pub(crate) async fn spotify_logout(app: AppHandle) -> Result<View, String> {
     let spotify = app.state::<Spotify>();
@@ -335,7 +342,7 @@ pub(crate) async fn spotify_logout(app: AppHandle) -> Result<View, String> {
     cleared.map(|()| view(&app)).map_err(|fault| fault.to_string())
 }
 
-/// Власні плейлисти користувача; чужі збережені сюди не потрапляють.
+/// The user's own playlists; other people's saved ones do not get here.
 #[tauri::command]
 pub(crate) async fn spotify_playlists(app: AppHandle) -> Result<Vec<Playlist>, String> {
     let user = app.state::<Spotify>().session.lock().await.as_ref().map(|s| s.stored.user.clone()).unwrap_or_default();
@@ -392,7 +399,7 @@ pub(crate) async fn track(app: &AppHandle, id: &str) -> Option<Track> {
     browse::one(app, id).await.ok()
 }
 
-/// `playlist` порожній – створити новий приватний.
+/// Empty `playlist` – create a new private one.
 #[tauri::command]
 pub(crate) async fn spotify_playlist_add(app: AppHandle, playlist: String, title: String, ids: Vec<String>) -> Result<Value, String> {
     show(library::add(&app, &playlist, title, &ids).await)
@@ -403,7 +410,8 @@ pub(crate) async fn spotify_song(app: AppHandle, id: String) -> Result<Value, St
     show(library::song(&app, &id).await)
 }
 
-/// Чужий текст для журналу, який можна комусь надіслати: без пошти й довгих кодів (токени, Client ID).
+/// Foreign text for a log that may be sent to someone: without emails and long codes (tokens, Client
+/// ID).
 fn redact(text: &str) -> String {
     let secret = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | '+');
     let mut out = String::new();
@@ -416,7 +424,8 @@ fn redact(text: &str) -> String {
     out.chars().take(200).collect()
 }
 
-/// `spotify:track:<id>` → адреса для застосунку Spotify, а без нього – та сама сторінка в браузері.
+/// `spotify:track:<id>` → an address for the Spotify app, or without it the same page in the
+/// browser.
 fn link(uri: &str, installed: bool) -> Option<String> {
     if uri == "dashboard" {
         return Some(DASHBOARD.into());
@@ -428,7 +437,8 @@ fn link(uri: &str, installed: bool) -> Option<String> {
     Some(if installed { uri.to_string() } else { format!("https://open.spotify.com/{kind}/{id}") })
 }
 
-/// Чи є програма для посилань `spotify:` (і класична, і з Microsoft Store).
+/// Whether there is a program for `spotify:` links (both the classic one and the one from
+/// Microsoft Store).
 #[cfg(windows)]
 fn installed() -> bool {
     #[cfg(debug_assertions)]
@@ -440,12 +450,12 @@ fn installed() -> bool {
         Win32::UI::Shell::{AssocQueryStringW, ASSOCF_IS_PROTOCOL, ASSOCSTR_FRIENDLYAPPNAME},
     };
     let mut length = 0;
-    // Без буфера успіх – це S_FALSE із довжиною назви.
+    // Without a buffer success is S_FALSE with the length of the name.
     let found = unsafe { AssocQueryStringW(ASSOCF_IS_PROTOCOL, ASSOCSTR_FRIENDLYAPPNAME, w!("spotify"), PCWSTR::null(), None, &mut length) };
     found.is_ok() && length > 1
 }
 
-/// Відкриває посилання `spotify:…` (або `dashboard`); `false` – це не посилання Spotify.
+/// Opens a `spotify:…` link (or `dashboard`); `false` – this is not a Spotify link.
 fn open_link(uri: &str) -> bool {
     link(uri, installed()).map(|url| open_url(&url)).is_some()
 }

@@ -18,15 +18,16 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import kotlin.math.abs
 
-/** Трек, який просили зіграти, і що про нього каже SDK. Та сама логіка, що й на ПК (`src/spotify/sdk.rs`). */
+/** The track that was asked to play and what the SDK says about it. The same logic as on the PC
+    (`src/spotify/sdk.rs`). */
 internal class SpotifyWant(val id: String, val title: String, var duration: Double, var last: Double) {
     enum class Said { Idle, Buffering, Playing, Paused, Ended }
     class Reading(val said: Said, val stray: Boolean = false)
 
-    /** Уже звучав: до того пауза – це ще завантаження, а не кінець. */
+    /** Has already sounded: before that a pause still means loading, not the end. */
     var seen = false
         private set
-    /** Відтворення забрав інший пристрій Spotify. */
+    /** Another Spotify device took over playback. */
     var lost = false
         private set
     private var ended = false
@@ -41,10 +42,10 @@ internal class SpotifyWant(val id: String, val title: String, var duration: Doub
         val paused = state.optBoolean("paused")
         val playing = state.optString("id")
         val nearEnd = duration > 0 && last >= duration - 3
-        // Spotify міг підставити двійника з іншого видання.
+        // Spotify may have substituted a twin from another release.
         val ours = playing == id || state.optString("linked") == id || title.isNotEmpty() && state.optString("title") == title && abs(length - duration) <= 3
         if (!ours) {
-            // Наш трек догравав, і Spotify сам перейшов до схожого.
+            // Our track was finishing, and Spotify moved on to a similar one by itself.
             if (seen && nearEnd) ended = true
             return Reading(if (ended) Said.Ended else if (seen) Said.Paused else Said.Idle, stray = !paused)
         }
@@ -68,7 +69,8 @@ internal class SpotifyWant(val id: String, val title: String, var duration: Doub
     }
 }
 
-/** Черга Spotify на самому телефоні. Окрема від `Player`: YouTube Music про неї не знає. Усе – у головному потоці. */
+/** Spotify queue on the phone itself. Separate from `Player`: YouTube Music does not know about it.
+    Everything runs on the main thread. */
 object SpotifyPlayer {
     enum class Phase { Idle, Loading, Playing, Paused }
 
@@ -92,14 +94,14 @@ object SpotifyPlayer {
     private var want: SpotifyWant? = null
     private var at = 0.0
     private var seenAt = 0L
-    /** Скільки треків поспіль не заграло. */
+    /** How many tracks in a row failed to play. */
     private var misses = 0
-    /** Скільки разів поспіль плеєр піднімали, а звуку не було. */
+    /** How many times in a row the player was brought up without any sound. */
     private var revived = 0
-    /** Пауза, поставлена під час завантаження: трек, що все ж заграв, слід заглушити. */
+    /** A pause set during loading: if the track starts anyway, it must be silenced. */
     private var haltedAt = 0L
     private var resumeOnFocus = false
-    /** YouTube Music на телефоні замовк; заграє знову – поступаємось. */
+    /** YouTube Music on the phone went silent; if it plays again, we give way. */
     private var otherQuiet = true
 
     init {
@@ -155,7 +157,8 @@ object SpotifyPlayer {
                 return SpotifyApi.play(device, id, (from * 1000).toLong())
             } catch (e: SpotifyFault) {
                 if (e.trouble != Trouble.NotFound) throw e
-                // Щойно під'єднаний плеєр Spotify бачить не одразу; якщо й далі ні – під'єднуємо заново.
+                // Spotify does not see a freshly connected player at once; if it still does
+                // not later, connect again.
                 if (++tries > 3) throw SpotifyFault(Trouble.Player)
                 if (tries == 2) SpotifyPage.close()
                 delay(1_000)
@@ -284,14 +287,14 @@ object SpotifyPlayer {
         }
     }
 
-    /** Плеєр зник посеред роботи: піднімаємо його й продовжуємо з того ж місця. */
+    /** The player vanished in the middle of work: bring it up and continue from the same place. */
     private fun revive() {
         if (!wanted) return
         if (++revived > 3) return stopHere(SpotifyFault(Trouble.Player).message)
         begin(index, position())
     }
 
-    /** Раз на 10 с від служби: чи музика справді йде. */
+    /** Every 10 s from the service: is the music really going. */
     internal fun check() {
         if (phase != Phase.Playing || SystemClock.elapsedRealtime() - seenAt < 20_000) return
         SpotifyLog.add("плеєр мовчить ${(SystemClock.elapsedRealtime() - seenAt) / 1000} с")
@@ -314,7 +317,7 @@ object SpotifyPlayer {
         }
     }
 
-    // ---- Хто ще грає
+    // ---- Who else is playing
 
     private fun hushYouTube() {
         otherQuiet = !Player.wanted

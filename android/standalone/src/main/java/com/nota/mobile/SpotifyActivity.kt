@@ -49,14 +49,16 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
 
-/** Проба: Spotify грає на самому телефоні. Окремий екран, доки не ясно, що звук справді живе й з погаслим екраном. */
+/** Trial: Spotify plays on the phone itself. A separate screen until it is clear that the sound really
+    survives with the screen off. */
 class SpotifyActivity : ComponentActivity() {
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(AndroidColor.TRANSPARENT), SystemBarStyle.dark(AndroidColor.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        // Екран відкривається й посиланням з браузера: поки експерименти вимкнено, його нема.
+        // The screen can also be opened by a link from the browser: while experiments are
+        // off, it does not exist.
         if (!Experiments.on) return finish()
         SpotifyAuth.restore()
         if (savedInstanceState == null) greet()

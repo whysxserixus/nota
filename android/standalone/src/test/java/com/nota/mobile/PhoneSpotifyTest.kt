@@ -25,7 +25,7 @@ import java.net.URL
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
-/** Spotify на самому телефоні: вхід, розмова зі сторінкою плеєра, кінець треку, екран. */
+/** Spotify on the phone itself: sign-in, talking to the player page, end of track, screen. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "uk-w411dp-h891dp-xxhdpi")
@@ -47,7 +47,7 @@ class PhoneSpotifyTest {
         assertTrue(Experiments.on)
         repeat(7) { Experiments.tap() }
         assertFalse(Experiments.on)
-        // Посилання nota-spotify://open без дозволу нічого не відкриває.
+        // The nota-spotify://open link opens nothing without permission.
         val activity = org.robolectric.Robolectric.buildActivity(SpotifyActivity::class.java).create().get()
         assertTrue(activity.isFinishing)
     }
@@ -97,7 +97,7 @@ class PhoneSpotifyTest {
         assertEquals(SpotifyWant.Said.Paused, said(state("a", 90_000, paused = true)))
         assertEquals(SpotifyWant.Said.Playing, said(state("a", 199_000)))
         assertEquals(SpotifyWant.Said.Ended, said(state("a", 0, paused = true, previous = listOf("a"))))
-        // Spotify сам пішов далі: заглушити.
+        // Spotify moved on by itself: silence it.
         assertTrue(want.read(state("b", 500)).stray)
     }
 

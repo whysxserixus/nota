@@ -1,4 +1,5 @@
-//! «Не та пісня»: які відповідники гість відкинув. Пам'ятаємо між запусками, щоб не помилитись так само вдруге.
+//! "Wrong song": which matches the guest rejected. Remembered between launches so as not to make the same
+//! mistake twice.
 
 use crate::files;
 use crate::Locked;
@@ -11,7 +12,7 @@ const LIMIT: usize = 500;
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Choice {
-    /// Пісня хоста й наш сервіс (`room_track::match_key`).
+    /// The host's song and our service (`room_track::match_key`).
     song: String,
     wrong: Vec<String>,
 }
@@ -19,7 +20,7 @@ struct Choice {
 #[derive(Default)]
 pub(crate) struct Choices {
     file: Option<PathBuf>,
-    /// Найновіші в кінці.
+    /// Newest at the end.
     list: Mutex<Vec<Choice>>,
 }
 

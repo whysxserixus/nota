@@ -293,7 +293,8 @@ button:focus-visible {
   text-align: right;
 }
 
-/* Прогрес рухається лише через transform/translate від --ratio (див. .bar у app.css). 100cqw – ширина доріжки. */
+/* The progress moves only through transform/translate from --ratio (see .bar in app.css). 100cqw – the width
+   of the track. */
 .progress {
   --ratio: 0;
   flex: 1;
@@ -368,7 +369,7 @@ body:has(#icon-play[hidden]) .fill-bar::before {
   animation: wave 1.1s steps(66) infinite;
   will-change: transform;
 }
-/* `!important`: селектор хвилі має id і без нього переважує. */
+/* `!important`: the wave selector has an id and wins without it. */
 html.page-hidden .fill-bar::before {
   animation-play-state: paused !important;
 }

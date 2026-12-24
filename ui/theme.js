@@ -64,8 +64,9 @@ window.NotaTheme = (() => {
     return { h, c };
   }
 
-  // Нова тема перефарбовує все одразу. Плавно міняються лише великі поверхні (переходи, довші за секунду), а не
-  // підсвітка кожного рядка й кнопки: сотні таких переходів тримали б головний потік кілька десятків кадрів.
+  // A new theme recolours everything at once. Only large surfaces change smoothly (transitions longer than a
+  // second), not the highlight of every row and button: hundreds of such transitions would hold the main
+  // thread for several dozen frames.
   function set(target, { h, c }) {
     target.style.setProperty("--seed-h", h.toFixed(1));
     target.style.setProperty("--seed-c", c.toFixed(3));

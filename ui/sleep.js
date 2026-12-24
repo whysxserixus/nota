@@ -1,6 +1,7 @@
 "use strict";
 
-// Таймер сну: відлік іде в Rust (`src/timer.rs`), тут – кнопки `.sleep-open`, діалог і скільки лишилося.
+// Sleep timer: the countdown runs in Rust (`src/timer.rs`), here are the `.sleep-open` buttons, the
+// dialog and the time left.
 const SLEEP_MINUTES = [15, 30, 45, 60, 90];
 let sleepTimer = { mode: "off", minutes: 0, left: 0 };
 let sleepUntil = 0;

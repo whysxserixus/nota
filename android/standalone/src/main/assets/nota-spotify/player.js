@@ -1,7 +1,8 @@
 "use strict";
 
-// Схована сторінка плеєра Spotify на телефоні: офіційний Web Playback SDK. Звітує Nota, що звучить, і виконує її команди;
-// чергу тут не ведемо – SDK щоразу отримує один трек. Пара до ui/spotify-player.js на ПК.
+// Hidden page of the Spotify player on the phone: the official Web Playback SDK. Reports to Nota what is
+// playing and carries out its commands; no queue is kept here – the SDK gets one track at a time. Counterpart
+// of ui/spotify-player.js on the PC.
 (() => {
   const home = location.pathname;
   const send = (kind, data = null) => fetch(`${home}event`, { method: "POST", body: JSON.stringify([kind, data]) }).catch(() => {});
@@ -26,7 +27,8 @@
       duration: state.duration || 0,
     };
   };
-  // Події приходять лише на зміни, а позиція потрібна щосекунди, поки грає.
+  // Events arrive only on changes, while the position is needed every second during
+  // playback.
   const report = (state) => {
     clearTimeout(timer);
     if (state && !state.paused) timer = setTimeout(poll, 1000);
@@ -44,7 +46,8 @@
     play: () => player.resume(),
     pause: () => player.pause(),
     seek: (ms) => player.seek(ms),
-    // Глушить саме цей трек: якщо вже грає інший, команда запізнилась.
+    // Silences this very track: if another one is already playing, the command came too
+    // late.
     hush: async (id) => {
       const state = await player.getCurrentState();
       if (state && !state.paused && brief(state).id === id) await player.pause();
@@ -98,7 +101,7 @@
     player.addListener("account_error", ({ message }) => fail("account", message));
     player.addListener("playback_error", ({ message }) => fail("playback", message));
     player.connect().then(
-      // Справжню причину SDK каже трохи пізніше за саму відмову.
+      // The SDK gives the real reason a little later than the failure itself.
       (ok) => ok || setTimeout(() => fail("connect"), 1500),
       (error) => fail("connect", error),
     );

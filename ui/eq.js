@@ -121,7 +121,7 @@ function renderSound(sound) {
   $("eq-save-row").hidden = sound.eq !== "custom";
   $("eq-graph").classList.toggle("off", sound.eq === "off");
 
-  // Поки точку тягнуть, відповідь на попередній крок уже застаріла.
+  // While the point is being dragged, the answer to the previous step is already outdated.
   if (eqDragging || eqTimer) return;
   const preset = [...sound.eqPresets, ...sound.eqMine.map((p) => ({ id: `my:${p.name}`, bands: p.bands }))].find(({ id }) => id === sound.eq);
   eqGains = sound.eq === "off" ? EQ_HZ.map(() => 0) : [...(preset ? preset.bands : sound.eqBands)];

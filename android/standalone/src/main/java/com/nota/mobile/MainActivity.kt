@@ -152,19 +152,21 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Вибір бекенду. Локальний режим – одразу. Режим «керувати ПК» – спершу швидка перевірка
-     * досяжності ПК: живий → remote майже миттєво; офлайн → граємо локально (пару зберігаємо) і у
-     * фоні чекаємо появи ПК, щоб авто-перепідключитись. Так само спрацьовує soft-fallback із RemoteBackend.
+     * Choosing the backend. Local mode – at once. "Control the PC" mode – first a quick check that the PC
+     * is reachable: alive → remote almost instantly; offline → play locally (the pairing is kept) and wait
+     * in the background for the PC to appear, to reconnect automatically. The soft fallback from
+     * RemoteBackend works the same way.
      */
     private fun connect() {
         pcWatch?.cancel()
         pcWatch = null
         val remotePc = if (prefs().getString("mode", "local") == "remote") savedPc() else null
         if (remotePc == null) { bind(null); return }
-        // Без мережі ПК нема де шукати: телефон показуємо одразу.
+        // Without a network there is nowhere to look for the PC: show the phone at once.
         if (!Net.online && session == null) bind(null)
         pcWatch = uiScope.launch {
-            // Вимкнений ПК відповідає лише таймаутом: на старті чекаємо його мить, а далі вже показуємо телефон.
+            // A PC that is switched off answers only with a timeout: on start we wait for it a
+            // moment, then show the phone.
             val probe = async(Dispatchers.IO) { Discovery.reachable(remotePc) }
             val quick = when {
                 session == null -> withTimeoutOrNull(600) { probe.await() } == true
@@ -183,14 +185,15 @@ class MainActivity : ComponentActivity() {
                 val found = withContext(Dispatchers.IO) {
                     when {
                         Discovery.reachable(remotePc) -> remotePc
-                        tries % 4 == 0 -> Discovery.find(applicationContext, remotePc) // зрідка повний пошук – раптом змінився IP
+                        tries % 4 == 0 -> Discovery.find(applicationContext, remotePc) // now and then a full search, in case the IP changed
                         else -> null
                     }
                 }
                 if (!isActive) return@launch
                 if (found != null) {
-                    // Spotify Connect-стиль: не перехоплюємо активне локальне відтворення. ПК лишається
-                    // доступним для ручного вибору в «Де грати»; авто-повертаємось, щойно музика на паузі.
+                    // Spotify Connect style: do not take over active local playback. The PC stays
+                    // available for manual choice in "Play on"; we return automatically once the music is
+                    // paused.
                     if (localBusy()) { wait = 5_000L; continue }
                     if (found.base != remotePc.base) prefs().edit().putString("pc_base", found.base).apply()
                     connect()
@@ -200,7 +203,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Телефон грає або ось-ось заграє: на ПК не перемикаємо. */
+    /** The phone is playing or about to play: do not switch to the PC. */
     private fun localBusy() = !remoteMode && (UiState.playing || UiState.connecting)
 
     private fun buildUi() {
@@ -239,7 +242,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         if (!::backend.isInitialized) return
         val wantRemote = prefs().getString("mode", "local") == "remote" && savedPc() != null
-        // Повернулись у застосунок у fallback-режимі? Одразу перевіряємо, чи ПК вже з'явився.
+        // Back in the app while in fallback mode? Check at once whether the PC has
+        // appeared.
         if (wantRemote && !remoteMode) connect() else backend.refresh()
     }
 
@@ -359,7 +363,7 @@ internal fun NotaApp(
                         onSearch = { query ->
                             settingsOpen = false
                             nowOpen = false
-                            // Без мережі шукаємо серед завантаженого.
+                            // Offline, search among the downloads.
                             tab = if (!remoteMode && !Net.online && Downloads.any) Tab.DOWNLOADS else Tab.SEARCH
                             navs.getValue(tab).reset(if (tab == Tab.DOWNLOADS) Route.Downloads(query = query) else Route.Search(query))
                         },
@@ -379,7 +383,8 @@ internal fun NotaApp(
                         } else {
                             val route = nav.route
                             key(tab, nav.stack.size, route::class) {
-                                // Статистика спільна з ПК і від увімкненого сервісу не залежить.
+                                // The statistics are shared with the PC and do not depend
+                                // on the enabled service.
                                 if (UiState.spotify && route !is Route.Stats && route !is Route.Wrapped && route !is Route.Downloads) {
                                     StateBox(tr("На ПК увімкнено Spotify"), tr("Звідси можна керувати музикою й чергою. Пошук і бібліотека Spotify – у Nota на ПК."))
                                 } else when (route) {

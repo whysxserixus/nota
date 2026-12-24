@@ -1,21 +1,23 @@
-//! Двигун – схована сторінка music.youtube.com: RPC (`engine_call`), команди, які вона шле, сторож
-//! перезавантаження й сон (вивантаження сторінки після довгої паузи).
+//! The engine – a hidden music.youtube.com page: RPC (`engine_call`), the commands it sends, the
+//! reload watchdog and sleep (unloading the page after a long pause).
 
 use crate::*;
 use std::sync::atomic::AtomicU8;
 
 const HOME_URL: &str = "https://music.youtube.com/";
-/// Двигун живий, якщо звітував недавно й готовий. Інакше після `ENGINE_GRACE` – «немає зв'язку» і перезавантаження.
+/// The engine is alive if it reported recently and is ready. Otherwise, after `ENGINE_GRACE` – "no
+/// connection" and a reload.
 const ENGINE_STALE: Duration = Duration::from_secs(15);
 const ENGINE_GRACE: Duration = Duration::from_secs(20);
 const ENGINE_RETRY: (Duration, Duration) = (Duration::from_secs(10), Duration::from_secs(300));
-/// Стільки паузи зі схованими вікнами – і сторінку YouTube Music вивантажуємо (`sleep_engine`).
+/// After this long on pause with the windows hidden the YouTube Music page is unloaded
+/// (`sleep_engine`).
 const ENGINE_SLEEP: Duration = Duration::from_secs(15 * 60);
 
 const AWAKE: u8 = 0;
-/// Сторінку вивантажено (about:blank): звітів немає, і сторож це знає.
+/// The page is unloaded (about:blank): there are no reports, and the watchdog knows it.
 const ASLEEP: u8 = 1;
-/// Сторінка вантажиться знову; до першого звіту «готовий» трек чекає в `Resume`.
+/// The page is loading again; until the first "ready" report the track waits in `Resume`.
 const WAKING: u8 = 2;
 static SLEEP: AtomicU8 = AtomicU8::new(AWAKE);
 
@@ -25,12 +27,14 @@ fn engine_eval(app: &AppHandle, js: &str) {
     }
 }
 
-/// Поточний трек – файл на ПК: грає його вікно `local`, а не сторінка YouTube Music.
+/// The current track is a file on the PC: it is played by the `local` window, not the
+/// YouTube Music page.
 pub(crate) fn plays_local(shared: &Shared) -> bool {
     shared.playback.locked().current().is_some_and(Track::is_local)
 }
 
-/// Команда вікну, яке грає поточний трек (мова – завжди двигуну: вона для його запитів).
+/// A command to the window playing the current track (the language always goes to the
+/// engine: it is for its requests).
 pub(crate) fn engine_cmd(app: &AppHandle, action: &str, value: &Value) {
     let local = action != "lang" && plays_local(&app.state::<Shared>());
     player_cmd(app, local, action, value);
@@ -51,7 +55,8 @@ pub(crate) fn stop_sources(app: &AppHandle) {
     }
 }
 
-/// Вікно, що має грати поточний трек, ще не готове: команди йому не дійдуть, трек чекає в `Resume`.
+/// The window that should play the current track is not ready yet: commands will not reach it, the
+/// track waits in `Resume`.
 pub(crate) fn player_dormant(app: &AppHandle) -> bool {
     if plays_local(&app.state::<Shared>()) { !local::ready(app) } else { engine_dormant() }
 }
@@ -75,7 +80,7 @@ pub(crate) async fn engine_call(app: &AppHandle, method: &str, args: Vec<Value>)
     if !METHODS.contains(&method) {
         return Err(tr("невідомий запит").into());
     }
-    // Id локального файлу не має піти на YouTube, хоч би хто його сюди передав.
+    // The id of a local file must not go to YouTube, no matter who passed it here.
     if args.iter().any(mentions_local) {
         return Err(tr("Це локальний файл – у YouTube Music його немає").into());
     }
@@ -133,7 +138,8 @@ pub(crate) fn engine_state(app: AppHandle, window: WebviewWindow, shared: State<
         return;
     }
     match SLEEP.load(Ordering::Relaxed) {
-        // Останній звіт сторінки, яку саме вивантажуємо: він не має розбудити двигун.
+        // The last report of the page being unloaded right now: it must not wake the
+        // engine.
         ASLEEP => return,
         WAKING if state.ready => {
             SLEEP.store(AWAKE, Ordering::Relaxed);
@@ -168,7 +174,7 @@ pub(crate) fn engine_state(app: AppHandle, window: WebviewWindow, shared: State<
         }
         let _ = app.emit("account", true);
     }
-    // Грає файл: від сторінки YouTube Music потрібні лише готовність і вхід.
+    // A file is playing: only readiness and sign-in are needed from the YouTube Music page.
     if local {
         if (was_ready, was_logged_in) != (state.ready, state.logged_in) {
             emit_player(&app);
@@ -178,7 +184,7 @@ pub(crate) fn engine_state(app: AppHandle, window: WebviewWindow, shared: State<
     }
 }
 
-/// Звіт вікна, яке грає поточний трек: початок, кінець, помилка.
+/// Report of the window playing the current track: start, end, error.
 fn follow_player(app: &AppHandle, state: &EngineState) {
     follow(app, state);
     if state.ready {
@@ -186,8 +192,8 @@ fn follow_player(app: &AppHandle, state: &EngineState) {
     }
 }
 
-/// Веде чергу за станом плеєра, який грає поточний трек (сторінка YouTube Music, вікно локальних файлів або SDK
-/// Spotify): почався, скінчився, не ввімкнувся.
+/// Drives the queue by the state of the player playing the current track (the YouTube Music page, the local
+/// files window or the Spotify SDK): started, ended, failed to start.
 pub(crate) fn follow(app: &AppHandle, state: &EngineState) {
     let shared = app.state::<Shared>();
     enum Step {
@@ -209,7 +215,8 @@ pub(crate) fn follow(app: &AppHandle, state: &EngineState) {
                 if matches!(state.status.as_str(), "playing" | "buffering") {
                     pb.started = true;
                     pb.loading = false;
-                    // Зниклий файл перед помилкою теж «буферизує»: інакше черга з них гортається без кінця.
+                    // A vanished file also "buffers" before the error: otherwise a queue of
+                    // them would be flipped through endlessly.
                     if state.status == "playing" || !track.is_local() {
                         pb.errors = 0;
                     }
@@ -226,7 +233,7 @@ pub(crate) fn follow(app: &AppHandle, state: &EngineState) {
                     lyrics_for = Some((track.clone(), state.duration));
                 }
             }
-            // Файл може зникнути й посеред треку (видалили, від'єднали диск).
+            // A file may vanish in the middle of a track too (deleted, disk disconnected).
             let broken = if track.is_local() { same } else { pb.loading && !pb.started };
             if state.status == "error" && broken && pb.failed != track.video_id {
                 pb.started = false;
@@ -264,9 +271,10 @@ pub(crate) fn follow(app: &AppHandle, state: &EngineState) {
     }
 }
 
-/// Сторож двигуна: якщо сторінка YouTube Music мовчить або не готова (Nota стартувала офлайн,
-/// мережа зникала), каже інтерфейсу «немає зв'язку» й перезавантажує її з дедалі довшою паузою.
-/// Він же присипляє двигун (`sleep_engine`), а навмисно вивантажену сторінку не чіпає.
+/// Engine watchdog: if the YouTube Music page is silent or not ready (Nota started offline, the
+/// network went away), it tells the interface "no connection" and reloads the page with ever
+/// longer pauses. It also puts the engine to sleep (`sleep_engine`) and leaves a deliberately
+/// unloaded page alone.
 pub(crate) fn watch_engine(app: &AppHandle) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -277,7 +285,8 @@ pub(crate) fn watch_engine(app: &AppHandle) {
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
             let shared = handle.state::<Shared>();
-            // Вікно локальних файлів замовкло посеред треку (сторінка впала): відкриваємо знову з того ж місця.
+            // The local files window went silent in the middle of a track (the page crashed): open
+            // it again from the same place.
             let local = plays_local(&shared);
             if local && shared.playback.locked().started && !local::ready(&handle) {
                 keep_place(&shared, false);
@@ -332,10 +341,12 @@ pub(crate) fn watch_engine(app: &AppHandle) {
     });
 }
 
-/// Перед перезавантаженням чи сном сторінки: поточний трек чекає в `Resume` з тієї ж позиції.
-/// Після сну – завжди на паузі; трек, що ще не грав, теж чекає (інакше прокинутий двигун його не знає).
+/// Before reloading or putting the page to sleep: the current track waits in `Resume` from the same
+/// position. After sleep it is always paused; a track that has not played yet waits too (otherwise the
+/// woken engine does not know it).
 fn keep_place(shared: &Shared, sleeping: bool) {
-    // Чергу Spotify веде інше вікно: сторінка YouTube Music їй ні до чого.
+    // The Spotify queue is driven by another window: the YouTube Music page has nothing to
+    // do with it.
     if service::is_spotify(shared) {
         return;
     }
@@ -350,7 +361,8 @@ fn keep_place(shared: &Shared, sleeping: bool) {
 }
 
 fn sleep_after() -> Duration {
-    // Лише для перевірки в debug-збірці: `NOTA_ENGINE_SLEEP=60` – заснути через хвилину.
+    // Only for checks in a debug build: `NOTA_ENGINE_SLEEP=60` – fall asleep after a
+    // minute.
     #[cfg(debug_assertions)]
     if let Some(secs) = std::env::var("NOTA_ENGINE_SLEEP").ok().and_then(|v| v.parse().ok()) {
         return Duration::from_secs(secs);
@@ -358,8 +370,9 @@ fn sleep_after() -> Duration {
     ENGINE_SLEEP
 }
 
-/// Спати можна, коли нічого не грає, усі вікна сховані (чи головне згорнуте), ніхто не чекає
-/// відповіді двигуна, а Nota не гість «Слухати разом» (гість іде за хостом і має бути напоготові).
+/// Sleep is allowed when nothing plays, all windows are hidden (or the main one is minimised),
+/// nobody waits for an engine answer, and Nota is not a "Listen along" guest (a guest follows the
+/// host and must be on standby).
 fn may_sleep(app: &AppHandle) -> bool {
     let shared = app.state::<Shared>();
     if listen::is_guest(app) || !shared.pending.locked().is_empty() {
@@ -374,9 +387,9 @@ fn may_sleep(app: &AppHandle) -> bool {
     })
 }
 
-/// Вивантажує сторінку YouTube Music (~130 МБ рендерера). about:blank, а не `TrySuspend`:
-/// призупинена сторінка лишається в пам'яті й потребує схованого контролера (а з ним
-/// `document.hidden`, на який сайт реагує сам), а перезавантаження – вже перевірений шлях сторожа.
+/// Unloads the YouTube Music page (~130 MB of renderer). about:blank rather than `TrySuspend`: a
+/// suspended page stays in memory and needs a hidden controller (and with it `document.hidden`, to
+/// which the site reacts itself), while a reload is the already proven path of the watchdog.
 pub(crate) fn sleep_engine(app: &AppHandle) {
     let Some(engine) = app.get_webview_window("engine") else { return };
     let shared = app.state::<Shared>();
@@ -389,7 +402,8 @@ pub(crate) fn sleep_engine(app: &AppHandle) {
     }
     *shared.engine_seen.locked() = None;
     if let Err(err) = engine.navigate("about:blank".parse().expect("about:blank")) {
-        // Сторінка лишилась: наступний звіт «готовий» поверне двигун, трек чекає в `Resume`.
+        // The page stayed: the next "ready" report brings the engine back, the track waits
+        // in `Resume`.
         log::warn!("не вдалося приспати двигун: {err}");
         SLEEP.store(WAKING, Ordering::Relaxed);
         return;
@@ -398,23 +412,23 @@ pub(crate) fn sleep_engine(app: &AppHandle) {
     emit_player(app);
 }
 
-/// Старт у режимі Spotify: сторінку YouTube Music навіть не відкривали.
+/// Started in Spotify mode: the YouTube Music page was never even opened.
 pub(crate) fn start_asleep() {
     SLEEP.store(ASLEEP, Ordering::Relaxed);
 }
 
-/// Сторінку вивантажено, і ніхто ще не будив двигун.
+/// The page is unloaded and nobody has woken the engine yet.
 pub(crate) fn engine_asleep() -> bool {
     SLEEP.load(Ordering::Relaxed) == ASLEEP
 }
 
-/// Сторінку вивантажено чи вона ще вантажиться після сну: команди їй не дійдуть.
+/// The page is unloaded or still loading after sleep: commands will not reach it.
 pub(crate) fn engine_dormant() -> bool {
     SLEEP.load(Ordering::Relaxed) != AWAKE
 }
 
-/// Будить приспаний двигун; трек, що чекає в `Resume`, увімкне `resume_session`, щойно сторінка готова.
-/// У режимі Spotify не будить ніщо: сторінка YouTube Music не робить жодного запиту.
+/// Wakes the sleeping engine; a track waiting in `Resume` is started by `resume_session` as soon as the
+/// page is ready. In Spotify mode nothing wakes it: the YouTube Music page makes no requests at all.
 pub(crate) fn wake_engine(app: &AppHandle) {
     if service::is_spotify(&app.state::<Shared>()) {
         return;
@@ -466,10 +480,10 @@ pub(crate) fn engine_home() -> tauri::Url {
     std::env::var("NOTA_URL").ok().and_then(|url| url.parse().ok()).unwrap_or_else(|| HOME_URL.parse().expect("HOME_URL"))
 }
 
-/// Що відрізає фільтр схованої сторінки двигуна (`windows::trim_engine`). `asset` – запит картинки чи
-/// шрифту (за типом запиту). Ніколи не чіпаємо звук (googlevideo), `/api/stats/*` (історія
-/// YouTube Music), BotGuard (`jnn-pa`, з нього PO token), рекламу та її пікселі (`ptracking`, `pagead`)
-/// і власні адреси Tauri (`http://*.localhost`).
+/// What the filter of the hidden engine page cuts off (`windows::trim_engine`). `asset` – a request for
+/// an image or a font (by request type). Never touched: audio (googlevideo), `/api/stats/*` (YouTube
+/// Music history), BotGuard (`jnn-pa`, the source of the PO token), ads and their pixels (`ptracking`,
+/// `pagead`) and Tauri's own addresses (`http://*.localhost`).
 pub(crate) fn engine_blocks(uri: &str, asset: bool) -> bool {
     let Some(rest) = uri.strip_prefix("https://") else { return false };
     let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));

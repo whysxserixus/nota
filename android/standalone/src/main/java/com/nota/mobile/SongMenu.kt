@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Меню «три крапки»: одне на весь застосунок, тож рядки довгих списків нічого зайвого не тримають. */
+/** The three-dots menu: one for the whole app, so rows of long lists hold nothing extra. */
 object SongMenu {
     class Target(val item: ShelfItem, val queueIndex: Int?)
 
@@ -53,7 +53,7 @@ object SongMenu {
     }
 }
 
-/** Кнопка меню: видно невелику, а натиснути можна по всіх 48 dp. */
+/** Menu button: it looks small, but all 48 dp are tappable. */
 @Composable
 fun MenuButton(onClick: () -> Unit, modifier: Modifier = Modifier, onCover: Boolean = false) {
     if (!onCover) return IconBtn(Icons.Rounded.MoreVert, tr("Ще"), onClick, modifier, size = 48.dp)
@@ -98,7 +98,7 @@ private fun Head(item: ShelfItem) = Row(
     }
 }
 
-/** `blocked` – чому зараз не можна: пункт лишається на місці, але приглушений. */
+/** `blocked` – why it is not possible now: the item stays in place but is dimmed. */
 @Composable
 private fun Item(icon: ImageVector, text: String, blocked: String? = null, note: String? = null, onClick: () -> Unit) = Row(
     Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(enabled = blocked == null, onClick = onClick)
@@ -112,7 +112,7 @@ private fun Item(icon: ImageVector, text: String, blocked: String? = null, note:
     }
 }
 
-/** Причина, чому запит до YouTube Music зараз марний. */
+/** Why a request to YouTube Music is pointless right now. */
 private fun Ctx.noNetwork(): String? = if (!remoteMode && !Net.online) tr("Потрібен інтернет") else null
 
 @Composable
@@ -120,7 +120,8 @@ private fun TrackItems(ctx: Ctx, target: SongMenu.Target, close: () -> Unit, onP
     val context = LocalContext.current
     val track = remember(target) { TrackUi.from(target.item.raw) }
     val id = track.videoId
-    // Файл із ПК і пісня Spotify в каталозі YouTube Music відсутні: їм лишаються тільки дії з чергою.
+    // A file from the PC and a Spotify song are not in the YouTube Music catalogue: only queue
+    // actions are left for them.
     val youtube = !track.local && !(ctx.remoteMode && UiState.spotify) && track.raw.optString("source") != "spotify"
     val offline = ctx.noNetwork()
     val silent = if (ctx.remoteMode || track.local || Downloads.playable(id)) null else tr("Не завантажено")
@@ -149,7 +150,7 @@ private fun TrackItems(ctx: Ctx, target: SongMenu.Target, close: () -> Unit, onP
     }
     target.queueIndex?.let { index ->
         Item(Icons.Rounded.RemoveCircleOutline, tr("Прибрати з черги"), onClick = act {
-            // Поки меню було відкрите, черга могла піти далі.
+            // The queue may have moved on while the menu was open.
             if (UiState.queue.getOrNull(index)?.videoId == id) ctx.backend.queueRemove(index)
         })
     }
@@ -166,7 +167,7 @@ private fun RatingRow(ctx: Ctx, id: String, offline: String?) {
         rating = next
         ctx.backend.rate(id, next)
     }
-    // Поки оцінка невідома, дотик міг би зняти лайк замість поставити.
+    // While the rating is unknown, a tap could remove a like instead of adding it.
     val ready = offline == null && rating.isNotEmpty()
     Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 8.dp).alpha(if (ready) 1f else 0.45f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         RateButton(tr("Подобається"), if (rating == "LIKE") Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp, rating == "LIKE", ready) { rate("LIKE") }

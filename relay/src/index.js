@@ -1,26 +1,27 @@
-// Nota «Слухати разом» – посередник між хостом і гостями.
-// Кімната = Durable Object (SQLite-backed), з'єднання – WebSocket Hibernation API:
-// поки ніхто нічого не шле, об'єкт спить і не витрачає ліміт тривалості.
+// Nota "Listen along" – a go-between for the host and the guests. A room = a Durable Object
+// (SQLite-backed), connections use the WebSocket Hibernation API: while nobody sends
+// anything, the object sleeps and does not use up the duration limit.
 
 import { DurableObject } from "cloudflare:workers";
-// Сторінка-посадка для посилань «Listen along»: код кімнати – у fragment, сюди він не доходить.
+// Landing page for "Listen along" links: the room code is in the fragment, it never gets here.
 import LISTEN_PAGE from "./listen.html";
 
 const MAX_GUESTS = 50;
 const MAX_MESSAGE = 4096;
 const MAX_BODY = 1024;
-// Кімната без хоста (або хост так і не підключився) живе стільки, потім зникає.
+// A room without a host (or whose host never connected) lives this long, then disappears.
 const ROOM_TTL = 10 * 60 * 1000;
-// Відро токенів на кожне з'єднання: 10 повідомлень одразу, далі 2 на секунду.
+// Token bucket per connection: 10 messages at once, then 2 per second.
 const BURST = 10;
 const REFILL_MS = 500;
 const STRIKES = 20;
 const CODE = /^[A-Za-z0-9_-]{22,64}$/;
 const VIDEO_ID = /^[A-Za-z0-9_-]{1,20}$/;
-// Годинник хоста після калібрування розходиться з нашим на мілісекунди; більше – не віримо.
+// After calibration the host's clock differs from ours by milliseconds; anything more is
+// not trusted.
 const CLOCK_SLACK = 10_000;
 const OPEN = 1;
-// Синхронізація «де зупинився»: стан живе 30 днів без оновлень, потім зникає.
+// "Where you left off" sync: the state lives for 30 days without updates, then disappears.
 const SYNC_TTL = 30 * 24 * 60 * 60 * 1000;
 
 const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -47,7 +48,7 @@ function cleanState(raw, now) {
   };
 }
 
-// Стан для синхронізації «де зупинився» (один трек + позиція на акаунт).
+// State for the "where you left off" sync (one track + position per account).
 function cleanSyncState(raw, now) {
   if (!raw || typeof raw !== "object") return null;
   const videoId = typeof raw.videoId === "string" ? raw.videoId : "";
@@ -216,7 +217,7 @@ export class Room extends DurableObject {
     await this.ctx.storage.deleteAll();
   }
 
-  /** Відро токенів у прикріпленні сокета: воно переживає сон об'єкта. */
+  /** The token bucket is in the socket attachment: it survives the object's sleep. */
   allow(ws) {
     const now = Date.now();
     const bucket = ws.deserializeAttachment() || { tokens: BURST, at: now, strikes: 0 };
@@ -262,7 +263,8 @@ export class Room extends DurableObject {
   }
 }
 
-// Синхронізація «де зупинився»: один стан на акаунт. Ім'я об'єкта = hash(ключ), тож без ключа його не знайти.
+// "Where you left off" sync: one state per account. The object name = hash(key), so it cannot be found
+// without the key.
 export class Sync extends DurableObject {
   async write(state) {
     await this.ctx.storage.put("state", state);

@@ -1,12 +1,14 @@
-//! Таймер сну: пауза через N хвилин або в кінці треку. Перед паузою звук плавно стихає – це робить
-//! сторінка двигуна (`inject.js`: `doze`, `sleep-tail`) або плеєр Spotify (`doze`, `fade`), а час і стан тримає Rust, тож усе працює
-//! зі схованими вікнами й однаково видно з ПК і з пульта.
+//! Sleep timer: a pause after N minutes or at the end of the track. Before the pause the sound fades smoothly
+//! – this is done by the engine page (`inject.js`: `doze`, `sleep-tail`) or the Spotify player (`doze`,
+//! `fade`), while the time and state are kept by Rust, so everything works with hidden windows and looks the
+//! same from the PC and the remote.
 
 use crate::*;
 
 const FADE: Duration = Duration::from_secs(12);
 const MAX_MINUTES: u32 = 12 * 60;
-/// Стільки після паузи чекаємо трек, який саме вантажився: він не має заграти, коли все вже спить.
+/// How long after the pause we wait for a track that was just loading: it must not start when
+/// everything is already asleep.
 const SETTLE: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -23,9 +25,9 @@ enum Mode {
 #[derive(Default)]
 struct Timer {
     mode: Mode,
-    /// Звук уже стихає.
+    /// The sound is already fading.
     fading: bool,
-    /// Росте з кожною зміною: старий відлік бачить, що він уже не свій.
+    /// Grows with every change: an old countdown sees that it is no longer valid.
     turn: u64,
 }
 
@@ -35,7 +37,8 @@ impl Timer {
         self.turn
     }
 
-    /// Трек дограв сам. Чи зупинитися на цьому: у режимі «в кінці треку» або коли звук уже стихає.
+    /// The track finished by itself. Whether to stop here: in the "at the end of the track"
+    /// mode or when the sound is already fading.
     fn takes_track_end(&mut self) -> bool {
         let stop = self.fading || self.mode == Mode::TrackEnd;
         if stop {
@@ -56,7 +59,7 @@ impl Timer {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct View {
     mode: &'static str,
-    /// Скільки хвилин вибрано і скільки секунд лишилося.
+    /// How many minutes were chosen and how many seconds are left.
     minutes: u32,
     left: u64,
 }
@@ -76,7 +79,8 @@ pub(crate) fn sleep_get() -> View {
     view()
 }
 
-/// `minutes` – пауза через стільки хвилин, `track` – у кінці треку, без обох – вимкнути.
+/// `minutes` – pause after this many minutes, `track` – at the end of the track, neither –
+/// turn off.
 #[tauri::command]
 pub(crate) fn sleep_set(app: AppHandle, minutes: Option<u32>, track: Option<bool>) -> Result<View, String> {
     let mode = match (minutes, track.unwrap_or(false)) {
@@ -101,18 +105,19 @@ pub(crate) fn sleep_set(app: AppHandle, minutes: Option<u32>, track: Option<bool
     Ok(view())
 }
 
-/// Стишення в кінці треку двигун робить сам; перезавантажена сторінка про нього не знає, тож шлемо з кожним треком.
+/// The engine does the fade at the end of the track itself; a reloaded page does not know about it, so it is
+/// sent with every track.
 pub(crate) fn push(app: &AppHandle) {
     engine_cmd(app, "sleep-tail", &Value::from(tail()));
     spotify::sdk::push_fade(app);
 }
 
-/// За скільки секунд до кінця треку починати стишення; 0 – не треба.
+/// How many seconds before the end of the track to start the fade; 0 – not needed.
 pub(crate) fn tail() -> u32 {
     if TIMER.locked().mode == Mode::TrackEnd { FADE.as_secs() as u32 } else { 0 }
 }
 
-/// Стишує те, що звучить: сторінку двигуна або плеєр Spotify.
+/// Fades whatever is sounding: the engine page or the Spotify player.
 fn doze(app: &AppHandle, ms: u64) {
     if service::is_spotify(&app.state::<Shared>()) {
         spotify::sdk::doze(app, ms);
@@ -132,10 +137,11 @@ async fn run(app: AppHandle, turn: u64, until: Instant) {
         timer.fading = fades;
     }
     if fades {
-        // Гість повторює за хостом: поки він у кімнаті, пауза не втримається.
+        // A guest follows the host: while they are in the room, a pause will not hold.
         listen::leave_guest(&app);
         doze(&app, FADE.as_millis() as u64);
-        // Після сну ПК `until` уже позаду, а звук усе одно має встигнути стихнути.
+        // After the PC sleeps, `until` is already in the past, but the sound must still
+        // have time to fade.
         tokio::time::sleep(FADE).await;
     } else {
         tokio::time::sleep_until(until.into()).await;
@@ -153,7 +159,8 @@ async fn run(app: AppHandle, turn: u64, until: Instant) {
     while Instant::now() < settled {
         let shared = app.state::<Shared>();
         let np = now_playing(&shared);
-        // Черга могла щойно скінчитися: музика стоїть, але мікс для продовження вже вантажиться.
+        // The queue may have just ended: the music stands still, but a mix to continue with
+        // is already loading.
         if np.paused && !shared.playback.locked().radio_pending {
             return;
         }
@@ -164,7 +171,8 @@ async fn run(app: AppHandle, turn: u64, until: Instant) {
     }
 }
 
-/// Трек дограв. True – таймер сну спрацював: наступний трек стоїть на паузі на початку.
+/// The track finished. True – the sleep timer fired: the next track is paused at its
+/// beginning.
 pub(crate) fn track_ended(app: &AppHandle) -> bool {
     if !TIMER.locked().takes_track_end() {
         return false;

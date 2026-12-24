@@ -51,7 +51,7 @@ struct Ctx {
     events: broadcast::Sender<Arc<str>>,
 }
 
-// ─── пристрої ───
+// ─── devices ───
 
 fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
@@ -79,7 +79,7 @@ fn add_device(app: &AppHandle, name: String) -> String {
     key
 }
 
-/// Лічильник відкликань: відкриті SSE-потоки перевіряють, чи їхній пристрій ще в списку.
+/// Revocation counter: open SSE streams check whether their device is still in the list.
 static REVOKED: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channel(0).0);
 
 pub fn devices(app: &AppHandle) -> Value {
@@ -88,7 +88,7 @@ pub fn devices(app: &AppHandle) -> Value {
     cfg.remote_devices.iter().map(|d| json!({ "id": d.id, "name": d.name, "added": d.added })).collect()
 }
 
-/// `None` – відключити всі пристрої.
+/// `None` – disconnect all devices.
 pub fn forget(app: &AppHandle, id: Option<&str>) {
     {
         let shared = app.state::<crate::Shared>();
@@ -107,7 +107,7 @@ struct Invite {
 
 static INVITE: Mutex<Option<Invite>> = Mutex::new(None);
 
-/// Одноразовий ключ для QR-коду: живе 10 хвилин, новий QR скасовує попередній.
+/// One-time key for the QR code: lives for 10 minutes, a new QR cancels the previous one.
 pub fn invite() -> String {
     let key = random_token();
     *INVITE.locked() = Some(Invite { key: key.clone(), until: Instant::now() + INVITE_TTL });
@@ -132,7 +132,7 @@ fn browser_name(headers: &HeaderMap) -> String {
     }
 }
 
-// ─── пейринг ───
+// ─── pairing ───
 
 struct Pending {
     id: u64,
@@ -143,9 +143,11 @@ struct Pending {
     decision: watch::Sender<Option<bool>>,
 }
 
-/// Показує на ПК запит, що чекає рішення; сторінка головного вікна повторює це, щойно завантажиться.
+/// Shows on the PC the request waiting for a decision; the main window's page repeats this as soon
+/// as it loads.
 pub fn show_pairing(app: &AppHandle) {
-    // Подію шлемо вже без замка: `emit` чекає на головний потік, а той може чекати на `PAIRING`.
+    // The event is sent without the lock: `emit` waits for the main thread, and that may be
+    // waiting for `PAIRING`.
     let request = PAIRING.locked()
         .as_ref()
         .filter(|p| p.decision.borrow().is_none())
@@ -172,7 +174,8 @@ fn pair_allowed(ip: IpAddr) -> bool {
     tries.insert(ip, now).is_none()
 }
 
-/// Запит на пейринг не краде фокус: сховане вікно з'являється згорнутим, кнопка на панелі задач блимає.
+/// A pairing request does not steal the focus: a hidden window appears minimised, its taskbar button
+/// flashes.
 fn attention(app: &AppHandle) {
     let Some(main) = app.get_webview_window("main") else { return };
     crate::page::wake(app);
@@ -196,7 +199,8 @@ fn hello_json(port: u16) -> Value {
     json!({ "app": "nota", "name": pc_name(), "port": port })
 }
 
-/// Debug-збірка з `NOTA_LOOPBACK` слухає лише цей ПК: перевіркам не потрібні ні мережа, ні дозвіл брандмауера.
+/// A debug build with `NOTA_LOOPBACK` listens only to this PC: checks need neither the network nor a firewall
+/// permission.
 fn listen_ip() -> Ipv4Addr {
     #[cfg(debug_assertions)]
     if std::env::var_os("NOTA_LOOPBACK").is_some() {
@@ -223,7 +227,8 @@ fn answer_discovery(port: u16) {
                     let _ = socket.send_to(reply.as_bytes(), from);
                 }
                 Ok(_) => {}
-                // Windows повертає WSAECONNRESET, коли попередня відповідь не дійшла (ICMP port unreachable).
+                // Windows returns WSAECONNRESET when the previous answer was not delivered
+                // (ICMP port unreachable).
                 Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset => {}
                 Err(err) => {
                     log::warn!("пошук ПК з телефона: {err}");
@@ -279,7 +284,8 @@ pub fn start(app: &AppHandle, port: u16) {
     });
 }
 
-/// Захист від DNS rebinding: чужий сайт, що підмінив свій домен на IP цього ПК, має у Host своє ім'я.
+/// Protection against DNS rebinding: a foreign site that pointed its domain at this PC's IP has its
+/// own name in Host.
 fn host_allowed(host: &str) -> bool {
     let name = match host.rsplit_once(':') {
         Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => name,
@@ -298,12 +304,12 @@ async fn host_guard(request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
-// ─── адреса в LAN ───
+// ─── LAN address ───
 
 #[derive(Clone, Debug, PartialEq)]
 struct Interface {
     ip: Ipv4Addr,
-    /// Ethernet або Wi-Fi за типом адаптера.
+    /// Ethernet or Wi-Fi by adapter type.
     physical: bool,
     gateway: bool,
     label: String,
@@ -322,7 +328,8 @@ fn score(interface: &Interface) -> i32 {
     i32::from(interface.physical) * 2 + i32::from(interface.gateway) * 4 - i32::from(looks_virtual(&interface.label)) * 8
 }
 
-/// Приватні IPv4 (10/8, 172.16/12, 192.168/16), найкраща першою: фізичний адаптер зі шлюзом, без ознак VPN чи віртуалки.
+/// Private IPv4 (10/8, 172.16/12, 192.168/16), best first: a physical adapter with a gateway and no signs of
+/// a VPN or a virtual machine.
 fn rank(mut interfaces: Vec<Interface>) -> Vec<Ipv4Addr> {
     interfaces.retain(|i| i.ip.is_private());
     interfaces.sort_by_key(|i| -score(i));
@@ -407,7 +414,7 @@ pub fn lan_address() -> Option<Ipv4Addr> {
     lan_addresses().into_iter().next()
 }
 
-// ─── сторінки й API ───
+// ─── pages and API ───
 
 fn error(status: StatusCode, message: impl Into<String>) -> Response {
     (status, Json(json!({ "error": message.into() }))).into_response()
@@ -421,7 +428,7 @@ fn with_cookie(mut response: Response, key: &str) -> Response {
     response
 }
 
-/// Ключ пристрою з cookie, якщо пристрій ще спарений.
+/// Device key from the cookie, if the device is still paired.
 fn session(ctx: &Ctx, headers: &HeaderMap) -> Option<(String, String)> {
     headers
         .get_all(header::COOKIE)
@@ -523,7 +530,7 @@ async fn invoke(State(ctx): State<Ctx>, Path(command): Path<String>, headers: He
     }
 }
 
-/// Обкладинка локального файлу. Самих файлів і шляхів до них пульт не бачить.
+/// Cover of a local file. The remote does not see the files themselves or their paths.
 async fn local_cover(State(ctx): State<Ctx>, Path(id): Path<String>, headers: HeaderMap) -> Response {
     if session(&ctx, &headers).is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -539,7 +546,8 @@ async fn hello(State(ctx): State<Ctx>) -> Response {
     Json(hello_json(ctx.port)).into_response()
 }
 
-/// Крок 1: ПК показує запит з кодом, телефон отримує той самий код і квиток для кроку 2.
+/// Step 1: the PC shows a request with a code, the phone gets the same code and a ticket
+/// for step 2.
 async fn pair(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, body: Option<Json<Value>>) -> Response {
     let ip = peer.ip();
     if !pair_allowed(ip) {
@@ -574,7 +582,8 @@ async fn pair(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo<SocketAddr>
     Json(json!({ "data": { "ticket": ticket, "code": code } })).into_response()
 }
 
-/// Крок 2: чекає рішення на ПК і віддає новий ключ пристрою (і в JSON, і в cookie для браузера).
+/// Step 2: waits for the decision on the PC and returns a new device key (both in JSON and in a
+/// cookie for the browser).
 async fn pair_wait(State(ctx): State<Ctx>, ConnectInfo(peer): ConnectInfo<SocketAddr>, body: Option<Json<Value>>) -> Response {
     let ticket = body.as_ref().and_then(|Json(v)| v.get("ticket")).and_then(Value::as_str).unwrap_or_default();
     let found = PAIRING.locked()
@@ -602,13 +611,15 @@ async fn events_stream(State(ctx): State<Ctx>, headers: HeaderMap) -> Response {
     let Some((_, device)) = session(&ctx, &headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    // Heartbeat кожні 3 с: клієнт тримає короткий readTimeout і так ловить «мертвий» ПК за секунди.
+    // Heartbeat every 3 s: the client keeps a short readTimeout and thus catches a "dead" PC
+    // within seconds.
     Sse::new(updates(ctx.app.clone(), device, ctx.events.subscribe()))
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(3)))
         .into_response()
 }
 
-/// Події для пульта; потік закривається, щойно пристрій відключили на ПК.
+/// Events for the remote; the stream closes as soon as the device is disconnected on the
+/// PC.
 fn updates(app: AppHandle, device: String, rx: broadcast::Receiver<Arc<str>>) -> impl Stream<Item = Result<Event, Infallible>> {
     stream::unfold((rx, REVOKED.subscribe()), move |(mut rx, mut revoked)| {
         let app = app.clone();
@@ -649,7 +660,7 @@ pub fn qr_svg(url: &str) -> Option<String> {
     )
 }
 
-// ─── вечірка ───
+// ─── party ───
 
 struct Party {
     key: String,
@@ -687,7 +698,8 @@ fn party_ok(query: &HashMap<String, String>) -> bool {
     matches!((party.as_ref(), query.get("k")), (Some(party), Some(given)) if same(given, &party.key))
 }
 
-/// Ліміти гостя: пошук не частіше ніж раз на 2 с, пісня – раз на 5 с і не більше 10 за вечірку.
+/// Guest limits: a search no more than once per 2 s, a song once per 5 s and no more than 10
+/// per party.
 fn party_guest(query: &HashMap<String, String>, ip: IpAddr, action: GuestAction) -> Result<(), Response> {
     let mut party = PARTY.locked();
     let Some(party) = party.as_mut().filter(|p| query.get("k").is_some_and(|given| same(given, &p.key))) else {

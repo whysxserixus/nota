@@ -36,7 +36,7 @@ private fun day(seconds: Long): String =
     java.time.Instant.ofEpochSecond(seconds).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
         .format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", I18n.locale))
 
-/** «Завантажити» для списку: скільки це пісень і місця, а далі – перебіг. */
+/** "Download" for a list: how many songs and how much space, then the progress. */
 @Composable
 fun DownloadRow(ctx: Ctx, tracks: List<JSONObject>, group: Downloads.Group, modifier: Modifier = Modifier) {
     if (ctx.remoteMode) return
@@ -98,7 +98,7 @@ private fun Progress() {
     }
 }
 
-/** Скільки є, скільки займає і до якого дня діє. */
+/** How many there are, how much space they take and until what day they are valid. */
 @Composable
 private fun Summary(count: Int) {
     val until = Downloads.expires
@@ -201,14 +201,15 @@ fun DownloadsView(ctx: Ctx, route: Route.Downloads) {
     }
 }
 
-/** Змах ліворуч прибирає копію; пісня в YouTube Music лишається. */
+/** Swiping left removes the copy; the song stays in YouTube Music. */
 @Composable
 private fun Swipe(onRemove: () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
     val state = rememberSwipeToDismissBoxState(positionalThreshold = { it * 0.4f })
     SwipeToDismissBox(
         state, modifier = modifier, enableDismissFromStartToEnd = false, onDismiss = { onRemove() },
         backgroundContent = {
-            // У спокої тло не малюємо: воно визирало б з-під круглих кутів рядка.
+            // At rest the background is not drawn: it would show from under the rounded
+            // corners of the row.
             if (state.dismissDirection == SwipeToDismissBoxValue.EndToStart) Row(
                 Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)).background(tone.secondaryContainer).padding(end = 24.dp),
                 horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically,
@@ -217,7 +218,7 @@ private fun Swipe(onRemove: () -> Unit, modifier: Modifier, content: @Composable
     ) { content() }
 }
 
-/** Найкоротший шлях до музики в дорогу: усі вподобані пісні одним дотиком. */
+/** The shortest way to music for the road: all liked songs in one tap. */
 @Composable
 private fun LikedCard(ctx: Ctx, empty: Boolean) {
     var loading by remember { mutableStateOf(false) }

@@ -1,34 +1,39 @@
-//! Що грає в хоста «Слухати разом», мовою, зрозумілою обом сервісам. Relay пропускає лише `videoId` (до 20 символів),
-//! назву, артиста й адресу обкладинки (до 512), тож решта їде в самій адресі після `#`: браузер і старіші Nota цю
-//! частину не читають, а relay міняти не треба.
+//! What the "Listen along" host is playing, in a language both services understand. The relay lets through
+//! only `videoId` (up to 20 characters), the title, the artist and the cover address (up to 512), so the rest
+//! travels in the address itself after `#`: browsers and older Nota versions do not read this part, and the
+//! relay need not be changed.
 //!
-//! `…обкладинка#nota&s=s&t=<id Spotify>&p=1&n=2&d=259&i=<ISRC>&nt=<далі: назва>&na=<артист>&nd=<секунди>&al=<альбом>`
+//! `…cover#nota&s=s&t=<Spotify id>&p=1&n=2&d=259&i=<ISRC>&nt=<next:
+//! title>&na=<artist>&nd=<seconds>&al=<album>`
 
 use crate::import::Song;
 use crate::listen::RoomState;
 use crate::*;
 
 const MARK: &str = "#nota";
-/// Стільки символів адреси пропускає relay.
+/// This many characters of an address pass through the relay.
 const RELAY_LIMIT: usize = 512;
-/// Довшу адресу старіші Nota не ставлять у статус Discord. Трек Spotify вони однаково не зіграють.
+/// Older Nota versions do not put a longer address in the Discord status. They cannot play a
+/// Spotify track anyway.
 const OLD_LIMIT: usize = 256;
-/// Замість `videoId` у треку Spotify: у кожного свій, але не 11 символів, тож відео YouTube з таким id не існує.
+/// Stands in for `videoId` of a Spotify track: unique for each, but not 11 characters, so no YouTube video
+/// with such an id exists.
 const SPOTIFY_ID: &str = "sp-";
 const NO_COVER: &str = "https://open.spotify.com/";
 
-/// Що хост каже про саму кімнату. Старіші Nota не кажуть нічого.
+/// What the host says about the room itself. Older Nota versions say nothing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Room {
-    /// Хост і сам показує її всім у статусі Discord, тож гість може кликати в неї теж.
+    /// The host itself shows it to everyone in the Discord status, so a guest may invite to
+    /// it too.
     pub public: bool,
-    /// Скільки слухає разом із хостом; 0 – невідомо.
+    /// How many are listening together with the host; 0 – unknown.
     pub count: u32,
-    /// Ім'я, яке хост вписав навмисно: лише таке можна показати в Discord.
+    /// Name the host entered on purpose: only such a name may be shown in Discord.
     pub name: String,
 }
 
-/// Трек хоста, як його почув гість.
+/// The host's track as the guest heard it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Heard {
     pub source: Source,
@@ -75,7 +80,8 @@ fn split(artist: &str) -> Vec<String> {
     artist.split(", ").map(str::trim).filter(|name| !name.is_empty()).map(str::to_string).collect()
 }
 
-/// `(videoId, артист, адреса обкладинки)` для relay. Додаємо від найважливішого, поки влазить.
+/// `(videoId, artist, cover address)` for the relay. Added from the most important while there
+/// is room.
 pub(crate) fn pack(track: &Track, next: Option<&Track>, room: &Room) -> (String, String, String) {
     let spotify = track.is_spotify();
     let id = if spotify { format!("{SPOTIFY_ID}{}", track.video_id.get(5..).unwrap_or(&track.video_id)) } else { track.video_id.clone() };
@@ -100,11 +106,12 @@ pub(crate) fn pack(track: &Track, next: Option<&Track>, room: &Room) -> (String,
     if track.duration > 0.0 {
         parts.push(format!("&d={}", track.duration.round()));
     }
-    // «Tyler, The Creator» – один артист, а не двоє.
+    // "Tyler, The Creator" is one artist, not two.
     let mut artist = track.artist.clone();
     if spotify || artists != split(&track.artist) {
         let part = format!("&ar={}", list(&artists));
-        // Старіші Nota треку Spotify не зіграють і покажуть лише назву та артиста: хай там буде, що робити.
+        // Older Nota versions cannot play a Spotify track and show only the title and artist: let
+        // that say what to do.
         if spotify && cover.len() + MARK.len() + parts.iter().map(String::len).sum::<usize>() + part.len() <= limit {
             artist = tr("Онови Nota, щоб чути треки зі Spotify").into();
         }
@@ -134,7 +141,7 @@ pub(crate) fn pack(track: &Track, next: Option<&Track>, room: &Room) -> (String,
     (id, artist, out)
 }
 
-/// Старіший хост нічого після `#` не додає: він завжди на YouTube Music.
+/// An older host adds nothing after `#`: it is always on YouTube Music.
 pub(crate) fn unpack(state: &RoomState) -> Heard {
     let (cover, extra) = state.cover.split_once(MARK).unwrap_or((&state.cover, ""));
     let field = |name: &str| extra.split('&').find_map(|part| part.strip_prefix(name)?.strip_prefix('=')).unwrap_or_default();
@@ -156,7 +163,8 @@ pub(crate) fn unpack(state: &RoomState) -> Heard {
     }
 }
 
-/// Чи може це бути треком хоста: `sp-…` без самого id Spotify нічого не означає.
+/// Whether this can be the host's track: `sp-…` without the Spotify id itself means
+/// nothing.
 pub(crate) fn known(state: &RoomState) -> bool {
     let heard = unpack(state);
     match heard.source {
@@ -165,7 +173,8 @@ pub(crate) fn known(state: &RoomState) -> bool {
     }
 }
 
-/// Трек із сервісу, якого ця версія ще не знає: хост позначив його інакше, ніж уміємо читати.
+/// A track from a service this version does not know yet: the host marked it differently from
+/// what we can read.
 pub(crate) fn newer(state: &RoomState) -> bool {
     !state.video_id.is_empty() && !playback::is_local(&state.video_id) && (!known(state) || state.cover.split_once(MARK).is_some_and(|(_, extra)| !matches!(service_mark(extra), "" | "s" | "y")))
 }
@@ -181,7 +190,7 @@ fn service_mark(extra: &str) -> &str {
 }
 
 impl Heard {
-    /// Той самий трек для гостя з тим самим сервісом.
+    /// The same track for a guest with the same service.
     pub(crate) fn exact(&self) -> Track {
         Track {
             source: self.source,
@@ -197,14 +206,14 @@ impl Heard {
         }
     }
 
-    /// «Назва – Артист» для повідомлень.
+    /// "Title – Artist" for messages.
     pub(crate) fn label(&self) -> String {
         [self.song.title.as_str(), &self.song.artists.join(", ")].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" – ")
     }
 }
 
-/// Ключ знайденого відповідника: байдуже, «зараз» пісня чи «далі». Назва повна: «Spanish Version» чи «feat.» тієї самої
-/// довжини – інші записи.
+/// Key of the match found: no matter whether the song is "now" or "next". The title is full: "Spanish
+/// Version" or "feat." of the same length are other recordings.
 pub(crate) fn match_key(service: Source, song: &Song) -> String {
     format!("{service:?}|{}|{}|{}", song.title.trim().to_lowercase(), song.artists.first().map(|name| name.to_lowercase()).unwrap_or_default(), song.duration.round())
 }
@@ -245,7 +254,7 @@ mod tests {
     fn spotify_track_survives_the_relay() {
         let next = Track { title: "Обійми / Live".into(), artists: vec![artist("Океан Ельзи")], duration: 224.0, ..Default::default() };
         let state = sent(&spotify(), Some(&next));
-        // Умови relay: id до 20 символів, адреса https:// до 512.
+        // Relay conditions: id up to 20 characters, an https:// address up to 512.
         assert!(state.video_id.len() <= 20 && playback::valid_video_id(&state.video_id) && state.video_id.len() != 11);
         assert!(state.cover.starts_with("https://") && state.cover.encode_utf16().count() <= 512);
         let heard = unpack(&state);
@@ -255,7 +264,8 @@ mod tests {
         assert_eq!(heard.cover, spotify().cover);
         let next = heard.next.clone().unwrap();
         assert_eq!((next.title.as_str(), next.artists.clone(), next.duration), ("Обійми / Live", vec!["Океан Ельзи".to_string()], 224.0));
-        // Старіша Nota покаже лише назву й «артиста» – там і сказано, що робити.
+        // An older Nota shows only the title and "artist" – that is where it says what to
+        // do.
         assert_eq!(state.artist, "Онови Nota, щоб чути треки зі Spotify");
         assert_eq!(room(&state), host());
         assert!(!newer(&state));
@@ -271,12 +281,13 @@ mod tests {
         let next = Track { title: "Дуже довга назва наступної пісні ".repeat(5), artist: "Гурт".into(), duration: 100.0, ..track.clone() };
         let state = sent(&track, Some(&next));
         assert_eq!(state.video_id, "dQw4w9WgXcQ");
-        // Довшу обкладинку старіша Nota не показала б у Discord, а «/» зламав би їй вибір розміру картинки.
+        // An older Nota would not show a longer cover in Discord, and "/" would break its choice of
+        // the picture size.
         assert!(state.cover.len() <= 256 && !state.cover.split_once('#').unwrap().1.contains('/'));
         let heard = unpack(&state);
         assert_eq!((heard.source, heard.id.as_str(), heard.song.duration, heard.next), (Source::Youtube, "dQw4w9WgXcQ", 200.0, None));
         assert_eq!(heard.song.artists, ["Гурт", "Гість"]);
-        // Задовга адреса лишається як є.
+        // Too long an address stays as it is.
         let long = Track { cover: format!("https://x/{}", "a".repeat(250)), ..track };
         assert_eq!(pack(&long, None, &host()).2, long.cover);
     }
@@ -295,7 +306,7 @@ mod tests {
     fn now_and_next_share_a_match() {
         let song = |title: &str, artists: &[&str]| Song { title: title.into(), artists: artists.iter().map(|a| a.to_string()).collect(), duration: 200.2, ..Default::default() };
         assert_eq!(match_key(Source::Spotify, &song("Hurt", &["A", "B"])), match_key(Source::Spotify, &song("hurt", &["A"])));
-        // Однакова довжина, але інші записи; і навпаки.
+        // The same length, but different recordings; and the other way round.
         assert_ne!(match_key(Source::Spotify, &song("Bailando (Spanish Version)", &["A"])), match_key(Source::Spotify, &song("Bailando (English Version)", &["A"])));
         assert_ne!(match_key(Source::Spotify, &song("São Paulo", &["A"])), match_key(Source::Spotify, &Song { duration: 302.0, ..song("São Paulo", &["A"]) }));
         assert_ne!(match_key(Source::Spotify, &song("Hurt", &["A"])), match_key(Source::Youtube, &song("Hurt", &["A"])));

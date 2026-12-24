@@ -1,9 +1,9 @@
-//! Відтворення: стан для інтерфейсу, черга, перехід між треками, сесія, статистика прослуховувань, Last.fm, тексти.
+//! Playback: state for the interface, queue, track transitions, session, play statistics, Last.fm, lyrics.
 
 use crate::*;
 
 const LYRICS_CACHE_LIMIT: usize = 200;
-/// Пауза перед повтором тексту після помилки: 30 с → 2 хв → 10 хв.
+/// Pause before retrying lyrics after an error: 30 s → 2 min → 10 min.
 const LYRICS_RETRY: [u64; 3] = [30, 120, 600];
 const SESSION_EVERY: Duration = Duration::from_secs(10);
 const LASTFM_RETRY: Duration = Duration::from_secs(10 * 60);
@@ -19,7 +19,8 @@ pub(crate) fn now_playing(shared: &Shared) -> NowPlaying {
         shuffle: pb.shuffle,
         repeat: pb.repeat.clone(),
         volume: pb.volume,
-        // У Spotify це дозвіл змінювати бібліотеку: без нього лайк не поставити.
+        // For Spotify this is the permission to change the library: without it a like
+        // cannot be set.
         logged_in: if pb.service == Source::Spotify { shared.spotify_edit.load(Ordering::Relaxed) } else { engine.logged_in },
         ready: engine.ready || pb.service == Source::Spotify,
         offline: shared.engine_down.load(Ordering::Relaxed) && pb.service == Source::Youtube,
@@ -69,7 +70,8 @@ pub(crate) fn emit_player(app: &AppHandle) {
 
     let (show_status, show_line) = {
         let cfg = shared.config.locked();
-        // Прослуховування у Spotify Discord показує сам, з акаунта: наша картка була б другою.
+        // Discord shows Spotify listening itself, from the account: our card would be a
+        // second one.
         let wanted = if np.service == Source::Spotify { cfg.discord_spotify } else { cfg.discord_enabled };
         let show = wanted && !cfg.private_mode;
         (show, show && cfg.discord_lyrics)
@@ -79,7 +81,8 @@ pub(crate) fn emit_player(app: &AppHandle) {
         let ours = np.track.as_ref().is_some_and(|t| t.video_id == lyrics.key);
         if show_line && ours && lyrics.status == "synced" { shared.discord.cues(&lyrics) } else { Default::default() }
     };
-    // Той самий знак ручного зсуву, що в ui/now.js; рядок з'являється на 0,3 с раніше за голос.
+    // The same sign of the manual offset as in ui/now.js; a line appears 0.3 s ahead of the
+    // voice.
     let zero = {
         let seen = if np.service == Source::Spotify { &shared.spotify_seen } else { &shared.engine_seen }.locked().filter(|_| np.status == "playing");
         let position = np.position + seen.map(|t| t.elapsed().as_secs_f64().min(5.0)).unwrap_or(0.0) + np.offset + 0.3;
@@ -87,7 +90,7 @@ pub(crate) fn emit_player(app: &AppHandle) {
     };
     let presence = match (&np.track, np.paused, np.status.as_str()) {
         _ if !show_status => None,
-        // Без id, обкладинки й кімнати: посилатися на локальний файл нікуди.
+        // Without an id, a cover and a room: there is nowhere to link a local file to.
         (Some(track), false, "playing" | "buffering") if track.is_local() => Some(discord::Presence {
             spotify: false,
             title: track.title.clone(),
@@ -120,7 +123,8 @@ pub(crate) fn emit_player(app: &AppHandle) {
         }),
         _ => None,
     };
-    // Наступний трек ще вантажиться: стара картка мить почекає, щоб не витрачати оновлення на її зникнення.
+    // The next track is still loading: the old card waits a moment, so as not to spend an update on
+    // removing it.
     shared.discord.update(presence, show_status && np.status == "loading");
     #[cfg(windows)]
     taskbar::update(app, np.track.is_some(), np.paused, &np.status, np.position, np.duration);
@@ -132,8 +136,8 @@ pub(crate) fn emit_player(app: &AppHandle) {
     sync::on_player(app, &np);
 }
 
-/// Повна черга йде в інтерфейс лише тоді, коли змінився її склад. Зміну поточного треку
-/// інтерфейс бачить з `player-state` (поле `index`).
+/// The full queue goes to the interface only when its contents changed. The interface sees
+/// a change of the current track from `player-state` (the `index` field).
 pub(crate) fn emit_queue(app: &AppHandle) {
     let shared = app.state::<Shared>();
     let view = {
@@ -170,8 +174,9 @@ pub(crate) fn load_track(app: &AppHandle, from: Option<(f64, bool)>) {
         pb.current().map(|t| (t.video_id.clone(), t.is_spotify()))
     };
     let Some((id, spotify)) = current else { return };
-    // Гість «Слухати разом» грає рівно те, що хост (його Nota вже вибрала аудіоверсію): інша версія – інший таймінг.
-    // У Spotify відеокліпів замість пісень немає, у локального файлу – аудіоверсії.
+    // A "Listen along" guest plays exactly what the host does (the host's Nota has already chosen the audio
+    // version): another version has other timing. Spotify has no videos in place of songs, and a local file
+    // has no audio version.
     if spotify || playback::is_local(&id) || listen::is_guest(app) {
         start_track(app, from, None);
         return;
@@ -213,7 +218,8 @@ async fn audio_version(app: &AppHandle, video_id: &str) -> Option<Track> {
     song
 }
 
-/// Заздалегідь дізнається про наступний трек: аудіоверсію і, якщо треба минати дизлайки, оцінку.
+/// Learns about the next track in advance: the audio version and, if dislikes are to be skipped,
+/// the rating.
 fn prefetch_next(app: &AppHandle) {
     let shared = app.state::<Shared>();
     if service::is_spotify(&shared) {
@@ -230,7 +236,8 @@ fn prefetch_next(app: &AppHandle) {
         if !rate {
             return;
         }
-        // Оцінку має та версія, що гратиме, а в черзі поки стоїть початкова.
+        // The rating belongs to the version that will play, while the queue still holds the
+        // original one.
         let playing = song.map_or_else(|| id.clone(), |s| s.video_id);
         if let Some(status) = rating_of(&handle, &playing).await {
             remember_rating(&handle.state::<Shared>(), &id, &status);
@@ -238,10 +245,11 @@ fn prefetch_next(app: &AppHandle) {
     });
 }
 
-/// Останній трек черги Spotify: радіо, яке заграє після нього, збираємо зараз – потім буде вже готове.
+/// The last track of the Spotify queue: the radio that follows it is put together now, so it will be
+/// ready later.
 fn prefetch_radio(app: &AppHandle) {
     let shared = app.state::<Shared>();
-    // Гість «Слухати разом» чекає наступного від хоста.
+    // A "Listen along" guest waits for the next one from the host.
     if listen::is_guest(app) {
         return;
     }
@@ -271,7 +279,7 @@ pub(crate) fn remember_rating(shared: &Shared, video_id: &str, status: &str) {
     disliked.insert(video_id.to_string(), status == "DISLIKE");
 }
 
-/// Переводить чергу на наступний трек; автоматично – повз дизлайки, якщо так налаштовано.
+/// Moves the queue to the next track; automatically – past the dislikes, if so configured.
 pub(crate) fn next_in_queue(shared: &Shared, auto: bool) -> bool {
     if !auto || !shared.config.locked().skip_disliked {
         return shared.playback.locked().go_next(auto);
@@ -283,21 +291,23 @@ pub(crate) fn next_in_queue(shared: &Shared, auto: bool) -> bool {
     shared.playback.locked().go_next_liked(|id| disliked.get(id).copied())
 }
 
-/// Де зараз поточний трек і чи він на паузі. Поки трек чекає в `Resume`, двигун про це не знає.
+/// Where the current track is now and whether it is paused. While a track waits in `Resume`,
+/// the engine does not know about it.
 fn place(shared: &Shared, np: &NowPlaying) -> (f64, bool) {
     let current = np.track.as_ref().map(|t| t.video_id.as_str()).unwrap_or_default();
     let resume = shared.resume.locked();
     resume.as_ref().filter(|r| r.video_id == current).map_or((np.position, np.paused), |r| (r.start, r.paused))
 }
 
-/// Місце в черзі, яку ось-ось замінять. None – гість «Слухати разом»: там грає черга хоста, а не його.
+/// Place in the queue that is about to be replaced. None – a "Listen along" guest: the host's queue
+/// plays there, not their own.
 pub(crate) fn undo_place(app: &AppHandle) -> Option<(f64, bool)> {
     let shared = app.state::<Shared>();
     (!listen::is_guest(app)).then(|| place(&shared, &now_playing(&shared)))
 }
 
-/// Чергу щойно замінили: запам'ятовує, де грала попередня. Кнопку «Повернути» інтерфейс малює з `QueueView.undo`,
-/// тож кликати до `emit_queue`.
+/// The queue has just been replaced: remembers where the previous one was playing. The interface draws the
+/// "Restore" button from `QueueView.undo`, so call this before `emit_queue`.
 pub(crate) fn offer_undo(shared: &Shared, place: Option<(f64, bool)>) {
     if let Some((position, paused)) = place {
         shared.playback.locked().offer_undo(position, paused);
@@ -335,14 +345,15 @@ fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Trac
     }
     fetch_rating(app, track.video_id.clone());
     if !track.is_spotify() {
-        // Звучить лише одне джерело: інше замовкає до того, як почне це.
+        // Only one source sounds: the other goes silent before this one starts.
         player_cmd(app, !track.is_local(), "stop", &Value::Null);
     }
     if track.is_spotify() {
         spotify::load(app, &track, from.map_or(0.0, |(start, _)| start));
     } else if player_dormant(app) {
-        // Сторінка двигуна спить чи ще вантажиться: команда «load» їй не дійде. Трек чекає в `Resume`,
-        // і `resume_session` увімкне його, щойно двигун звітує «готовий».
+        // The engine page sleeps or is still loading: the "load" command will not reach it.
+        // The track waits in `Resume`, and `resume_session` starts it as soon as the engine
+        // reports "ready".
         let (start, paused) = from.unwrap_or((0.0, false));
         *shared.resume.locked() = Some(Resume { video_id: track.video_id.clone(), start, paused, sent: false });
         wake_player(app);
@@ -375,7 +386,7 @@ fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Trac
     prefetch_next(app);
 }
 
-/// Будить вікно, яке має грати поточний трек.
+/// Wakes the window that should play the current track.
 fn wake_player(app: &AppHandle) {
     if plays_local(&app.state::<Shared>()) {
         local::open(app);
@@ -396,7 +407,7 @@ pub(crate) fn stop_playback(app: &AppHandle) {
     emit_player(app);
 }
 
-/// Команда плеєру ввімкненого сервісу.
+/// A command to the player of the enabled service.
 pub(crate) fn source_cmd(app: &AppHandle, action: &str, value: f64) {
     if service::is_spotify(&app.state::<Shared>()) {
         spotify::control(app, action, value);
@@ -407,7 +418,7 @@ pub(crate) fn source_cmd(app: &AppHandle, action: &str, value: f64) {
 
 fn record_listen(app: &AppHandle, next: Option<Track>) {
     let shared = app.state::<Shared>();
-    // Без Premium трек у Nota не заграє: «Зараз слухає» було б неправдою.
+    // Without Premium a track will not play in Nota: "Now listening" would be untrue.
     let started = next.clone().filter(|track| !track.is_spotify() || !spotify::silent(app));
     let done = {
         let mut session = shared.listening.locked();
@@ -421,7 +432,7 @@ fn record_listen(app: &AppHandle, next: Option<Track>) {
         if cfg.private_mode { String::new() } else { cfg.lastfm_session.clone() }
     };
     if !lastfm_session.is_empty() {
-        // У файлу без тегів виконавця немає – Last.fm таке не приймає.
+        // A file without tags has no artist – Last.fm does not accept that.
         let named = |track: &Track| !track.artist.trim().is_empty();
         if let Some(p) = done.as_ref().filter(|p| named(&p.track) && lastfm::counts(p.seconds, p.track.duration)) {
             shared.scrobbles.push(lastfm::Scrobble { song: lastfm_song(&p.track), at: p.at });
@@ -438,7 +449,8 @@ fn record_listen(app: &AppHandle, next: Option<Track>) {
     }
 }
 
-/// Шле невідправлені скробли й «Зараз слухає». Недійсну сесію (код 9) скидає й каже інтерфейсу.
+/// Sends the unsent scrobbles and "Now listening". Resets an invalid session (code 9) and tells
+/// the interface.
 pub(crate) async fn lastfm_sync(app: &AppHandle, session: &str, playing: Option<lastfm::Song>) {
     let shared = app.state::<Shared>();
     let http = shared.http.clone();
@@ -466,7 +478,7 @@ pub(crate) async fn lastfm_sync(app: &AppHandle, session: &str, playing: Option<
     }
 }
 
-/// Повторює відправку черги скроблів, якщо мережа зникала.
+/// Repeats sending the scrobble queue if the network went away.
 pub(crate) fn retry_scrobbles(app: &AppHandle) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -505,7 +517,8 @@ fn fetch_rating(app: &AppHandle, video_id: String) {
         };
         let Some(status) = status else { return };
         let shared = handle.state::<Shared>();
-        // Запізніла відповідь про трек, який уже змінився, нового не стосується.
+        // A late answer about a track that has already changed does not concern the new
+        // one.
         if shared.playback.locked().current().is_none_or(|t| t.video_id != video_id) {
             return;
         }
@@ -518,7 +531,8 @@ fn fetch_rating(app: &AppHandle, video_id: String) {
     });
 }
 
-/// Оцінка прийшла, коли трек уже ввімкнувся: чи йти далі. На паузі лишаємось, щоб музика не заграла сама.
+/// The rating arrived when the track had already started: decide whether to move on. When paused we stay,
+/// so that the music does not start by itself.
 fn skip_current(app: &AppHandle, status: &str) -> bool {
     let shared = app.state::<Shared>();
     if status != "DISLIKE" {
@@ -560,7 +574,8 @@ pub(crate) fn advance(app: &AppHandle, auto: bool) {
         let started = {
             let mut pb = shared.playback.locked();
             pb.radio_pending = false;
-            // Поки радіо збиралось, користувач увімкнув іншу чергу або повернув попередню.
+            // While the radio was being put together, the user started another queue or
+            // restored the previous one.
             if pb.generation != generation {
                 return;
             }
@@ -574,9 +589,11 @@ pub(crate) fn advance(app: &AppHandle, auto: bool) {
     });
 }
 
-/// Радіо від треку засобами ввімкненого сервісу (без нещодавно чутого, якщо лишається з чого вибрати).
+/// Radio from a track by means of the enabled service (without what was heard recently, if there is
+/// still something to choose from).
 pub(crate) async fn radio_tracks(app: &AppHandle, seed: String) -> Vec<Track> {
-    // Без Premium черга не зіграє, а радіо коштує запитів із невеликої квоти.
+    // Without Premium the queue will not play, and a radio costs requests from a small
+    // quota.
     if service::is_spotify(&app.state::<Shared>()) && spotify::silent(app) {
         return Vec::new();
     }
@@ -604,7 +621,8 @@ pub(crate) fn go_previous(app: &AppHandle) {
     }
 }
 
-/// Поки двигун спить (а трек Spotify ще не ввімкнено), перемотування запам'ятовує позицію, з якої трек увімкнеться.
+/// While the engine sleeps (or a Spotify track is not started yet), a seek remembers the position the track
+/// will start from.
 fn seek_to(app: &AppHandle, position: f64) {
     let shared = app.state::<Shared>();
     let waiting = if service::is_spotify(&shared) { !shared.playback.locked().started } else { player_dormant(app) };
@@ -622,7 +640,8 @@ fn toggle_play(app: &AppHandle) {
     let shared = app.state::<Shared>();
     let (has_track, started) = {
         let pb = shared.playback.locked();
-        // Плеєр Spotify вмикається секунду-дві: друге натискання за цей час – це пауза.
+        // The Spotify player takes a second or two to start: a second press within that
+        // time is a pause.
         (pb.current().is_some(), pb.started || (pb.loading && pb.service == Source::Spotify))
     };
     if !has_track {
@@ -651,7 +670,7 @@ pub(crate) fn resume_session(app: &AppHandle, play: bool) -> bool {
             resume.paused = false;
         }
         paused |= resume.paused;
-        // Плеєр Spotify не вміє завантажити трек на паузі: він чекає тут, поки його не ввімкнуть.
+        // The Spotify player cannot load a paused track: it waits here until it is started.
         if !ready || (resume.sent && !play) || (spotify && resume.paused) {
             None
         } else {
@@ -661,15 +680,16 @@ pub(crate) fn resume_session(app: &AppHandle, play: bool) -> bool {
     };
     match from {
         Some(from) => load_track(app, Some(from)),
-        // Двигун не готовий: на старті він і так вантажиться, а приспаний треба розбудити.
-        // Вікно локальних файлів заради паузи не відкриваємо.
+        // The engine is not ready: on start it is loading anyway, and a sleeping one has to
+        // be woken. The local files window is not opened just for a pause.
         None if !ready && !(local && paused) => wake_player(app),
         None => {}
     }
     true
 }
 
-/// Вантажить поточний трек з потрібного місця, за потреби на паузі: тоді він чекає в `Resume`, як після запуску.
+/// Loads the current track from the needed place, paused if required: then it waits in `Resume`, as after
+/// launch.
 pub(crate) fn load_at(app: &AppHandle, start: f64, paused: bool) {
     let shared = app.state::<Shared>();
     let current = {
@@ -690,7 +710,8 @@ pub(crate) fn save_session(app: &AppHandle, force: bool) {
     write_session(app, force, false);
 }
 
-/// Стирає збережену чергу сервісу; запис, який ще чекає у фоні, її не поверне.
+/// Erases the saved queue of the service; a write still waiting in the background will not
+/// bring it back.
 pub(crate) fn forget_session(app: &AppHandle, service: Source) {
     let shared = app.state::<Shared>();
     let Some(path) = &shared.session else { return };
@@ -700,8 +721,8 @@ pub(crate) fn forget_session(app: &AppHandle, service: Source) {
     session::forget(&session::path(path, service));
 }
 
-/// Черга й індекс ідуть у session.json лише після зміни; позиція – у маленький position.json.
-/// Пише фоновий потік; `now` – на виході, коли чекати нема коли.
+/// The queue and index go to session.json only after a change; the position goes to the small
+/// position.json. A background thread writes; `now` – on exit, when there is no time to wait.
 pub(crate) fn write_session(app: &AppHandle, force: bool, now: bool) {
     let shared = app.state::<Shared>();
     let Some(path) = shared.session.clone() else { return };
@@ -719,7 +740,8 @@ pub(crate) fn write_session(app: &AppHandle, force: bool, now: bool) {
     let path = session::path(&path, np.service);
     let saved = {
         let pb = shared.playback.locked();
-        // Поки ми збирали стан, сервіс перемкнули: чергу нового не можна записати у файл старого.
+        // The service was switched while we were collecting the state: the new one's queue
+        // must not be written to the old one's file.
         if pb.service != np.service {
             return;
         }
@@ -813,7 +835,8 @@ fn save_playback_prefs(app: &AppHandle) {
     config::save(app, &cfg);
 }
 
-/// Повзунок гучності шле значення на кожен рух: конфіг пишемо через секунду тиші.
+/// The volume slider sends a value on every move: the config is written after a second of
+/// quiet.
 fn save_prefs_later(app: &AppHandle) {
     let generation = app.state::<Shared>().prefs_moves.fetch_add(1, Ordering::Relaxed) + 1;
     let handle = app.clone();
@@ -828,12 +851,12 @@ fn save_prefs_later(app: &AppHandle) {
 pub(crate) fn do_control(app: &AppHandle, action: &str, value: Option<f64>) {
     let shared = app.state::<Shared>();
     let value = value.filter(|v| v.is_finite());
-    // Гість «Слухати разом» керує лише гучністю: решту вирішує хост.
+    // A "Listen along" guest controls only the volume: the host decides the rest.
     if action != "volume" && listen::is_guest(app) {
         return;
     }
     let spotify = service::is_spotify(&shared);
-    // Дія відтворення будить приспаний двигун (пульт, Krai, трей, гарячі клавіші, медіаклавіші).
+    // A playback action wakes the sleeping engine (remote, Krai, tray, hotkeys, media keys).
     if !spotify && matches!(action, "toggle" | "next" | "previous" | "seek") && !plays_local(&shared) {
         wake_engine(app);
     }
@@ -958,8 +981,8 @@ fn publish_lyrics(app: &AppHandle, found: lyrics::Lyrics) {
     }
 }
 
-/// Рядковий текст (YouTube Music / LRCLIB) показуємо, щойно він є; пословний з BetterLyrics
-/// приходить окремим оновленням і заміняє його.
+/// Line-synced lyrics (YouTube Music / LRCLIB) are shown as soon as they are there;
+/// word-by-word ones from BetterLyrics come as a separate update and replace them.
 async fn fetch_lyrics(app: &AppHandle, http: &reqwest::Client, key: &str, query: &lyrics::Query) -> lyrics::Lyrics {
     use futures_util::future::{select, Either};
     if playback::is_local(key) {
@@ -972,7 +995,7 @@ async fn fetch_lyrics(app: &AppHandle, http: &reqwest::Client, key: &str, query:
         };
     }
     let ytm = Box::pin(async {
-        // У режимі Spotify сторінку YouTube Music не чіпаємо.
+        // In Spotify mode the YouTube Music page is left alone.
         if query.spotify {
             return None;
         }
@@ -994,8 +1017,9 @@ async fn fetch_lyrics(app: &AppHandle, http: &reqwest::Client, key: &str, query:
     });
     let words = Box::pin(lyrics::better(http, key, query));
     match select(words, lines).await {
-        // Пословний прийшов перший: показуємо одразу, лише якщо він узгоджений з треком. Інакше
-        // чекаємо рядковий і, якщо то YTM-synced, віддаємо перевагу йому (чужий майстеринг зсуває текст).
+        // Word-by-word lyrics came first: show them at once only if they match the track. Otherwise wait
+        // for the line-synced ones and, if they are YTM-synced, prefer them (a different mastering shifts
+        // the lyrics).
         Either::Left((Some(found), _lines)) if lyrics::fits(&found, query.duration) => found,
         Either::Left((Some(found), lines)) => lyrics::prefer(Some(found), lines.await, query.duration),
         Either::Left((None, lines)) => lines.await,

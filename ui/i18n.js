@@ -647,7 +647,7 @@
       return LOCALES[lang];
     },
     onChange: (listener) => listeners.push(listener),
-    /** Мову з Rust уже застосовано: сторінка, складена пізніше, не перемальовуватиметься. */
+    /** The language from Rust is already applied: a page built later will not be redrawn. */
     ready: Promise.resolve(),
     subscription: null,
   };
