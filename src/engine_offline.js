@@ -47,12 +47,12 @@
   };
 
   // Без мережі сайт бере копію, а з мережею – потік: `copy` каже, звідки грає зараз.
-  let opening = { id: "", until: 0, copy: false };
+  let opening = { id: "", until: 0, copy: false, at: 0, pushes: 0 };
   /** Без мережі прямий loadVideoById зависає: копію знає лише перехід самого сайту. */
   const play = (id, start) => {
     const app = document.querySelector("ytmusic-app");
     if (!app) return;
-    opening = { id, until: Date.now() + 8000, copy: !navigator.onLine || dead };
+    opening = { id, until: Date.now() + 8000, copy: !navigator.onLine || dead, at: Date.now(), pushes: 6 };
     const endpoint = {
       watchEndpoint: {
         videoId: id,
@@ -101,6 +101,24 @@
       }, 30000);
     }
     play(id, at);
+  };
+
+  /** На завантаженому роботою телефоні сайт інколи відкриває пісню й не вмикає її: стоїть готова, а Nota чекає. */
+  const push = () => {
+    const player = document.getElementById("movie_player");
+    const media = document.querySelector("video");
+    if (!opening.pushes || !player || !media || !player.getPlayerState || Date.now() - opening.at < 1500) return;
+    const state = player.getPlayerState();
+    if (state === 1 || window.__nota.copy() !== opening.id) opening.pushes = 0;
+    else if ((state === -1 || state === 5) && media.paused && media.readyState >= 2 && player.getVideoData().video_id === opening.id) {
+      opening.pushes -= 1;
+      opening.at = Date.now();
+      player.playVideo();
+    }
+  };
+  /** Поставили на паузу, поки пісня відкривалась: сама вона вже не вмикається. */
+  const calm = () => {
+    opening.pushes = 0;
   };
 
   const best = (thumbs) => (thumbs || []).reduce((a, b) => ((b.width || 0) > (a.width || 0) ? b : a), {}).url || "";
@@ -203,8 +221,9 @@
     if (network && navigator.onLine && !dead && !network.isNetworkAvailable()) network.sendNetworkCheckRequest();
   };
 
-  window.__notaOffline = { play, busy, run };
+  window.__notaOffline = { play, busy, calm, run };
   setInterval(report, 1000);
   setInterval(rescue, 500);
+  setInterval(push, 500);
   setInterval(wake, 3000);
 })();

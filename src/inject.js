@@ -60,7 +60,7 @@
     return Boolean(x && y && (x === y || x.includes(y) || y.includes(x)));
   };
 
-  const want = { id: "", title: "", length: 0, alias: "", loadedAt: 0, waitFrom: 0, reloads: 0, ended: false, lastPosition: 0, lastDuration: 0 };
+  const want = { id: "", title: "", length: 0, alias: "", loadedAt: 0, waitFrom: 0, reloads: 0, ended: false, from: 0, lastPosition: 0, lastDuration: 0 };
   let volume = 100;
 
   const isWanted = (id) => Boolean(id) && (id === want.id || id === want.alias);
@@ -382,7 +382,7 @@
       if (want.ended && want.id && !isWanted(now.id) && !base.ad) {
         return { ...base, videoId: want.id, status: "ended", position: want.lastDuration, duration: want.lastDuration };
       }
-      const stuck = want.id && code === -1 && !base.ad && base.position === 0 && Date.now() - want.waitFrom > 12000;
+      const stuck = want.id && code === -1 && !base.ad && Math.abs(base.position - want.from) < 0.5 && Date.now() - want.waitFrom > 12000;
       // Трек завантажено, але сторінка так і не впізнала його й нічого не почала грати (не грає,
       // не буферизує, без тривалості) – це помилка завантаження, а не пауза користувача.
       const stalled = want.id && !base.ad && !isWanted(now.id) && !want.lastDuration && code !== 1 && code !== 3 && Date.now() - want.loadedAt > 12000;
@@ -416,7 +416,7 @@
 
   const load = (p, id, title, length, start = 0, paused = false, local = false) => {
     const now = Date.now();
-    Object.assign(want, { id, title, length, local, alias: "", loadedAt: now, waitFrom: now, reloads: 0, ended: false, lastPosition: start, lastDuration: 0 });
+    Object.assign(want, { id, title, length, local, alias: "", loadedAt: now, waitFrom: now, reloads: 0, ended: false, from: start, lastPosition: start, lastDuration: 0 });
     // Пауза ще стихає (250 мс), а вже вмикають інший трек: її кінець не має зупинити новий.
     clearInterval(fadeTimer);
     fadeTimer = 0;
@@ -638,6 +638,7 @@
           else playSoftly(p);
           break;
         case "pause":
+          if (window.__notaOffline) window.__notaOffline.calm();
           if (value === "now") {
             clearInterval(fadeTimer);
             fadingOut = false;
