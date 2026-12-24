@@ -49,6 +49,8 @@ object Downloads {
     private const val PARALLEL = 3
     private const val TRIES = 3
     private const val STALLED_MS = 60_000L
+    /** Сайт навіть не взявся: цю пісню він не віддає. */
+    private const val REFUSED_MS = 20_000L
     private const val STEP_MS = 1_500L
     const val RESERVE = 1_000_000_000L
     /** Opus 256 кбіт/с – стільки віддає YouTube Music. Довгі записи – майже завжди відео, а їх сайт зберігає з картинкою. */
@@ -263,7 +265,7 @@ object Downloads {
         for ((id, attempt) in active.toList()) {
             val copy = copies[id]
             if (moving) { attempt.bytes = copy?.bytes ?: 0; attempt.at = now }
-            if (copy?.state == "failed" && now - attempt.at > 3_000 || now - attempt.at > STALLED_MS) {
+            if (copy?.state == "failed" && now - attempt.at > 3_000 || now - attempt.at > (if (copy == null) REFUSED_MS else STALLED_MS)) {
                 active.remove(id)
                 val count = (tries[id] ?: 0) + 1
                 tries[id] = count
@@ -331,6 +333,14 @@ object Downloads {
 
     fun size(bytes: Long): String =
         if (bytes >= 1_000_000_000) "%.1f %s".format(I18n.locale, bytes / 1e9, tr("ГБ")) else "${bytes / 1_000_000} ${tr("МБ")}"
+
+    /** Екран має показати завантажене: просили пісню, якої без мережі не зіграти. */
+    var offered by mutableStateOf(0)
+        private set
+    fun offer() {
+        offered++
+        toast(tr("Цю пісню не завантажено – ввімкну, щойно з'явиться інтернет. Завантажені можна слухати вже."))
+    }
 
     fun toast(text: String) = Toast.makeText(App.context, text, Toast.LENGTH_LONG).show()
 

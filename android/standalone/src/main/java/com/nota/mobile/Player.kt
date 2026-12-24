@@ -75,17 +75,34 @@ object Player {
         val from = start.coerceIn(0, tracks.size - 1)
         // Без мережі починаємо з найближчого завантаженого, а коли таких нема – не чіпаємо того, що грає.
         val first = (from until tracks.size).firstOrNull { playable(tracks[it]) } ?: tracks.indexOfFirst { playable(it) }
-        if (first < 0) return Downloads.toast(tr("Без інтернету грають лише завантажені пісні"))
+        if (first < 0) return postpone { play(tracks, start, at) }
         if (first != from) Downloads.toast(tr("Не завантажено – вмикаю найближчу завантажену"))
         queue = if (shuffle) shuffledFrom(tracks, first) else tracks
         jump(if (shuffle) 0 else first, if (first == from) at else 0.0)
     }
 
-    private fun playable(track: JSONObject) = Downloads.playable(id(track))
+    /** Коли нічого не завантажено, пропонувати нема чого: пісня чекає на мережу, як і раніше. */
+    private fun playable(track: JSONObject) = Downloads.playable(id(track)) || !Downloads.any
+
+    /** Пісню просили без мережі, а копії нема: замість вічного «завантажую» – завантажене, а її вмикаємо, щойно з'явиться інтернет. */
+    private var later: (() -> Unit)? = null
+    private fun postpone(run: () -> Unit) {
+        later = run
+        Downloads.offer()
+    }
+
+    /** Мережа повернулась: те, чого чекали, вмикається саме; те, що грає, не чіпаємо. */
+    fun online() {
+        val run = later
+        later = null
+        if (run != null && !wanted) run()
+        else if (wish != null && Engine.playerReady) begin()
+    }
 
     fun jump(i: Int, at: Double = 0.0) {
         if (i !in queue.indices) return
-        if (!playable(queue[i])) return Downloads.toast(tr("Не завантажено – без інтернету не зіграє"))
+        if (!playable(queue[i])) return postpone { jump(i, at) }
+        later = null
         index = i
         lastEnded = ""
         started = true
@@ -195,13 +212,14 @@ object Player {
         val from = parked
         when {
             // Відновлена черга без мережі: свого треку не зіграти, тож беремо найближчий завантажений.
-            (from != null || wish == null && !Engine.playerReady) && !playable(track) -> next()
+            (from != null || wish == null && !Engine.playerReady) && !playable(track) -> { Downloads.toast(tr("Не завантажено – вмикаю завантажені")); next() }
             from != null -> jump(index, from)
             wish == null && !playing -> if (Engine.playerReady) Engine.cmd("play") else jump(index, lastPosition)
         }
     }
 
     fun pause(now: Boolean = false) {
+        later = null
         if (current == null) return
         AuxResume.forget()
         wish?.let {
@@ -350,7 +368,7 @@ object Player {
         if (id.isNotEmpty() && id == current?.let { id(it) } && !engine.optBoolean("ad")) {
             if (status == "playing" || status == "paused") lastPosition = engine.optDouble("position", lastPosition)
             // Не заграло само (заборона чи помилка): далі це звичайна пауза, а не вічне «завантажую».
-            val refused = status in setOf("paused", "error") && android.os.SystemClock.elapsedRealtime() - loadedAt > 5_000
+            val refused = Net.online && status in setOf("paused", "error") && android.os.SystemClock.elapsedRealtime() - loadedAt > 5_000
             if (wish != null && loadedAt > 0 && (status == "playing" || refused)) wish = null
         }
         Stats.tick(playing)

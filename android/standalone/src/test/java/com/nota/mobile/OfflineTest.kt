@@ -44,8 +44,24 @@ class OfflineTest {
     @Test
     fun queueWithoutDownloadsLeavesPlaybackAlone() {
         Player.play(listOf(track("b")), 0)
-        Player.play(listOf(track("a"), track("c")), 0)
+        Player.pause()
+        Player.play(listOf(track("a"), track("c")), 1, 40.0)
         assertEquals("b", now)
+        assertFalse(Player.wanted)
+        Net.online = true
+        Player.online()
+        assertEquals("c", now)
+        assertEquals(40.0, Player.playerState().optDouble("position"), 0.0)
+    }
+
+    @Test
+    fun returningNetworkLeavesPlayingSongAlone() {
+        Player.play(listOf(track("a"), track("c")), 0)
+        Player.play(listOf(track("b")), 0, 107.0)
+        Net.online = true
+        Player.online()
+        assertEquals("b", now)
+        assertEquals(107.0, Player.playerState().optDouble("position"), 0.0)
     }
 
     @Test

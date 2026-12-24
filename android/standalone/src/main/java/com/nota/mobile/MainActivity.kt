@@ -306,6 +306,14 @@ internal fun NotaApp(
     val nav = navs.getValue(tab)
     var nowOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
+    val offeredBefore = remember { Downloads.offered }
+    LaunchedEffect(Downloads.offered) {
+        if (Downloads.offered == offeredBefore) return@LaunchedEffect
+        nowOpen = false
+        settingsOpen = false
+        navs.getValue(Tab.DOWNLOADS).reset(Tab.DOWNLOADS.root)
+        tab = Tab.DOWNLOADS
+    }
     var engineLogin by remember { mutableStateOf(false) }
     var devicesOpen by remember { mutableStateOf(false) }
     val ctx = remember(nav, remoteMode) {

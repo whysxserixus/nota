@@ -145,7 +145,7 @@ fun ConnectionBar(backend: Backend) {
         else Icon(Icons.Rounded.CloudOff, null, tint = tone.onSurfaceVariant, modifier = Modifier.size(20.dp))
         val reason = failed?.reason ?: tr("З'єднуюся з YouTube Music…")
         Text(
-            if (UiState.connecting) "$reason ${tr("Музика ввімкнеться сама.")}" else reason,
+            if (UiState.connecting && !Downloads.has(UiState.track?.videoId.orEmpty())) "${reason.removeSuffix(".").removeSuffix("…")}. ${tr("Музика ввімкнеться сама.")}" else reason,
             style = type(14f, 550, lineHeight = 1.3f), color = tone.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(vertical = 4.dp),
         )

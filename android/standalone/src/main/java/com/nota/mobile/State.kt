@@ -214,7 +214,10 @@ class LocalBackend(private val context: Context) : Backend {
         var wait = 3_000L
         var online = Net.online
         snapshotFlow { Engine.status to Net.online }.collectLatest { (status, now) ->
-            if (now && !online) wait = 500
+            if (now && !online) {
+                wait = 500
+                Player.online()
+            }
             online = now
             if (status == EngineStatus.Ready) wait = 3_000
             // Із завантаженими піснями сторінка відкривається й без мережі.
