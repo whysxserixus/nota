@@ -273,6 +273,7 @@ fun TrackRow(
     queueIndex: Int? = null,
     extra: String? = null,
     number: Int? = null,
+    menu: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val (source, pressed) = rememberPress()
@@ -290,7 +291,7 @@ fun TrackRow(
             .graphicsLayer { alpha = if (UiState.remote || track.local || Downloads.playable(track.videoId)) 1f else 0.4f }
             .clip(RoundedCornerShape(topStart = top.coerceAtLeast(0.dp), topEnd = top.coerceAtLeast(0.dp), bottomStart = bottom.coerceAtLeast(0.dp), bottomEnd = bottom.coerceAtLeast(0.dp)))
             .background(bg)
-            .combinedClickable(source, LocalIndication.current, onLongClick = { SongMenu.show(track, queueIndex) }, onClick = onPlay)
+            .combinedClickable(source, LocalIndication.current, onLongClick = if (menu) ({ SongMenu.show(track, queueIndex) }) else null, onClick = onPlay)
             .padding(start = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -314,7 +315,7 @@ fun TrackRow(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            MenuButton({ SongMenu.show(track, queueIndex) })
+            if (menu) MenuButton({ SongMenu.show(track, queueIndex) })
             trailing?.invoke()
         }
     }

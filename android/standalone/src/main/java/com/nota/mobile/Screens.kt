@@ -1,5 +1,6 @@
 package com.nota.mobile
 
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -882,7 +884,7 @@ fun SettingsView(
     onLoginHere: () -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = viewPadding) {
-        item { H1(tr("Налаштування")) }
+        item { H1(tr("Налаштування"), Modifier.pointerInput(Unit) { detectTapGestures(onTap = { Experiments.tap() }) }) }
         item {
             SettingGroup {
                 SettingRow(
@@ -903,6 +905,18 @@ fun SettingsView(
             }
         }
         item { BackgroundRow() }
+        if (Experiments.on) item {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            Box(Modifier.padding(top = 12.dp)) {
+                SettingGroup {
+                    SettingRow(
+                        tr("Spotify на цьому телефоні – проба"),
+                        tr("Окремий екран: вхід і музика зі Spotify Premium. YouTube Music працює, як і раніше."),
+                        first = true, last = true,
+                    ) { PillButton(tr("Відкрити"), { context.startActivity(android.content.Intent(context, SpotifyActivity::class.java)) }, primary = false, height = 40.dp) }
+                }
+            }
+        }
         item {
             val context = androidx.compose.ui.platform.LocalContext.current
             var size by remember { mutableStateOf<Long?>(null) }
@@ -1112,7 +1126,7 @@ private fun SettingRow(title: String, text: String, first: Boolean, last: Boolea
 }
 
 @Composable
-private fun BackgroundRow() {
+fun BackgroundRow() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val power = remember { context.getSystemService(android.os.PowerManager::class.java) }
     var allowed by remember { mutableStateOf(power.isIgnoringBatteryOptimizations(context.packageName)) }

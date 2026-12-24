@@ -22,5 +22,7 @@
         <domain includeSubdomains="true">last.fm</domain>
         <domain includeSubdomains="true">audioscrobbler.com</domain>
         <domain includeSubdomains="true">github.com</domain>
+        <domain includeSubdomains="true">spotify.com</domain>
+        <domain includeSubdomains="true">scdn.co</domain>
     </domain-config>
 </network-security-config>

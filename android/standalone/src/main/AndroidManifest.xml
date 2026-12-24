@@ -31,6 +31,26 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".SpotifyActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <!-- Кнопка «Відкрити Nota» на сторінці після входу; даних у посиланні нема. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="nota-spotify" android:host="open" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".SpotifyService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <service
             android:name=".PlayerService"
             android:exported="false"
