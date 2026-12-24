@@ -164,19 +164,31 @@ async fn find(engine: &impl Engine, pace: &Pace, waits: &[Duration], live: &(imp
     Ok(Matched { index, verdict: Some(verdict), options })
 }
 
+/// Скільки останніх різних треків з історії звіряємо перед пошуком.
+const KNOWN: usize = 3000;
+
 /// Та сама пісня в каталозі ввімкненого сервісу – для «Слухати разом». Найкраще спереду; порожньо – нічого не підійшло:
 /// краще тиша, ніж не та пісня. `skip` – id, які вже не підійшли.
 pub(crate) async fn counterparts(app: &AppHandle, song: &Song, isrc: &str, skip: &[String]) -> Result<Vec<Found>, String> {
     let mut hunt = room::Hunt::new(song, skip);
+    {
+        // Те, що гість уже слухав або має в черзі, не треба й шукати.
+        let shared = app.state::<Shared>();
+        let (queue, service) = {
+            let playback = shared.playback.locked();
+            (playback.queue.clone(), playback.service)
+        };
+        let heard = shared.history.read(|plays| stats::recent(plays, KNOWN));
+        hunt.know(queue.into_iter().chain(heard).filter(|track| track.source == service && track.source != playback::Source::Local));
+    }
     let (pace, waits) = (Pace::new(Duration::ZERO), [Duration::from_secs(1)]);
     // ISRC шукає лише Spotify. Коди в каталогах бувають помилкові, тож назву й довжину все одно звіряємо.
     if !isrc.is_empty() && service::is_spotify(&app.state::<Shared>()) {
-        hunt.add(playable(&engine_call(app, "isrc", vec![Value::from(isrc)]).await?));
+        hunt.add(&engine_call(app, "isrc", vec![Value::from(isrc)]).await?);
     }
-    while let Some(query) = hunt.next() {
-        // `true` – з усіма однойменними: серед них буває потрібна довжина.
-        match ask(app, &pace, &waits, &|| true, "search", vec![Value::from(query), Value::from(true)]).await {
-            Ok(found) => hunt.add(playable(&found).filter(|track| playback::valid_id(&track.video_id))),
+    while let Some((method, args)) = hunt.next() {
+        match ask(app, &pace, &waits, &|| true, method, args).await {
+            Ok(found) => hunt.add(&found),
             Err(_) if hunt.any() => break,
             Err(error) => return Err(error),
         }

@@ -167,6 +167,10 @@ const notaApi = (() => {
 
   const isExplicit = (node) => JSON.stringify(node.badges || node.subtitleBadges || "").includes("EXPLICIT");
 
+  // У спільній видачі рядок починається з виду запису, а артист без власної сторінки йде слідом: «Пісня • ReoNa».
+  const ROW_KIND = /^(Пісня|Песня|Song|Відео|Видео|Video|Серія|Епізод|Эпизод|Серия|Episode)$/i;
+  const looseArtist = (loose) => loose.filter((label) => !ROW_KIND.test(label)).slice(0, 1).map((name) => ({ name, id: "" }));
+
   const PLAYS = /plays|views|прослух|відтвор|перегляд|просмотр|воспроизв/i;
   const readByline = (runs) => {
     const out = { artists: [], album: null, duration: 0, plays: "", loose: [] };
@@ -221,7 +225,7 @@ const notaApi = (() => {
     const cover = coverOf(r.thumbnail);
 
     if (videoId) {
-      const artists = byline.artists.length ? byline.artists : byline.loose.slice(0, 1).map((name) => ({ name, id: "" }));
+      const artists = byline.artists.length ? byline.artists : looseArtist(byline.loose);
       return {
         type: "track",
         videoId,
@@ -556,10 +560,8 @@ const notaApi = (() => {
 
   // `every` – разом з однойменними треками: вони бувають різної довжини.
   const search = async (query, every = false) => {
-    const [mixed, songs] = await Promise.all([
-      call("search", { query }),
-      call("search", { query, params: SONGS_FILTER }).catch(() => null),
-    ]);
+    const onlySongs = () => call("search", { query, params: SONGS_FILTER });
+    const [mixed, songs] = await Promise.all([call("search", { query }), onlySongs().catch(() => (every ? onlySongs() : null))]);
     const seen = new Set();
     const unique = (items) =>
       items.filter((item) => {
@@ -588,6 +590,7 @@ const notaApi = (() => {
       query,
       top: all[0] || null,
       tracks,
+      songs: tracks.filter((item) => songItems.some((song) => song.videoId === item.videoId)).length,
       albums: unique(all.filter((item) => item.type === "album")),
       artists,
       playlists: unique(all.filter((item) => item.type === "playlist")),
@@ -965,6 +968,20 @@ const notaApi = (() => {
     return [`${first} ${song.title}`, `${song.artist} ${song.title}`, `${song.title} ${first}`].some((t) => songKey(t) === title);
   };
 
+  // Пошук губить навіть найвідоміші пісні. Повний список артиста (до сотні, з довжинами й альбомами) – ні.
+  const artistSongs = async (browseId) => {
+    const data = await call("browse", { browseId });
+    const more = findKey(findNode(data, "musicShelfRenderer"), "browseEndpoint", (e) => e && /^VL/.test(e.browseId || ""));
+    const list = more ? await call("browse", { browseId: more.browseId, params: more.params }) : data;
+    return { tracks: collectSections(list).flatMap((section) => section.items).filter((item) => item.type === "track") };
+  };
+
+  // Спільна видача пошуку не показує довжини: її знає сторінка самого треку.
+  const track = async (videoId) => {
+    const row = findKey(await call("next", { videoId, isAudioOnly: true }), "playlistPanelVideoRenderer", (r) => r && r.videoId === videoId);
+    return row ? fromPanelVideo(row) : null;
+  };
+
   const audioVersion = async (videoId) => {
     const data = await call("next", { videoId, isAudioOnly: true });
     const wrapper = findKey(data, "playlistPanelVideoWrapperRenderer", (w) => {
@@ -1008,5 +1025,5 @@ const notaApi = (() => {
     ready: Boolean(cfg("INNERTUBE_API_KEY")),
   });
 
-  return { page, search, moods, suggestions, radio, audioVersion, library, releases, stats, rating, rate, lyrics, playlists, playlistAdd, playlistCreate, artistReleases, librarySave, home, account, setLang, say };
+  return { page, search, moods, suggestions, radio, track, artistSongs, audioVersion, library, releases, stats, rating, rate, lyrics, playlists, playlistAdd, playlistCreate, artistReleases, librarySave, home, account, setLang, say };
 })();

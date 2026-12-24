@@ -769,6 +769,8 @@ fn join(app: &AppHandle, code: String) {
         return;
     }
     stop(app, false);
+    // Зайшов знову – пробуємо й те, чого минулого разу не знайшли.
+    listen.matches.locked().retain(|_, known| !known.found.is_empty());
     let session = listen.session.fetch_add(1, Ordering::Relaxed) + 1;
     *listen.guest.locked() = Guest { room: code.clone(), ..Default::default() };
     *listen.status.locked() = Status { mode: "guest", ..Default::default() };
@@ -821,7 +823,9 @@ fn snapshot(np: &NowPlaying, next: Option<&Track>, seen: Option<Instant>, host: 
     if np.status == "playing" {
         position += seen.map(|t| t.elapsed().as_secs_f64().min(5.0)).unwrap_or(0.0);
     }
-    let (video_id, artist, cover) = room_track::pack(track, next, room);
+    // Spotify часом грає інше видання, ніж у каталозі, а в YouTube Music довжини в черзі може й не бути: важить те, що звучить.
+    let sounding = Track { duration: if (np.duration - track.duration).abs() > 3.0 { np.duration } else { track.duration }, ..track.clone() };
+    let (video_id, artist, cover) = room_track::pack(&sounding, next, room);
     Some(RoomState {
         video_id,
         title: track.title.clone(),

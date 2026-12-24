@@ -5,6 +5,8 @@
 use super::matching::{alike, words, NOISE, VERSIONS};
 use super::Song;
 use crate::playback::Track;
+use serde_json::Value;
+use std::collections::{HashMap, VecDeque};
 
 /// Від скількох балів (назва й артист) пісня та сама.
 const SAME: f64 = 0.80;
@@ -57,6 +59,8 @@ pub(crate) struct Found {
 pub(super) enum Miss {
     /// Довжини хоста й кандидата в секундах: назва й артист збіглися.
     Length(f64, f64),
+    /// Назва й артист збіглися, а довжини видача не сказала.
+    Unsized,
     Other(String),
 }
 
@@ -65,6 +69,7 @@ impl std::fmt::Display for Miss {
         let clock = |s: f64| format!("{}:{:02}", s.round() as u64 / 60, s.round() as u64 % 60);
         match self {
             Self::Length(host, ours) => write!(f, "інша довжина: у хоста {}, тут {}", clock(*host), clock(*ours)),
+            Self::Unsized => f.write_str("довжина тут невідома"),
             Self::Other(why) => f.write_str(why),
         }
     }
@@ -370,7 +375,7 @@ pub(super) fn consider(song: &Song, track: Track) -> Result<Found, Miss> {
     // Кавер, де автора вписали другим артистом.
     let lead = track.artists.first().map(|a| people(&a.name)).unwrap_or_default();
     let led = lead.is_empty() || unlike || lead.iter().take(2).any(|name| ours_too(name));
-    if !led && !apart.is_some_and(|s| s <= 2.0) {
+    if !led && apart.is_none_or(|s| s > 2.0) {
         return Err(format!("інший виконавець ({})", lead[0]).into());
     }
     let score = (0.6 * same_title + 0.4 * same_artist).min(0.35 + 0.65 * same_title).min(0.45 + 0.55 * same_artist);
@@ -398,7 +403,7 @@ pub(super) fn consider(song: &Song, track: Track) -> Result<Found, Miss> {
         return Err(format!("інша версія ({})", found.kinds.join(", ")).into());
     }
     match apart {
-        None if song.duration > 0.0 => return Err("довжина тут невідома".to_string().into()),
+        None if song.duration > 0.0 => return Err(Miss::Unsized),
         Some(apart) if apart > if fit == Fit::Other { SAME_LENGTH } else { CLOSE_LENGTH } => return Err(Miss::Length(song.duration, track.duration)),
         None if fit != Fit::Same || same_title < 0.95 || same_artist < 0.95 => return Err("довжина невідома, а назва чи артист не точні".to_string().into()),
         _ => {}
@@ -442,49 +447,131 @@ pub(super) fn longer_or_shorter(song: &Song, host: f64, ours: f64) -> String {
 /// Збирає кандидатів із кількох пошуків і вирішує, чи шукати ще.
 pub(super) struct Hunt<'a> {
     song: &'a Song,
-    queries: std::collections::VecDeque<String>,
-    asked: usize,
+    queries: VecDeque<String>,
+    /// Та сама назва й артист, але видача не сказала довжини: питаємо її окремо.
+    unsized_: VecDeque<String>,
+    measured: usize,
     by_length: bool,
-    seen: std::collections::HashSet<String>,
+    /// Сторінка артиста в YouTube Music; `None` усередині – його пісні вже переглянуто.
+    artist: Option<Option<String>>,
+    skip: Vec<String>,
+    seen: HashMap<String, bool>,
     found: Vec<Found>,
-    missed: Vec<(Track, Miss)>,
+    missed: Vec<(String, Miss)>,
+    asked: Vec<String>,
 }
 
-/// Більше запитів за пісню не робимо: гість чекає, а квота не безмежна.
+/// Більше пошуків за пісню не робимо: гість чекає, а квота не безмежна.
 const MOST: usize = 5;
+/// Стільком трекам дізнаємось довжину окремо.
+const MEASURE: usize = 3;
 
 impl<'a> Hunt<'a> {
     pub(super) fn new(song: &'a Song, skip: &[String]) -> Self {
-        Self { song, queries: queries(song).into(), asked: 0, by_length: false, seen: skip.iter().cloned().collect(), found: Vec::new(), missed: Vec::new() }
+        Self { song, queries: queries(song).into(), unsized_: VecDeque::new(), measured: 0, by_length: false, artist: None, skip: skip.to_vec(), seen: HashMap::new(), found: Vec::new(), missed: Vec::new(), asked: Vec::new() }
     }
 
-    /// Наступний запит; `None` – досить: або пісню знайдено, або далі шукати нема сенсу.
-    pub(super) fn next(&mut self) -> Option<String> {
-        let enough = self.found.first().is_some_and(|best| best.fit == Fit::Same && (best.sure || self.asked >= 3));
-        if enough || self.asked >= MOST {
+    /// Наступний запит до каталогу; `None` – досить: або пісню знайдено, або далі шукати нема сенсу.
+    pub(super) fn next(&mut self) -> Option<(&'static str, Vec<Value>)> {
+        if self.found.first().is_some_and(|best| best.fit == Fit::Same && (best.sure || self.asked.len() >= 3)) {
             return None;
         }
-        self.asked += 1;
-        self.queries.pop_front()
+        if self.measured < MEASURE {
+            if let Some(id) = self.unsized_.pop_front() {
+                self.measured += 1;
+                return Some(("track", vec![Value::from(id)]));
+            }
+        }
+        // Один пошук пісні не дав, а артиста знайшов: його власний список певніший за дальші пошуки.
+        if self.found.is_empty() {
+            if let Some(id) = self.artist.as_mut().and_then(Option::take) {
+                self.asked.push("пісні артиста".into());
+                return Some(("artistSongs", vec![Value::from(id)]));
+            }
+        }
+        if self.asked.len() >= MOST {
+            return None;
+        }
+        let query = self.queries.pop_front()?;
+        self.asked.push(format!("«{query}»"));
+        // `true` – з усіма однойменними: серед них буває потрібна довжина.
+        Some(("search", vec![Value::from(query), Value::from(true)]))
     }
 
-    pub(super) fn add(&mut self, tracks: impl Iterator<Item = Track>) {
+    /// Треки, які Nota вже знає: якщо серед них є ця пісня, шукати не доведеться.
+    pub(super) fn know(&mut self, tracks: impl Iterator<Item = Track>) {
         for track in tracks {
-            if !self.seen.insert(track.video_id.clone()) {
+            if self.skip.contains(&track.video_id) || self.seen.contains_key(&track.video_id) {
                 continue;
             }
-            match consider(self.song, track.clone()) {
+            // Без довжини (0) трек у `seen` не потрапляє: пошук може знати її.
+            let id = track.video_id.clone();
+            if let Ok(found) = consider(self.song, track) {
+                self.seen.insert(id, true);
+                self.found.push(found);
+            }
+        }
+        rank(&mut self.found);
+    }
+
+    /// Відповідь каталогу: видача пошуку або один трек.
+    pub(super) fn add(&mut self, reply: &Value) {
+        let one = std::slice::from_ref(reply);
+        let rows = reply["tracks"].as_array().map(Vec::as_slice).unwrap_or(if reply["videoId"].is_string() { one } else { &[] });
+        if let (Some(songs), Some(asked)) = (reply["songs"].as_u64(), self.asked.last_mut()) {
+            asked.push_str(&format!(" {songs}+{}", rows.len().saturating_sub(songs as usize)));
+        }
+        if self.artist.is_none() {
+            self.artist = self.page_of_artist(rows, reply).map(Some);
+        }
+        for row in rows {
+            let track = match serde_json::from_value::<Track>(row.clone()) {
+                Ok(track) if crate::playback::valid_id(&track.video_id) => track,
+                _ => {
+                    self.missed.push((row["title"].as_str().unwrap_or("?").to_string(), Miss::Other("не прочиталось".into())));
+                    continue;
+                }
+            };
+            // Удруге дивимось лише на те, чому щойно дізнались довжину.
+            let sized = track.duration > 0.0;
+            match self.seen.get(&track.video_id) {
+                Some(known) if *known || !sized => continue,
+                _ => self.seen.insert(track.video_id.clone(), sized),
+            };
+            if self.skip.contains(&track.video_id) {
+                continue;
+            }
+            let name = format!("{} – {}", track.title, track.artist);
+            let id = track.video_id.clone();
+            match consider(self.song, track) {
+                Ok(_) if row["unavailable"].as_bool().unwrap_or(false) => self.missed.push((name, Miss::Other("недоступна тут".into()))),
                 Ok(found) => self.found.push(found),
                 Err(miss) => {
-                    if let (Miss::Length(host, ours), false) = (&miss, self.by_length) {
-                        self.by_length = true;
-                        self.queries.push_front(longer_or_shorter(self.song, *host, *ours));
+                    match &miss {
+                        Miss::Length(host, ours) if !self.by_length => {
+                            self.by_length = true;
+                            self.queries.push_front(longer_or_shorter(self.song, *host, *ours));
+                        }
+                        Miss::Unsized if !sized => self.unsized_.push_back(id),
+                        _ => {}
                     }
-                    self.missed.push((track, miss));
+                    self.missed.push((name, miss));
                 }
             }
         }
         rank(&mut self.found);
+    }
+
+    fn page_of_artist(&self, rows: &[Value], reply: &Value) -> Option<String> {
+        let ours: Vec<String> = self.song.artists.first().map(|name| people(name)).unwrap_or_default();
+        let cards = reply["artists"].as_array().into_iter().flatten().map(|card| (&card["title"], &card["browseId"]));
+        let people_of = rows.iter().flat_map(|row| row["artists"].as_array().into_iter().flatten()).map(|artist| (&artist["name"], &artist["id"]));
+        cards.chain(people_of).find_map(|(name, id)| {
+            let (name, id) = (name.as_str()?, id.as_str()?);
+            // Лише канали YouTube: у Spotify такого списку нема.
+            let same = || people(name).iter().take(2).any(|name| ours.iter().take(2).any(|our| close(our, name) > 0.9));
+            (id.len() == 24 && id.starts_with("UC") && same()).then(|| id.to_string())
+        })
     }
 
     pub(super) fn any(&self) -> bool {
@@ -500,11 +587,23 @@ impl<'a> Hunt<'a> {
         self.found
     }
 
-    fn why(&mut self) -> String {
-        // Перше – найближче: та сама пісня іншої довжини цікавіша за чужі треки з видачі.
-        self.missed.sort_by_key(|(_, miss)| !matches!(miss, Miss::Length(..)));
-        let near = self.missed.iter().take(3).map(|(track, miss)| format!("«{} – {}» – {miss}", track.title, track.artist)).collect::<Vec<_>>().join("; ");
-        format!("«{} – {}» ({:.0} с, запитів {}): {}", self.song.title, self.song.artists.join(", "), self.song.duration, self.asked, if near.is_empty() { "порожня видача" } else { &near })
+    /// Усі, кого судили, – коротко й за причинами: без цього не видно, де саме пісня загубилась.
+    fn why(&self) -> String {
+        let mut reasons: Vec<(String, Vec<String>)> = Vec::new();
+        for (name, miss) in &self.missed {
+            // Бали в дужках у кожного свої, а причина одна.
+            let full = miss.to_string();
+            let reason = full.split(" (0").next().unwrap_or_default().to_string();
+            let name: String = name.chars().take(60).collect();
+            match reasons.iter_mut().find(|(known, _)| *known == reason) {
+                Some((_, names)) => names.push(name),
+                None => reasons.push((reason, vec![name])),
+            }
+        }
+        // Спершу те, що було найближче.
+        reasons.sort_by_key(|(reason, _)| if reason.starts_with("інша назва") { 2 } else { u8::from(reason.starts_with("інший артист")) });
+        let shown = reasons.iter().map(|(reason, names)| format!("{reason}: {}", names.iter().take(25).cloned().collect::<Vec<_>>().join(", "))).collect::<Vec<_>>().join("; ");
+        format!("«{} – {}» ({:.0} с). Пошук: {}. {}", self.song.title, self.song.artists.join(", "), self.song.duration, self.asked.join(", "), if shown.is_empty() { "Порожня видача" } else { &shown })
     }
 }
 
@@ -537,7 +636,7 @@ mod tests {
     fn track((artists, title, album, duration): Entry) -> Track {
         let artists: Vec<Ref> = artists.split("; ").map(|name| Ref { name: name.into(), id: String::new() }).collect();
         Track {
-            video_id: format!("{title}|{album}|{duration}"),
+            video_id: id(title, album, duration),
             title: title.into(),
             artist: artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "),
             artists,
@@ -547,15 +646,27 @@ mod tests {
         }
     }
 
+    /// Id справжнього вигляду, свій для кожного запису.
+    fn id(title: &str, album: &str, duration: f64) -> String {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        (title, album, duration.to_bits()).hash(&mut hash);
+        format!("{:011x}", hash.finish() & 0xfff_ffff_ffff)
+    }
+
     fn fit(host: Entry, ours: Entry) -> Option<Fit> {
         consider(&song(host), track(ours)).ok().map(|found| found.fit)
+    }
+
+    fn reply(tracks: impl IntoIterator<Item = Track>) -> Value {
+        serde_json::json!({ "tracks": tracks.into_iter().collect::<Vec<_>>() })
     }
 
     /// Що зіграє гість, коли пошук дав саме це.
     fn best(host: Entry, ours: &[Entry]) -> Option<String> {
         let host = song(host);
         let mut hunt = Hunt::new(&host, &[]);
-        hunt.add(ours.iter().map(|entry| track(*entry)));
+        hunt.add(&reply(ours.iter().map(|entry| track(*entry))));
         hunt.done().first().map(|found| found.track.video_id.clone())
     }
 
@@ -580,10 +691,84 @@ mod tests {
         let host = song(LONG);
         let mut hunt = Hunt::new(&host, &[]);
         hunt.next().unwrap();
-        hunt.add([track(SHORT)].into_iter());
-        assert!(hunt.next().unwrap().ends_with("extended"));
-        hunt.add([track(LONG)].into_iter());
+        hunt.add(&reply([track(SHORT)]));
+        assert!(hunt.next().unwrap().1[0].as_str().unwrap().ends_with("extended"));
+        hunt.add(&reply([track(LONG)]));
         assert_eq!(hunt.next(), None);
+    }
+
+    #[test]
+    fn a_match_without_length_is_measured_instead_of_lost() {
+        // ReoNa – ANIMA: у спільній видачі довжини нема, а серед самих пісень цього запису не було.
+        let host = song(("ReoNa", "ANIMA", "", 267.0));
+        let mut hunt = Hunt::new(&host, &[]);
+        assert_eq!(hunt.next().unwrap().0, "search");
+        let row = track(("ReoNa", "ANIMA", "", 0.0));
+        let whole = Track { duration: 270.0, album: Some(Ref { name: "ANIMA".into(), id: String::new() }), ..row.clone() };
+        hunt.add(&reply([track(("GoldenBoys", "ANIMA", "ANIMA", 261.0)), row.clone()]));
+        assert_eq!(hunt.next().unwrap(), ("track", vec![Value::from(row.video_id.clone())]));
+        hunt.add(&serde_json::to_value(&whole).unwrap());
+        assert_eq!(hunt.next(), None);
+        assert_eq!(hunt.done()[0].track.video_id, row.video_id);
+        // Довжина виявилась чужою: записом не стане, а решту пошуків зробимо.
+        let mut hunt = Hunt::new(&host, &[]);
+        hunt.next();
+        hunt.add(&reply([row.clone()]));
+        hunt.next();
+        hunt.add(&serde_json::to_value(Track { duration: 90.0, ..row }).unwrap());
+        assert!(!hunt.any() && hunt.next().is_some());
+        assert!(hunt.why().contains("у хоста 4:27, тут 1:30"));
+    }
+
+    #[test]
+    fn when_search_finds_only_the_artist_his_own_songs_are_judged() {
+        let host = song(("ReoNa", "ANIMA", "ANIMA (Special Edition)", 267.0));
+        let page = "UCv8_ZHaN1nPlQfS8F2CRgYg";
+        let mut other = track(("ReoNa", "Wake Me Up", "Wake Me Up", 198.0));
+        other.artists[0].id = page.into();
+        let mut hunt = Hunt::new(&host, &[]);
+        hunt.next();
+        hunt.add(&reply([track(("GoldenBoys", "ANIMA", "ANIMA", 261.0)), other]));
+        assert_eq!(hunt.next().unwrap(), ("artistSongs", vec![Value::from(page)]));
+        hunt.add(&reply([track(("ReoNa", "ANIMA", "unknown", 270.0)), track(("ReoNa", "ANIMA -Naked Style.-", "Naked", 314.0))]));
+        assert_eq!(hunt.next(), None);
+        assert_eq!(hunt.done()[0].track.album_name(), "unknown");
+        // Чужого артиста й тричі його список не цікавлять.
+        let mut hunt = Hunt::new(&host, &[]);
+        hunt.next();
+        let mut alien = track(("GoldenBoys", "ANIMA", "ANIMA", 261.0));
+        alien.artists[0].id = page.into();
+        hunt.add(&reply([alien]));
+        assert_eq!(hunt.next().unwrap().0, "search");
+    }
+
+    #[test]
+    fn a_song_the_guest_already_has_needs_no_search() {
+        let host = song(("ReoNa", "ANIMA", "ANIMA (Special Edition)", 267.0));
+        let mine = track(("ReoNa", "ANIMA", "unknown", 270.0));
+        let mut hunt = Hunt::new(&host, &[]);
+        hunt.know([track(("ReoNa", "Amore", "Amore", 267.0)), track(("ReoNa", "ANIMA (TV ver.)", "ANIMA", 90.0)), mine.clone()].into_iter());
+        assert_eq!(hunt.next(), None);
+        assert_eq!(hunt.done()[0].track.video_id, mine.video_id);
+        // Відкинуту «Не та пісня» знову не пропонуємо, а лише схожа версія пошуку не скасовує.
+        let mut hunt = Hunt::new(&host, std::slice::from_ref(&mine.video_id));
+        hunt.know([mine, track(("ReoNa", "ANIMA", "ANIMA", 280.0))].into_iter());
+        assert!(hunt.any() && hunt.next().is_some());
+    }
+
+    #[test]
+    fn the_log_names_everyone_who_was_judged() {
+        let host = song(("ReoNa", "ANIMA", "", 267.0));
+        let mut hunt = Hunt::new(&host, &[]);
+        hunt.next();
+        let mut barred = serde_json::to_value(track(("ReoNa", "ANIMA", "A", 267.0))).unwrap();
+        barred["unavailable"] = true.into();
+        let mut list = reply([track(("GoldenBoys", "ANIMA", "A", 261.0)), track(("ReoNa", "Wake Me Up", "A", 198.0)), track(("ReoNa", "Amore", "A", 276.0))]);
+        list["tracks"].as_array_mut().unwrap().push(barred);
+        list["songs"] = 4.into();
+        hunt.add(&list);
+        assert_eq!(hunt.why(), "«ANIMA – ReoNa» (267 с). Пошук: «ReoNa ANIMA» 4+0. недоступна тут: ANIMA – ReoNa; інший артист: ANIMA – GoldenBoys; інша назва: Wake Me Up – ReoNa, Amore – ReoNa");
+        assert!(!hunt.any());
     }
 
     #[test]
@@ -596,8 +781,8 @@ mod tests {
     #[test]
     fn closer_length_beats_spelling_but_not_a_marked_version() {
         let host = ("Гурт", "Довга назва пісні", "", 200.0);
-        assert_eq!(best(host, &[("Гурт", "Довга назва пісні", "А", 206.0), ("Гурт", "Довга назва пісні!", "Б", 200.0)]), Some("Довга назва пісні!|Б|200".into()));
-        assert_eq!(best(host, &[("Гурт", "Довга назва пісні (Live)", "А", 200.0), ("Гурт", "Довга назва пісні", "Б", 206.0)]), Some("Довга назва пісні|Б|206".into()));
+        assert_eq!(best(host, &[("Гурт", "Довга назва пісні", "А", 206.0), ("Гурт", "Довга назва пісні!", "Б", 200.0)]), Some(id("Довга назва пісні!", "Б", 200.0)));
+        assert_eq!(best(host, &[("Гурт", "Довга назва пісні (Live)", "А", 200.0), ("Гурт", "Довга назва пісні", "Б", 206.0)]), Some(id("Довга назва пісні", "Б", 206.0)));
     }
 
     #[test]
@@ -652,7 +837,7 @@ mod tests {
     fn language_remixer_and_guest_tell_versions_of_equal_length_apart() {
         let spanish = ("Enrique Iglesias", "Bailando - Spanish Version", "", 243.0);
         assert_eq!(fit(spanish, ("Enrique Iglesias", "Bailando (English Version)", "А", 242.0)), Some(Fit::Other));
-        assert_eq!(best(spanish, &[("Enrique Iglesias", "Bailando (English Version)", "А", 243.0), ("Enrique Iglesias", "Bailando (Spanish Version)", "А", 244.0)]), Some("Bailando (Spanish Version)|А|244".into()));
+        assert_eq!(best(spanish, &[("Enrique Iglesias", "Bailando (English Version)", "А", 243.0), ("Enrique Iglesias", "Bailando (Spanish Version)", "А", 244.0)]), Some(id("Bailando (Spanish Version)", "А", 244.0)));
         assert_ne!(fit(("BTS", "Boy With Luv", "", 231.0), ("BTS", "Boy With Luv (Japanese ver.)", "А", 231.0)), Some(Fit::Same));
         let remix = ("SAINt JHN", "Roses - Imanbek Remix", "", 177.0);
         assert_eq!(fit(remix, ("SAINt JHN", "Roses (Imanbek Remix)", "А", 177.0)), Some(Fit::Same));
@@ -660,7 +845,7 @@ mod tests {
         assert_ne!(fit(("Fatboy Slim", "Right Here, Right Now", "", 339.0), ("Fatboy Slim", "Right Here, Right Now (Redanka Mix)", "А", 339.0)), Some(Fit::Same));
         assert_ne!(fit(("Скрябін", "Місця щасливих людей", "", 344.0), ("Скрябін; CJ Mars", "Місця щасливих людей (2026 CJ Mars Version)", "А", 345.0)), Some(Fit::Same));
         let solo = ("Dua Lipa", "Levitating", "", 203.0);
-        assert_eq!(best(solo, &[("Dua Lipa", "Levitating (feat. DaBaby)", "А", 203.0), ("Dua Lipa", "Levitating", "А", 204.0)]), Some("Levitating|А|204".into()));
+        assert_eq!(best(solo, &[("Dua Lipa", "Levitating (feat. DaBaby)", "А", 203.0), ("Dua Lipa", "Levitating", "А", 204.0)]), Some(id("Levitating", "А", 204.0)));
     }
 
     #[test]
@@ -707,11 +892,11 @@ mod tests {
     #[test]
     fn the_song_comes_before_its_video() {
         let host = ("Гурт", "Довга назва пісні", "", 200.0);
-        assert_eq!(best(host, &[("Гурт", "Довга назва пісні", "", 200.0), ("Гурт", "Довга назва пісні", "А", 203.0)]), Some("Довга назва пісні|А|203".into()));
+        assert_eq!(best(host, &[("Гурт", "Довга назва пісні", "", 200.0), ("Гурт", "Довга назва пісні", "А", 203.0)]), Some(id("Довга назва пісні", "А", 203.0)));
         assert_eq!(fit(host, ("Гурт", "Довга назва пісні (Official Video)", "", 206.0)), Some(Fit::Close));
         let explicit = Song { explicit: true, ..song(host) };
         let mut hunt = Hunt::new(&explicit, &[]);
-        hunt.add([track(("Гурт", "Довга назва пісні", "Clean", 200.0)), Track { explicit: true, ..track(("Гурт", "Довга назва пісні", "Dirty", 200.0)) }].into_iter());
+        hunt.add(&reply([track(("Гурт", "Довга назва пісні", "Clean", 200.0)), Track { explicit: true, ..track(("Гурт", "Довга назва пісні", "Dirty", 200.0)) }]));
         assert!(hunt.done()[0].track.explicit);
     }
 }
