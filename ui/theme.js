@@ -64,9 +64,14 @@ window.NotaTheme = (() => {
     return { h, c };
   }
 
+  // Нова тема перефарбовує все одразу. Плавно міняються лише великі поверхні (переходи, довші за секунду), а не
+  // підсвітка кожного рядка й кнопки: сотні таких переходів тримали б головний потік кілька десятків кадрів.
   function set(target, { h, c }) {
     target.style.setProperty("--seed-h", h.toFixed(1));
     target.style.setProperty("--seed-c", c.toFixed(3));
+    for (const change of document.getAnimations()) {
+      if (/color$/.test(change.transitionProperty) && change.effect.getTiming().duration < 1000) change.finish();
+    }
   }
 
   function apply(url, target = document.documentElement) {

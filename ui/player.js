@@ -127,13 +127,11 @@ function applyPlayer(next) {
       if (cover) {
         img.src = sized(cover, px);
         img.hidden = false;
-        replay(img, "cover-swap");
       } else {
         img.hidden = true;
         img.removeAttribute("src");
       }
     }
-    for (const id of ["pb-title", "pb-artist", "now-title", "now-artist"]) replay($(id), "text-swap");
     const ambient = $("ambient");
     NotaTheme.apply(cover ? sized(cover, 120) : "");
     if (cover) {
@@ -147,6 +145,8 @@ function applyPlayer(next) {
     $("now-title").title = track ? track.title : "";
     $("now-artist").textContent = track ? track.artist : "";
     document.title = track ? `${track.title} – ${track.artist}` : "Nota";
+    if (cover) replay([$("pb-cover"), $("now-cover")], "cover-swap");
+    replay(["pb-title", "pb-artist", "now-title", "now-artist"].map($), "text-swap");
     markCurrent();
     loadStats();
   }
@@ -169,38 +169,39 @@ function ratioFromEvent(event, bar) {
 }
 
 const removeFromQueue = (index, track) => invoke("queue_remove", { index, videoId: track.videoId }).catch(() => {});
-function queueItems() {
-  return queue.tracks.map((track, index) => {
-    const play = () => invoke("queue_play", { index, videoId: track.videoId }).catch(() => {});
-    const node = h(
-      "div",
+// Рядок черги переживає її зміни, тож своє місце знає не сам, а звідси.
+const queuePlaces = new WeakMap();
+const queueKey = (track) => [i18n.lang, track.videoId, track.title, track.artist, track.cover].join("\n");
+function queueRow(track) {
+  const play = () => invoke("queue_play", { index: queuePlaces.get(node), videoId: track.videoId }).catch(() => {});
+  const node = h(
+    "div",
+    {
+      class: "q-item",
+      role: "button",
+      tabindex: "0",
+      title: t("Перетягни, щоб змінити порядок"),
+      onclick: () => !queueDragged && play(),
+      onkeydown: (event) => event.key === "Enter" && play(),
+    },
+    h("div", { class: "q-art" }, image(track.cover, 96)),
+    h("div", null, h("div", { class: "q-title", text: track.title }), h("div", { class: "q-artist", text: track.artist })),
+    h(
+      "button",
       {
-        class: "q-item" + (index === queue.index ? " current" : "") + (queue.index !== null && index < queue.index ? " played" : ""),
-        role: "button",
-        tabindex: "0",
-        "data-index": String(index),
-        title: t("Перетягни, щоб змінити порядок"),
-        onclick: () => !queueDragged && play(),
-        onkeydown: (event) => event.key === "Enter" && play(),
-      },
-      h("div", { class: "q-art" }, image(track.cover, 96)),
-      h("div", null, h("div", { class: "q-title", text: track.title }), h("div", { class: "q-artist", text: track.artist })),
-      h(
-        "button",
-        {
-          class: "icon-btn q-remove",
-          title: t("Прибрати з черги"),
-          "aria-label": t("Прибрати з черги"),
-          onclick: (event) => {
-            event.stopPropagation();
-            removeFromQueue(index, track);
-          },
+        class: "icon-btn q-remove",
+        title: t("Прибрати з черги"),
+        "aria-label": t("Прибрати з черги"),
+        onclick: (event) => {
+          event.stopPropagation();
+          removeFromQueue(queuePlaces.get(node), track);
         },
-        icon("close"),
-      ),
-    );
-    return withMenu(node, { item: track, play, queueIndex: index, playing: index === queue.index });
-  });
+      },
+      icon("close"),
+    ),
+  );
+  node.key = queueKey(track);
+  return withMenu(node, () => ({ item: track, play, queueIndex: queuePlaces.get(node), playing: queuePlaces.get(node) === queue.index }));
 }
 
 let queueDragged = false;
@@ -210,7 +211,7 @@ function enableQueueDrag(list) {
   list.addEventListener("pointerdown", (event) => {
     const item = event.target.closest(".q-item");
     if (!item || event.button !== 0 || event.target.closest(".q-remove")) return;
-    drag = { item, from: Number(item.dataset.index), to: null, startY: event.clientY, pointer: event.pointerId, active: false };
+    drag = { item, from: queuePlaces.get(item), to: null, startY: event.clientY, pointer: event.pointerId, active: false };
   });
   list.addEventListener("pointermove", (event) => {
     if (!drag) return;
@@ -219,16 +220,21 @@ function enableQueueDrag(list) {
       drag.active = true;
       list.setPointerCapture(drag.pointer);
       drag.item.classList.add("dragging");
+      drag.item.parentElement.classList.add("lifted");
     }
     drag.item.style.transform = `translateY(${event.clientY - drag.startY}px)`;
     clear();
     drag.to = null;
-    for (const node of list.querySelectorAll(".q-item")) {
-      if (node === drag.item) continue;
+    const under = (node) => {
       const rect = node.getBoundingClientRect();
-      if (event.clientY < rect.top || event.clientY > rect.bottom) continue;
-      drag.to = Number(node.dataset.index);
-      node.classList.add(drag.to < drag.from ? "drop-above" : "drop-below");
+      return event.clientY >= rect.top && event.clientY <= rect.bottom;
+    };
+    for (const part of [...list.children].filter(under)) {
+      for (const node of part.children) {
+        if (node === drag.item || !under(node)) continue;
+        drag.to = queuePlaces.get(node);
+        node.classList.add(drag.to < drag.from ? "drop-above" : "drop-below");
+      }
     }
   });
   const finish = () => {
@@ -238,6 +244,7 @@ function enableQueueDrag(list) {
     if (!done.active) return;
     done.item.style.transform = "";
     done.item.classList.remove("dragging");
+    done.item.parentElement?.classList.remove("lifted");
     clear();
     queueDragged = true;
     setTimeout(() => (queueDragged = false), 0);
@@ -276,25 +283,49 @@ function renderQueue() {
   if (!$("queue-panel").hidden) targets.push($("queue-list"));
   if (!$("now").hidden) targets.push($("now-queue-list"));
   for (const list of targets) {
-    if (!queue.tracks.length) {
-      list.replaceChildren(h("div", { class: "side-empty", text: t("Черга порожня. Увімкни трек або додай його кнопкою в списку.") }));
-      continue;
-    }
-    list.replaceChildren(...queueItems());
-    const current = list.querySelector(".q-item.current");
-    if (current) list.scrollTop = Math.max(0, current.offsetTop - list.clientHeight / 3);
+    if (queue.tracks.length) fillQueue(list, queue.tracks);
+    else list.replaceChildren(h("div", { class: "side-empty", text: t("Черга порожня. Увімкни трек або додай його кнопкою в списку.") }));
+    showCurrent(list);
   }
+}
+
+// Рядки тих самих пісень переставляємо, а не створюємо: їхні обкладинки вже намальовані.
+function fillQueue(list, tracks) {
+  const spare = new Map();
+  for (const node of list.querySelectorAll(".q-item")) {
+    if (!spare.has(node.key)) spare.set(node.key, []);
+    spare.get(node.key).push(node);
+  }
+  const row = (index) => {
+    const node = spare.get(queueKey(tracks[index]))?.shift() || queueRow(tracks[index]);
+    queuePlaces.set(node, index);
+    markQueued(node);
+    return node;
+  };
+  list.replaceChildren(...rowParts(tracks.length, row, queue.index ?? 0));
+}
+
+function markQueued(node) {
+  const index = queuePlaces.get(node);
+  node.classList.toggle("current", index === queue.index);
+  node.classList.toggle("played", queue.index !== null && index < queue.index);
+}
+
+function showCurrent(list) {
+  const part = queue.index === null ? null : list.children[Math.floor(queue.index / ROWS_PART)];
+  if (!part || !queue.tracks.length || list.closest("[hidden]")) return;
+  part.fill?.();
+  const current = part.children[queue.index % ROWS_PART];
+  if (!current) return;
+  // Порція, яку браузер може пропускати, сама є точкою відліку для своїх рядків.
+  const top = current.offsetTop + (current.offsetParent === part ? part.offsetTop : 0);
+  list.scrollTop = Math.max(0, top - list.clientHeight / 3);
 }
 
 // Зміна поточного треку не перебудовує список – лише переставляє позначки.
 function markQueue() {
   for (const list of [$("queue-list"), $("now-queue-list")]) {
-    for (const item of list.querySelectorAll(".q-item")) {
-      const index = Number(item.dataset.index);
-      item.classList.toggle("current", index === queue.index);
-      item.classList.toggle("played", queue.index !== null && index < queue.index);
-    }
-    const current = list.querySelector(".q-item.current");
-    if (current) list.scrollTop = Math.max(0, current.offsetTop - list.clientHeight / 3);
+    for (const node of list.querySelectorAll(".q-item")) markQueued(node);
+    showCurrent(list);
   }
 }

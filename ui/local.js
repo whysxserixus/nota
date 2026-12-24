@@ -22,7 +22,7 @@ async function fillLocalList(size = LOCAL_PAGE) {
   const load = async (offset) => {
     const { total, tracks } = await invoke("local_search", { query: localQuery, offset, limit: LOCAL_PAGE });
     if (token !== localToken) return;
-    const rows = tracks.map((track, i) => localRow(track, offset + i));
+    const rows = rowParts(tracks.length, (i) => localRow(tracks[i], offset + i));
     if (offset) list.append(...rows);
     else list.replaceChildren(...rows);
     if (!total) list.replaceChildren(stateBox(localQuery ? t("Нічого не знайшлося") : t("Тут порожньо"), localQuery ? t("Спробуй інший запит.") : t("Додай теку з музикою – Nota знайде в ній mp3, m4a, flac, ogg, opus і wav.")));
@@ -83,7 +83,7 @@ VIEWS.local = async () => {
     fillLocalList().catch(() => {});
   }, 0);
   const list = h("div", { id: "local-list", class: "tracks", "data-grows": "" });
-  list.size = () => list.childElementCount;
+  list.size = () => list.childElementCount * ROWS_PART;
   // Після звичайного заповнення вище (таймери йдуть по черзі): перемагає останнє.
   list.grow = (size) => new Promise((done) => setTimeout(done)).then(() => Promise.all([paintLocal(), fillLocalList(size)]));
   return [

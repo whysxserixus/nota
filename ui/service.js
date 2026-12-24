@@ -116,11 +116,13 @@ function spGate() {
   ];
 }
 
-// Список, що довантажується кнопкою: `more(next)` повертає { items, next }.
+// Список, що довантажується кнопкою: `more(next)` повертає { items, next }, `draw(items, from)` – перелік від `from`.
 function spList(first, more, draw) {
   const items = [...first.items];
   const box = h("div", { "data-grows": "" });
   let next = first.next;
+  let list = null;
+  let drawn = 0;
   const grow = async (enough) => {
     while (next !== null && !enough()) {
       const page = await more(next);
@@ -142,7 +144,13 @@ function spList(first, more, draw) {
         button.disabled = false;
       }
     });
-    box.replaceChildren(draw(items), next === null ? "" : button);
+    // Намальоване лишається на місці: нове стає в кінець.
+    const fresh = draw(items, drawn);
+    drawn = items.length;
+    if (list) list.append(...fresh.childNodes);
+    else box.append((list = fresh));
+    while (list.nextSibling) list.nextSibling.remove();
+    if (next !== null) box.append(button);
   };
   paint();
   box.size = () => items.length;
@@ -174,7 +182,7 @@ function spPlayButtons(list) {
     h("button", { class: "secondary", onclick: play(true) }, icon("shuffle"), t("Перемішати")),
   ];
 }
-const spGrid = (items) => h("div", { class: "grid" }, items.map((item) => card(item, items)));
+const spGrid = (items, from = 0) => h("div", { class: "grid" }, items.slice(from).map((item) => card(item, items)));
 // Усі треки альбому чи плейлиста (до 500), щоб увімкнути їх просто з картки.
 async function spTracks({ type, browseId, cover, title }) {
   // Сторінка виконавця у Spotify – це його альбоми, а популярне віддає окремий запит.
@@ -311,7 +319,7 @@ const SPOTIFY_VIEWS = {
     const part = (kind, key, title, draw) =>
       data[key].items.length ? section(title, spList(data[key], async (offset) => (await spSearch(query, kind, offset))[key], draw)) : null;
     const nodes = [
-      part("track", "tracks", t("Треки"), (items) => trackList(items, { radio: true })),
+      part("track", "tracks", t("Треки"), (items, from) => trackList(items, { radio: true }, from)),
       part("artist", "artists", t("Виконавці"), spGrid),
       part("album", "albums", t("Альбоми"), spGrid),
       part("playlist", "playlists", t("Плейлисти"), spGrid),
@@ -328,7 +336,7 @@ const SPOTIFY_VIEWS = {
     const first = await load(0);
     if (!first.items.length && first.next === null) return [...head, stateBox(t("Тут порожньо"), t("Збережи щось у Spotify – і воно з'явиться тут."))];
     if (tab !== "songs" && tab !== "history") return [...head, spList(first, load, spGrid)];
-    const list = spList(first, load, (items) => trackList(items, { numbered: tab === "songs" }));
+    const list = spList(first, load, (items, from) => trackList(items, { numbered: tab === "songs" }, from));
     return [...head, h("div", { class: "hero-actions library-actions" }, spPlayButtons(list)), list];
   },
 
@@ -343,7 +351,7 @@ const SPOTIFY_VIEWS = {
     const tracks = kind !== "artist";
     const about = kind === "artist" ? await sp("yt", { method: "artistTracks", args: [id, header.title] }, HOURS).catch(() => null) : null;
     const saved = tracks && !first.own ? await invoke("spotify_saved", { kind, id }).catch(() => null) : null;
-    const list = spList(whole(first), async (offset) => whole(await load(offset)), tracks ? (items) => trackList(items, { numbered: true }) : spGrid);
+    const list = spList(whole(first), async (offset) => whole(await load(offset)), tracks ? (items, from) => trackList(items, { numbered: true }, from) : spGrid);
     const kicker = { album: t("Альбом"), playlist: t("Плейлист"), artist: t("Виконавець") }[kind] || "";
     const hero = h(
       "div",

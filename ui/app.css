@@ -23,7 +23,6 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: var(--surface);
   color: var(--on-surface);
   font-family: var(--font);
   font-size: 14px;
@@ -33,7 +32,10 @@ body {
   user-select: none;
   -webkit-user-select: none;
   cursor: default;
-  transition: background-color 1.2s var(--effects);
+}
+body {
+  background: var(--surface);
+  transition: background-color 1.2s var(--effects-calm);
 }
 
 button,
@@ -491,7 +493,7 @@ html.remote .shell {
   height: 32px;
   background: var(--primary);
   clip-path: polygon(50% 0%, 61% 15%, 79% 9%, 82% 28%, 100% 35%, 89% 50%, 100% 65%, 82% 72%, 79% 91%, 61% 85%, 50% 100%, 39% 85%, 21% 91%, 18% 72%, 0% 65%, 11% 50%, 0% 35%, 18% 28%, 21% 9%, 39% 15%);
-  transition: transform var(--t) var(--spring), background-color 1.2s var(--effects);
+  transition: transform var(--t) var(--spring), background-color 1.2s var(--effects-calm);
 }
 .brand:hover .brand-mark {
   transform: rotate(45deg) scale(1.08);
@@ -1212,6 +1214,10 @@ html.remote .shell {
   box-shadow: 0 6px 16px rgb(0 0 0 / 0.35);
   opacity: 0;
   transform: translateY(12px) scale(0.6);
+  transition: opacity var(--t-effects) var(--effects), transform var(--t-fast) var(--spring-fast);
+}
+/* Кольори й форма плавні лише у видимої кнопки: інакше нова тема анімувала б сотні схованих. */
+:is(.card:hover, .card:focus-visible, .card.current) .card-play {
   transition: opacity var(--t-effects) var(--effects), transform var(--t-fast) var(--spring-fast), border-radius var(--t-fast) var(--spring-fast), background-color var(--t-effects) var(--effects), color var(--t-effects) var(--effects);
 }
 .card-play:hover {
@@ -1273,11 +1279,32 @@ html.remote .shell {
   grid-template-columns: 48px minmax(0, 5fr) minmax(0, 3fr) var(--row-actions, 116px) 52px;
   padding-left: 16px;
 }
-.track:first-child {
+/* Порція рядків довгого списку (`rowParts`): поза екраном браузер її не рахує й не малює, а висоту знає наперед.
+   --row – рядок разом із проміжком. Виступ лишає видимою рамку фокуса крайніх рядків. */
+.rows {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  content-visibility: auto;
+  contain-intrinsic-block-size: calc(var(--rows) * var(--row) - 2px);
+  overflow-clip-margin: 6px;
+}
+.rows:empty {
+  height: calc(var(--rows) * var(--row) - 2px);
+}
+/* Рядок, який тягнуть, виходить за межі своєї порції. */
+.rows.lifted {
+  content-visibility: visible;
+}
+.tracks {
+  --row: 70px;
+}
+.rows:first-child > .track:first-child {
   border-top-left-radius: var(--r-xl);
   border-top-right-radius: var(--r-xl);
 }
-.track:last-child {
+.rows:last-child > .track:last-child {
   border-bottom-left-radius: var(--r-xl);
   border-bottom-right-radius: var(--r-xl);
 }
@@ -1647,6 +1674,7 @@ html.remote .shell {
   height: 20px;
 }
 .queue-list {
+  --row: 66px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -1896,7 +1924,7 @@ body:has(> #now:not([hidden], .closing)) .pb-left :is(.rate, .pb-playlist, .spot
   border-radius: var(--r-lg);
   background: var(--primary);
   color: var(--on-primary);
-  transition: border-radius var(--t) var(--spring), width var(--t) var(--spring), transform var(--t-fast) var(--spring-fast), background-color 1.2s var(--effects);
+  transition: border-radius var(--t) var(--spring), width var(--t) var(--spring), transform var(--t-fast) var(--spring-fast), background-color 1.2s var(--effects-calm);
 }
 .play-btn svg {
   width: 26px;
@@ -2651,7 +2679,7 @@ body.fullscreen.idle .now-fullscreen {
   letter-spacing: -0.4px;
   color: color-mix(in oklch, var(--on-surface) 32%, transparent);
   transform-origin: left center;
-  transition: color 0.4s var(--effects), transform var(--t) var(--spring), background-color var(--t-effects) var(--effects), font-stretch var(--t) var(--spring);
+  transition: color 0.4s var(--effects), transform var(--t) var(--spring), background-color var(--t-effects) var(--effects);
 }
 .ly-line:hover {
   background: var(--hover);
@@ -3437,45 +3465,9 @@ html.remote #pb-mini {
   }
 }
 
-@keyframes item-in {
-  from {
-    opacity: 0;
-    transform: translateY(16px);
-  }
-}
-.view.entering > *,
-.view.entering :is(.card, .track):nth-child(-n + 8) {
-  animation: item-in var(--t) var(--spring) backwards;
-}
-.view.entering > :nth-child(2) {
-  animation-delay: 60ms;
-}
-.view.entering > :nth-child(3) {
-  animation-delay: 120ms;
-}
-.view.entering > :nth-child(n + 4) {
-  animation-delay: 180ms;
-}
-.view.entering :is(.card, .track):nth-child(2) {
-  animation-delay: 30ms;
-}
-.view.entering :is(.card, .track):nth-child(3) {
-  animation-delay: 60ms;
-}
-.view.entering :is(.card, .track):nth-child(4) {
-  animation-delay: 90ms;
-}
-.view.entering :is(.card, .track):nth-child(5) {
-  animation-delay: 120ms;
-}
-.view.entering :is(.card, .track):nth-child(6) {
-  animation-delay: 150ms;
-}
-.view.entering :is(.card, .track):nth-child(7) {
-  animation-delay: 180ms;
-}
-.view.entering :is(.card, .track):nth-child(8) {
-  animation-delay: 210ms;
+/* Коротке завантаження не блимає крутилкою. */
+.loading {
+  animation: fade-in var(--t-effects) var(--effects) 150ms backwards;
 }
 
 .now.closing {
