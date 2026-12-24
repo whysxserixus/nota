@@ -52,6 +52,12 @@ android {
         versionCode = 1
         versionName = "0.1-prototype"
     }
+    buildTypes {
+        // Той самий ключ, що й у debug: оновлення стає поверх, дані лишаються. Без debuggable Android компілює застосунок наперед.
+        release {
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

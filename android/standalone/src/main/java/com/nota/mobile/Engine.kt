@@ -13,6 +13,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
 import org.json.JSONArray
 import org.json.JSONObject
+import org.mozilla.geckoview.GeckoPreferenceController
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
@@ -111,6 +112,10 @@ object Engine {
                 .build(),
         )
         runtime = gecko
+        // Звук з еквалайзером чи рівною гучністю рушій віддає з запасом лише 6 мс, і зайнятий телефон рве його
+        // (bugzilla 2087144). Запит понад 4000 кадрів вмикає звичайний великий буфер, як у музики без обробки.
+        // Рушій зважає лише на значення користувача, тож через `gecko-config.yaml` це не діє.
+        GeckoPreferenceController.setGeckoPref("media.cubeb_latency_mtg_frames", 4800, GeckoPreferenceController.PREF_BRANCH_USER)
         keepAwakeInBackground()
         val settings = GeckoSessionSettings.Builder()
             .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_DESKTOP)
