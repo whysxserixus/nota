@@ -60,12 +60,18 @@
     return Boolean(x && y && (x === y || x.includes(y) || y.includes(x)));
   };
 
-  const want = { id: "", title: "", length: 0, alias: "", loadedAt: 0, waitFrom: 0, reloads: 0, ended: false, lastPosition: 0, lastDuration: 0 };
+  const want = { id: "", title: "", length: 0, alias: "", loadedAt: 0, waitFrom: 0, reloads: 0, ended: false, from: 0, lastPosition: 0, lastDuration: 0 };
   let volume = 100;
 
   const isWanted = (id) => Boolean(id) && (id === want.id || id === want.alias);
 
   const site = { store: null, tidying: false };
+
+  /** Копію, завантажену самим YouTube Music, вмикає `engine_offline.js` (є лише в телефонній Nota). */
+  const begin = (p, start = 0) => {
+    if (want.local && window.__notaOffline) window.__notaOffline.play(want.id, start);
+    else p.loadVideoById(want.id, start);
+  };
 
   const tidyQueue = () => {
     const store = site.store;
@@ -298,6 +304,7 @@
     if (!p || !want.id) return;
     try {
       const now = playing(p);
+      if (want.local && window.__notaOffline && window.__notaOffline.busy(now.id)) return;
       if (!now.id || isAd(p)) return;
       const state = p.getPlayerState();
 
@@ -338,7 +345,7 @@
       mute(p);
       if (fresh && want.reloads < 1) {
         want.reloads += 1;
-        p.loadVideoById(want.id);
+        begin(p);
         return;
       }
       if (state !== 2) p.pauseVideo();
@@ -375,7 +382,7 @@
       if (want.ended && want.id && !isWanted(now.id) && !base.ad) {
         return { ...base, videoId: want.id, status: "ended", position: want.lastDuration, duration: want.lastDuration };
       }
-      const stuck = want.id && code === -1 && !base.ad && base.position === 0 && Date.now() - want.waitFrom > 12000;
+      const stuck = want.id && code === -1 && !base.ad && Math.abs(base.position - want.from) < 0.5 && Date.now() - want.waitFrom > 12000;
       // Трек завантажено, але сторінка так і не впізнала його й нічого не почала грати (не грає,
       // не буферизує, без тривалості) – це помилка завантаження, а не пауза користувача.
       const stalled = want.id && !base.ad && !isWanted(now.id) && !want.lastDuration && code !== 1 && code !== 3 && Date.now() - want.loadedAt > 12000;
@@ -411,9 +418,9 @@
     }
   };
 
-  const load = (p, id, title, length, start = 0, paused = false) => {
+  const load = (p, id, title, length, start = 0, paused = false, local = false) => {
     const now = Date.now();
-    Object.assign(want, { id, title, length, alias: "", loadedAt: now, waitFrom: now, reloads: 0, ended: false, lastPosition: start, lastDuration: 0 });
+    Object.assign(want, { id, title, length, local, alias: "", loadedAt: now, waitFrom: now, reloads: 0, ended: false, from: start, lastPosition: start, lastDuration: 0 });
     // Пауза ще стихає (250 мс), а вже вмикають інший трек: її кінець не має зупинити новий.
     clearInterval(fadeTimer);
     fadeTimer = 0;
@@ -422,7 +429,7 @@
     tidyQueue();
     applyVolume();
     if (paused) p.cueVideoById(id, start);
-    else p.loadVideoById(id, start);
+    else begin(p, start);
   };
 
   // `gains` – підсилення смуг у дБ або null, коли еквалайзер вимкнено; пресети знає той, хто шле команду.
@@ -627,14 +634,15 @@
           const title = String(spec.title || "");
           const length = number(Number(spec.duration));
           const start = number(Number(spec.start));
-          if (id) load(p, id, title, length, length ? Math.min(start, Math.max(0, length - 1)) : start, spec.paused === true);
+          if (id) load(p, id, title, length, length ? Math.min(start, Math.max(0, length - 1)) : start, spec.paused === true, spec.local === true);
           break;
         }
         case "play":
-          if (foreign && !isAd(p)) load(p, want.id, want.title, want.length);
+          if (foreign && !isAd(p)) load(p, want.id, want.title, want.length, 0, false, want.local);
           else playSoftly(p);
           break;
         case "pause":
+          if (window.__notaOffline) window.__notaOffline.calm();
           if (value === "now") {
             clearInterval(fadeTimer);
             fadingOut = false;
@@ -647,7 +655,7 @@
         case "toggle": {
           const state = stateOf(p);
           if ((state === 1 || state === 3) && !fadingOut) pauseSoftly(p);
-          else if (foreign && !isAd(p)) load(p, want.id, want.title, want.length);
+          else if (foreign && !isAd(p)) load(p, want.id, want.title, want.length, 0, false, want.local);
           else playSoftly(p);
           break;
         }
@@ -708,7 +716,7 @@
     }
   };
 
-  window.__nota = { cmd, rpc };
+  window.__nota = { cmd, rpc, store: () => site.store, copy: () => (want.local ? want.id : "") };
 
   const claimMediaKeys = () => {
     const session = navigator.mediaSession;

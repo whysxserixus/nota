@@ -188,5 +188,5 @@ internal fun fetchBitmap(url: String): Bitmap? = try {
         connection.disconnect()
     }
 } catch (_: Exception) {
-    null
+    Downloads.savedCover(url)
 }

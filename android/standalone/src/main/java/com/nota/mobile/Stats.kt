@@ -53,6 +53,19 @@ object Stats {
 
     fun since(at: Long): JSONArray = JSONArray(load().filter { it.optLong("at") > at })
 
+    /** Скільки разів грала пісня: за id і за назвою з виконавцем, бо в однієї пісні буває кілька id. */
+    fun counts(): Map<String, Int> {
+        val out = HashMap<String, Int>()
+        for (play in load()) {
+            val track = play.optJSONObject("track") ?: continue
+            out.merge(track.optString("videoId"), 1, Int::plus)
+            out.merge(songKey(track), 1, Int::plus)
+        }
+        return out
+    }
+
+    fun songKey(track: JSONObject) = track.optString("title").lowercase() + "|" + track.optString("artist").substringBefore(',').lowercase()
+
     fun latest(): Long = load().maxOfOrNull { it.optLong("at") } ?: 0L
 
     /** Дописує прослуховування з ПК, яких ще немає (ключ – час початку й videoId). */

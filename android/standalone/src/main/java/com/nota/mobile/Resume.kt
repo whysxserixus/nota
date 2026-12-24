@@ -12,7 +12,7 @@ import kotlin.concurrent.thread
 /** «Продовжити»: черга, трек і позиція переживають перезапуск. Відновлення лише показує їх, двигун не чіпає. */
 object Resume {
     private const val BEHIND = 20
-    private const val AHEAD = 200
+    private const val AHEAD = 600
     private const val STEP_MS = 5_000L
 
     /** Уже щось заграло після запуску – пропонувати продовження нема чого. */

@@ -15,6 +15,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,11 +26,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -198,7 +197,7 @@ fun MediaCard(
     val artist = item.type == "artist"
     val shape = if (artist) CircleShape else RoundedCornerShape(artRadius)
     Column(
-        modifier.clip(RoundedCornerShape(28.dp)).clickable(source, LocalIndication.current, onClick = onClick)
+        modifier.clip(RoundedCornerShape(28.dp)).combinedClickable(source, LocalIndication.current, onLongClick = { SongMenu.show(item) }, onClick = onClick)
             .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 12.dp),
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).graphicsLayer { scaleX = scale; scaleY = scale }) {
@@ -208,6 +207,7 @@ fun MediaCard(
                 Modifier.padding(8.dp).heightIn(min = 32.dp).widthIn(min = 32.dp).clip(CircleShape).background(tone.primary).padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
             ) { Text("$rank", style = type(14f, 800), color = tone.onPrimary) }
+            if (SongMenu.has(item)) MenuButton({ SongMenu.show(item) }, Modifier.align(Alignment.TopEnd), onCover = true)
             if (current && !artist && onPlay != null) {
                 val (playSource, playPressed) = rememberPress()
                 val r by animateDpAsState(if (playPressed) 26.dp else 16.dp, springFast(), label = "fab")
@@ -263,8 +263,6 @@ fun CardGrid(items: List<ShelfItem>, columns: Int, currentId: String?, onOpen: (
     }
 }
 
-data class MenuAction(val label: String, val run: () -> Unit)
-
 @Composable
 fun TrackRow(
     track: TrackUi,
@@ -272,7 +270,7 @@ fun TrackRow(
     last: Boolean,
     current: Boolean,
     onPlay: () -> Unit,
-    menu: List<MenuAction>,
+    queueIndex: Int? = null,
     extra: String? = null,
     number: Int? = null,
     trailing: (@Composable () -> Unit)? = null,
@@ -289,10 +287,11 @@ fun TrackRow(
     }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 68.dp)
+            .graphicsLayer { alpha = if (UiState.remote || track.local || Downloads.playable(track.videoId)) 1f else 0.4f }
             .clip(RoundedCornerShape(topStart = top.coerceAtLeast(0.dp), topEnd = top.coerceAtLeast(0.dp), bottomStart = bottom.coerceAtLeast(0.dp), bottomEnd = bottom.coerceAtLeast(0.dp)))
             .background(bg)
-            .clickable(source, LocalIndication.current, onClick = onPlay)
-            .padding(horizontal = 8.dp),
+            .combinedClickable(source, LocalIndication.current, onLongClick = { SongMenu.show(track, queueIndex) }, onClick = onPlay)
+            .padding(start = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -307,22 +306,16 @@ fun TrackRow(
                 color = if (current) tone.primary else tone.onSurface,
             )
             val sub = listOfNotNull(track.artist.ifEmpty { null }, extra).joinToString(" • ")
-            if (sub.isNotEmpty()) Text(sub, style = type(13f), color = tone.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (trailing != null) trailing()
-        else if (menu.isNotEmpty()) {
-            var open by remember { mutableStateOf(false) }
-            Box {
-                IconBtn(Icons.Rounded.MoreVert, tr("Ще"), { open = true })
-                DropdownMenu(open, { open = false }, modifier = Modifier.background(tone.surfaceContainer)) {
-                    menu.forEach { action ->
-                        DropdownMenuItem(
-                            text = { Text(action.label, style = type(14f, 500), color = tone.onSurface) },
-                            onClick = { open = false; action.run() },
-                        )
-                    }
-                }
+            if (sub.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!UiState.remote && Downloads.has(track.videoId)) Icon(
+                    Icons.Rounded.DownloadDone, tr("Завантажено"), tint = tone.primary, modifier = Modifier.padding(end = 4.dp).size(14.dp),
+                )
+                Text(sub, style = type(13f), color = tone.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MenuButton({ SongMenu.show(track, queueIndex) })
+            trailing?.invoke()
         }
     }
 }

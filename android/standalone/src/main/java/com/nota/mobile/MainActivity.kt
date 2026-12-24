@@ -1,6 +1,9 @@
 package com.nota.mobile
 
 import android.Manifest
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.outlined.DownloadForOffline
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.graphicsLayer
 import android.content.Context
@@ -92,6 +95,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        Net.watch()
+        Downloads.init()
         val crash = prefs().getString("lastCrash", null)
         if (crash != null) {
             setContent { CrashScreen(crash) { prefs().edit().remove("lastCrash").apply(); recreate() } }
@@ -156,6 +161,8 @@ class MainActivity : ComponentActivity() {
         pcWatch = null
         val remotePc = if (prefs().getString("mode", "local") == "remote") savedPc() else null
         if (remotePc == null) { bind(null); return }
+        // Без мережі ПК нема де шукати: телефон показуємо одразу.
+        if (!Net.online && session == null) bind(null)
         pcWatch = uiScope.launch {
             // Вимкнений ПК відповідає лише таймаутом: на старті чекаємо його мить, а далі вже показуємо телефон.
             val probe = async(Dispatchers.IO) { Discovery.reachable(remotePc) }
@@ -270,6 +277,7 @@ private enum class Tab(val root: Route, val icon: ImageVector, val activeIcon: I
     HOME(Route.Home(), Icons.Outlined.Home, Icons.Rounded.Home),
     SEARCH(Route.Search(), Icons.Rounded.Search, Icons.Rounded.Search),
     LIBRARY(Route.Library(), Icons.Outlined.LibraryMusic, Icons.Rounded.LibraryMusic),
+    DOWNLOADS(Route.Downloads(), Icons.Outlined.DownloadForOffline, Icons.Rounded.DownloadForOffline),
     STATS(Route.Stats(), Icons.Outlined.BarChart, Icons.Rounded.BarChart);
 
     val label: String
@@ -277,6 +285,7 @@ private enum class Tab(val root: Route, val icon: ImageVector, val activeIcon: I
             HOME -> tr("Головна")
             SEARCH -> tr("Пошук")
             LIBRARY -> tr("Бібліотека")
+            DOWNLOADS -> tr("Завантажене")
             STATS -> tr("Статистика")
         }
 }
@@ -292,11 +301,19 @@ internal fun NotaApp(
     val cover = UiState.track?.cover.orEmpty()
     LaunchedEffect(cover) { UiState.seed = if (cover.isEmpty()) Seed.DEFAULT else seedFromCover(context, cover) }
 
-    var tab by remember { mutableStateOf(Tab.HOME) }
+    var tab by remember { mutableStateOf(if (!remoteMode && !Net.online && Downloads.any) Tab.DOWNLOADS else Tab.HOME) }
     val navs = remember { Tab.values().associateWith { Nav(it.root) } }
     val nav = navs.getValue(tab)
     var nowOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
+    val offeredBefore = remember { Downloads.offered }
+    LaunchedEffect(Downloads.offered) {
+        if (Downloads.offered == offeredBefore) return@LaunchedEffect
+        nowOpen = false
+        settingsOpen = false
+        navs.getValue(Tab.DOWNLOADS).reset(Tab.DOWNLOADS.root)
+        tab = Tab.DOWNLOADS
+    }
     var engineLogin by remember { mutableStateOf(false) }
     var devicesOpen by remember { mutableStateOf(false) }
     val ctx = remember(nav, remoteMode) {
@@ -342,8 +359,9 @@ internal fun NotaApp(
                         onSearch = { query ->
                             settingsOpen = false
                             nowOpen = false
-                            tab = Tab.SEARCH
-                            navs.getValue(Tab.SEARCH).reset(Route.Search(query))
+                            // Без мережі шукаємо серед завантаженого.
+                            tab = if (!remoteMode && !Net.online && Downloads.any) Tab.DOWNLOADS else Tab.SEARCH
+                            navs.getValue(tab).reset(if (tab == Tab.DOWNLOADS) Route.Downloads(query = query) else Route.Search(query))
                         },
                         onOpen = { item ->
                             settingsOpen = false
@@ -352,7 +370,7 @@ internal fun NotaApp(
                         },
                         onSettings = { settingsOpen = true; nowOpen = false },
                     ) { Column(Modifier.fillMaxSize()) {
-                        ConnectionBar(backend)
+                        if (nav.route !is Route.Downloads) ConnectionBar(backend)
                         if (settingsOpen) {
                             SettingsView(
                                 ctx, hasEngine = hasEngine,
@@ -362,7 +380,7 @@ internal fun NotaApp(
                             val route = nav.route
                             key(tab, nav.stack.size, route::class) {
                                 // Статистика спільна з ПК і від увімкненого сервісу не залежить.
-                                if (UiState.spotify && route !is Route.Stats && route !is Route.Wrapped) {
+                                if (UiState.spotify && route !is Route.Stats && route !is Route.Wrapped && route !is Route.Downloads) {
                                     StateBox(tr("На ПК увімкнено Spotify"), tr("Звідси можна керувати музикою й чергою. Пошук і бібліотека Spotify – у Nota на ПК."))
                                 } else when (route) {
                                     is Route.Home -> HomeView(ctx, route)
@@ -371,6 +389,7 @@ internal fun NotaApp(
                                     is Route.Stats -> StatsView(ctx, route)
                                     is Route.Wrapped -> WrappedView(ctx, route)
                                     is Route.Page -> PageView(ctx, route)
+                                    is Route.Downloads -> DownloadsView(ctx, route)
                                 }
                             }
                         }
@@ -390,6 +409,7 @@ internal fun NotaApp(
                 if (picked == tab) navs.getValue(picked).reset(picked.root) else tab = picked
             }
         }
+        SongMenuSheet(ctx) { nowOpen = false; settingsOpen = false }
         if (devicesOpen) DevicesSheet(ctx, onDismiss = { devicesOpen = false }, onSwitched = { devicesOpen = false; onSwitched() })
         if (remoteMode) VolumeHint(Modifier.align(Alignment.TopCenter))
     }
@@ -595,7 +615,8 @@ private fun PlayerBar(backend: Backend, onDevices: () -> Unit, onOpen: () -> Uni
                     Modifier.weight(1f).graphicsLayer {
                         translationX = slide.value * 0.6f
                         alpha = 1f - (kotlin.math.abs(slide.value) / (threshold * 2.5f)).coerceIn(0f, 0.6f)
-                    }.clip(RoundedCornerShape(16.dp)).clickable(onClick = onOpen).padding(end = 8.dp),
+                    }.clip(RoundedCornerShape(16.dp))
+                        .combinedClickable(onLongClick = { track?.let { SongMenu.show(it) } }, onClick = onOpen).padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Art(track?.cover.orEmpty(), 112, Modifier.size(48.dp), RoundedCornerShape(14.dp))
@@ -622,7 +643,7 @@ private fun PlayerBar(backend: Backend, onDevices: () -> Unit, onOpen: () -> Uni
                 IconBtn(Icons.Rounded.SkipNext, tr("Наступний"), { backend.control("next") }, size = 44.dp, width = 52.dp, tint = tone.onSurface)
             }
             val durationMs = UiState.durationMs
-            Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.height(48.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 BarTime { clock(UiState.displayedPositionMs()) }
                 WavyProgress(
                     ratio = { if (durationMs > 0) UiState.displayedPositionMs().toFloat() / durationMs else 0f },
@@ -632,6 +653,7 @@ private fun PlayerBar(backend: Backend, onDevices: () -> Unit, onOpen: () -> Uni
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 )
                 BarTime { if (durationMs > 0) clock(durationMs) else "–:––" }
+                if (track != null) MenuButton({ SongMenu.show(track) }) else Spacer(Modifier.width(16.dp))
             }
         }
     }
