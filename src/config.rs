@@ -51,6 +51,8 @@ pub struct Config {
     pub discord_client_id: String,
     pub discord_enabled: bool,
     pub discord_lyrics: bool,
+    /// Статус Nota в Discord у режимі Spotify. Типово вимкнено: картку «Listening to Spotify» показує сам Spotify.
+    pub discord_spotify: bool,
     pub private_mode: bool,
     pub lastfm_user: String,
     pub lastfm_session: String,
@@ -112,6 +114,7 @@ impl Default for Config {
             discord_client_id: String::new(),
             discord_enabled: true,
             discord_lyrics: true,
+            discord_spotify: false,
             private_mode: false,
             lastfm_user: String::new(),
             lastfm_session: String::new(),

@@ -3,7 +3,7 @@
 //! 2026): добірок, нових релізів і топ-треків артиста Spotify стороннім застосункам більше не віддає.
 
 use super::api::{list, next, request, text, valid_id};
-use super::Fault;
+use super::{Fault, Spotify};
 use crate::playback::{Ref, Source};
 use crate::*;
 
@@ -47,6 +47,8 @@ pub(super) struct Card {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub(super) struct Page {
     header: Option<Card>,
+    /// Власний плейлист: прибрати його з бібліотеки означало б видалити.
+    own: bool,
     items: Vec<Item>,
     /// З якого місця просити далі (число або курсор); порожній – це кінець.
     next: Option<Value>,
@@ -133,7 +135,7 @@ fn playlist_card(value: &Value) -> Option<Card> {
 /// Сторінка Spotify (`items`, `limit`, `offset`, `next`) → `Page`. Відлік іде за запитаними місцями, а не за
 /// показаними треками: пропущений подкаст не має зсувати наступну сторінку.
 fn page(value: &Value, parse: impl Fn(&Value) -> Option<Item>) -> Page {
-    Page { header: None, items: list(&value["items"]).iter().filter_map(parse).collect(), next: next(value).map(Value::from) }
+    Page { header: None, own: false, items: list(&value["items"]).iter().filter_map(parse).collect(), next: next(value).map(Value::from) }
 }
 
 fn wrapped_track(value: &Value) -> Option<Item> {
@@ -161,14 +163,20 @@ fn window(limit: u32, offset: u32) -> Vec<(&'static str, String)> {
     vec![("limit", limit.to_string()), ("offset", offset.to_string())]
 }
 
+/// Останні 50 прослуховувань – більше Spotify не віддає. Один трек слухають і по кілька разів, а в списку він один.
+async fn recent(app: &AppHandle) -> Result<Page, Fault> {
+    let mut page = page(&get(app, "/me/player/recently-played", &[("limit", LIBRARY_LIMIT.to_string())]).await?, wrapped_track);
+    let mut seen = std::collections::HashSet::new();
+    page.items.retain(|item| matches!(item, Item::Track(t) if seen.insert(t.track.video_id.clone())));
+    page.next = None;
+    Ok(page)
+}
+
 /// Полиця головної. Кожна – окремий запит, тож збій однієї не ховає решти.
 pub(super) async fn home(app: &AppHandle, shelf: &str) -> Result<Page, Fault> {
     let mut page = match shelf {
         "recent" => {
-            let mut page = page(&get(app, "/me/player/recently-played", &[("limit", LIBRARY_LIMIT.to_string())]).await?, wrapped_track);
-            // Один трек поспіль слухають по кілька разів, а на полиці він потрібен один.
-            let mut seen = std::collections::HashSet::new();
-            page.items.retain(|item| matches!(item, Item::Track(t) if seen.insert(t.track.video_id.clone())));
+            let mut page = recent(app).await?;
             page.items.truncate(SHELF as usize);
             page
         }
@@ -209,6 +217,7 @@ pub(super) async fn library(app: &AppHandle, kind: &str, from: &Value) -> Result
             }
             Ok(followed(&get(app, "/me/following", &args).await?))
         }
+        "history" => recent(app).await,
         _ => Err(Fault::Refused),
     }
 }
@@ -232,7 +241,11 @@ pub(super) async fn open(app: &AppHandle, kind: &str, id: &str, offset: u32) -> 
         ("album", 0) => Ok(album(&get(app, &format!("/albums/{id}"), &[]).await?)),
         // Сторінка треків альбому не каже, з якого він альбому: назву й обкладинку додасть інтерфейс із заголовка.
         ("album", _) => Ok(page(&get(app, &format!("/albums/{id}/tracks"), &args).await?, |v| track(v, None))),
-        ("playlist", 0) => Ok(playlist(&get(app, &format!("/playlists/{id}"), &[]).await?)),
+        ("playlist", 0) => {
+            let user = app.state::<Spotify>().session.lock().await.as_ref().map(|s| s.stored.user.clone());
+            let value = get(app, &format!("/playlists/{id}"), &[]).await?;
+            Ok(Page { own: value["owner"]["id"].as_str() == user.as_deref(), ..playlist(&value) })
+        }
         ("playlist", _) => Ok(page(&get(app, &format!("/playlists/{id}/items"), &args).await?, wrapped_track)),
         ("artist", _) => {
             let header = if offset == 0 { artist_card(&get(app, &format!("/artists/{id}"), &[]).await?) } else { None };

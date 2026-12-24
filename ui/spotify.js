@@ -2,7 +2,7 @@
 
 // Під'єднання акаунта Spotify: власний Client ID, вхід у браузері, відключення. Сам вхід живе в Rust і
 // Windows Credential Manager – сюди токени не потрапляють.
-let spotify = { signedIn: false, waiting: false, name: "", full: false, premium: null, clientId: "", redirect: "" };
+let spotify = { signedIn: false, waiting: false, name: "", full: false, edit: false, premium: null, clientId: "", redirect: "" };
 const onPhone = document.documentElement.classList.contains("remote");
 
 // З пульта трек відкривається на самому телефоні, а не на ПК.
@@ -37,6 +37,22 @@ async function spotifyLogout() {
   paintSpotify();
 }
 
+// Вхід, зроблений раніше, не дозволяв змінювати бібліотеку: слухати можна й так, а для змін треба ввійти ще раз.
+const spotifyEditRow = () =>
+  h(
+    "div",
+    { class: "sp-row" },
+    h("span", { class: "sp-grow sp-note", text: t("Щоб ставити вподобання, додавати треки в плейлисти й зберігати альбоми, увійди ще раз і дозволь Nota змінювати бібліотеку Spotify. Відтворення працює й без цього.") }),
+    h("button", { class: "primary", type: "button", text: t("Увійти ще раз"), onclick: () => (closePlaylists(), spotifyLogin(spotify.clientId, true)) }),
+  );
+// true – дії ще не дозволено, пояснення вже на екрані. На телефоні вхід не видно: там відповість сам ПК.
+function needsSpotifyEdit() {
+  if (!onSpotify() || onPhone || spotify.edit) return false;
+  showPlaylistDialog(t("Потрібен ще один вхід"));
+  $("playlist-list").replaceChildren(spotifyEditRow());
+  return true;
+}
+
 // Панель під'єднання; сама перемальовується, коли змінюється стан входу.
 function spotifySetup(forPlayback = false) {
   const box = h("div", { class: "sp-setup", "data-spotify-setup": forPlayback ? "playback" : "import" });
@@ -65,6 +81,7 @@ function fillSpotifySetup(box) {
         h("button", { class: "text-btn", type: "button", text: t("Відключити"), onclick: spotifyLogout }),
       ),
       forPlayback && spotify.premium === false ? h("p", { class: "sp-note", text: t("Без Spotify Premium треки відкриваються в застосунку Spotify. Щойно оформиш Premium – увійди ще раз.") }) : "",
+      forPlayback && !spotify.edit ? spotifyEditRow() : "",
     );
     return;
   }

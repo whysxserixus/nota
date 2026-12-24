@@ -177,6 +177,8 @@ struct Shared {
     offsets_file: Option<std::path::PathBuf>,
     /// Останній стан плеєра Spotify в тій самій формі, що й `engine`.
     spotify: Mutex<EngineState>,
+    /// Вхід у Spotify дозволяє змінювати бібліотеку й плейлисти.
+    spotify_edit: AtomicBool,
 }
 
 /// Запит тексту для поточного треку: не дублюємо, а після помилки чекаємо дедалі довше.
@@ -339,6 +341,10 @@ fn main() {
             spotify::spotify_search,
             spotify::spotify_library,
             spotify::spotify_page,
+            spotify::spotify_playlist_add,
+            spotify::spotify_saved,
+            spotify::spotify_save,
+            spotify::spotify_song,
             spotify::sdk::spotify_token,
             spotify::sdk::spotify_event,
             service::service_get,
@@ -414,6 +420,7 @@ fn main() {
                 lyric_offsets: Mutex::new(lyric_offsets),
                 offsets_file,
                 spotify: Mutex::new(EngineState::default()),
+                spotify_edit: AtomicBool::new(app.state::<spotify::Spotify>().can_edit()),
             });
 
             build_engine_window(&handle, &cfg)?;

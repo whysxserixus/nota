@@ -40,7 +40,7 @@ Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The inte
 - **Animated cover** (off by default) – on the Now playing screen the cover slowly moves and catches the light. It animates the still cover, it is not an artist clip: YouTube Music does not provide those.
 - **Library** – playlists, liked songs, albums, artists, subscriptions, history; like / dislike, add to playlist, save albums and playlists.
 - **Playlist import** – bring a playlist into YouTube Music from a CSV file (Exportify or any table with title and artist) or from your own Spotify playlists and liked songs. Nota finds each song, shows what is certain, doubtful or missing, and creates a private playlist only after you confirm.
-- **Spotify mode** – switch the whole app to Spotify and back; the two services never run together, and each keeps its own queue, track and page. Playback uses the official Web Playback SDK and needs Spotify Premium; without it you can browse, and Play opens the track in the Spotify app. Lyrics, crossfade, sound effects, radio, Listen along, party and stats are off in this mode.
+- **Spotify mode** – switch the whole app to Spotify and back; the two services never run together, and each keeps its own queue, track and page. Playback uses the official Web Playback SDK and needs Spotify Premium; without it you can browse, and Play opens the track in the Spotify app. Lyrics, likes, playlists, listening stats and Last.fm work as in YouTube Music mode, with history kept apart. Spotify's audio is protected, so the equalizer, effects and crossfade don't apply; radio, Listen along and party are YouTube Music only.
 - **Local files** (PC) – add folders with MP3, M4A/AAC, FLAC, OGG/Opus and WAV; they are played by the same queue, mixed with YouTube Music tracks, with the same equalizer, effects, volume and lyrics (text from the tags or an `.lrc` next to the file first, then LRCLIB).
 - **Mini player** on top of other windows, **global hotkeys**, media keys, ⏮ ⏯ ⏭ buttons and track progress on the Windows taskbar icon.
 - **Built-in updates**: Nota checks GitHub Releases at startup and every 6 hours, and installs a new version with one click (it downloads the release, replaces `Nota.exe` and restarts; a `Nota-mobile.apk` next to it is updated too).
@@ -288,6 +288,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
 | `listen_relay` | Listen along relay URL (`https://…`); empty – the built-in one. Use it for a self-hosted copy of `relay/`. |
 | `unload_page` | Unload the main window's page after 5 minutes in the tray to save a little memory (about 20 MB while playing). It stays loaded while a dialog, typed text or a playlist import is open. Off by default (`false`). |
 | `service` | The active service: `youtube` (default) or `spotify`. |
+| `discord_spotify` | Nota's own Discord status in Spotify mode (off by default). |
 | `spotify_client_id` | Client ID of your own app in the [Spotify Dashboard](https://developer.spotify.com/dashboard) for Spotify mode and playlist import (not a secret). Redirect URI: `http://127.0.0.1:8898/callback`. Spotify requires the app's owner to have Premium; CSV import needs none of this. |
 | `listen_name` | Your name in guests' "Listening along with …"; empty – your Windows user name. |
 | `listen_auto_host` | Open a Listen along room by itself as soon as music plays (so the Discord status always has "Listen along"); closes it after 10 minutes without music. On by default (`true`). Also a switch in the Listen along dialog. |
@@ -338,7 +339,7 @@ Nota has no telemetry, and its only server is the optional Listen along relay, w
 - BetterLyrics and LRCLIB – track title, artist and duration are sent to find lyrics;
 - Google Translate – only when lyrics translation is on;
 - Last.fm – only if you connect it;
-- Spotify – only if you connect it. For playlist import Nota reads your own playlists and liked songs; Spotify mode also reads your top and recent tracks, saved albums and followed artists, and plays through Spotify's own player page. Lists stay in memory, the Spotify queue in `session-spotify.json`, the sign-in in Windows Credential Manager. "Disconnect" deletes the sign-in and the queue. In Spotify mode Nota sends nothing to YouTube Music, lyrics services, Last.fm or Listen along;
+- Spotify – only if you connect it. For playlist import Nota reads your own playlists and liked songs; Spotify mode also reads your top and recent tracks, saved albums and followed artists, and plays through Spotify's own player page. Lists stay in memory, the Spotify queue in `session-spotify.json`, the sign-in in Windows Credential Manager. "Disconnect" deletes the sign-in and the queue. It changes your library and playlists only when you press the button. In Spotify mode Nota sends nothing to YouTube Music or Listen along; track titles go to the lyrics services and, if connected, Last.fm, as in YouTube Music mode;
 - the local Discord client – only while the Discord status is on and private mode is off;
 - the Listen along relay (Cloudflare) – only while you host or join a room: the current track, position and your `listen_name` / Windows user name.
 
@@ -359,9 +360,13 @@ The remote is plain HTTP on `remote_port` (default 7710) in the LAN; UDP `remote
 
 1. In the [Spotify Dashboard](https://developer.spotify.com/dashboard) the owner of a **Premium** account creates an app with the redirect URI `http://127.0.0.1:8898/callback` and the Web API and Web Playback SDK enabled.
 2. Anyone else who will sign in is added by email under *User Management* (up to 5 people).
-3. In Nota choose **Spotify** in the sidebar, paste the Client ID and sign in.
+3. In Nota choose **Spotify** in the sidebar, paste the Client ID and sign in. If you signed in before likes and playlists were added, playback keeps working and Nota asks for one more sign-in when you first change something.
 
-Spotify does not let third-party apps read editorial playlists, new releases, an artist's top tracks or the contents of playlists you don't own, so Nota doesn't show them. Nota is not affiliated with Spotify.
+Discord shows its own "Listening to Spotify" card when your Spotify account is linked there, and Nota cannot remove it. Nota's own card is therefore off in this mode; if you turn it on in the settings, turn off "Display Spotify as your status" in Discord under Connections.
+
+Lyrics come from BetterLyrics and LRCLIB, not from Spotify, and listening stats are counted from what plays. Spotify's [Developer Policy](https://developer.spotify.com/policy) does not allow apps to combine its content with other services this way: Spotify mode is meant for personal use with your own Client ID, at your own risk.
+
+Spotify does not give third-party apps editorial playlists, recommendations, new releases or an artist's top tracks, so Nota doesn't show them. Nota is not affiliated with Spotify.
 
 ### Playlist import
 

@@ -35,11 +35,11 @@ async function loadRecent() {
     return;
   }
   box.replaceChildren(
-    ...tracks.map((raw) => {
+    ...tracks.map((raw, index) => {
       const track = { ...raw, type: "track" };
       return h(
         "button",
-        { class: "side-recent-item", title: `${track.title} – ${track.artist}`, onclick: () => playRadio(track) },
+        { class: "side-recent-item", title: `${track.title} – ${track.artist}`, onclick: () => (onSpotify() ? playTracks(tracks, index) : playRadio(track)) },
         h("span", { class: "side-recent-cover" }, image(track.cover, 96)),
         h("span", { class: "side-recent-meta" }, h("span", { class: "side-recent-title", text: track.title }), h("span", { class: "side-recent-artist", text: track.artist })),
       );
@@ -107,14 +107,16 @@ function applyPlayer(next) {
     if (document.activeElement !== slider && slider.value !== volume) slider.value = volume;
     paintVolume(slider);
   }
-  const online = Boolean(track) && !isLocal(track) && next.status !== "ad" && next.service !== "spotify";
-  const showRate = online && Boolean(next.loggedIn);
+  const online = Boolean(track) && !isLocal(track) && next.status !== "ad";
+  const spotify = next.service === "spotify";
+  // У Spotify кнопка є й без дозволу на зміни: вона й каже, як його дати.
+  const showRate = online && (spotify || Boolean(next.loggedIn));
   for (const box of document.querySelectorAll(".pb-left [data-rate], .now-rate")) {
     hide(box, !showRate);
     for (const button of box.querySelectorAll("[data-rate-value]")) attr(button, "aria-pressed", String(button.dataset.rateValue === next.rating));
   }
   for (const id of ["pb-playlist", "now-playlist"]) hide($(id), !online);
-  const radioOff = !online;
+  const radioOff = !online || spotify;
   if ($("side-radio").disabled !== radioOff) $("side-radio").disabled = radioOff;
 
   paintSpotifyMark(track);
@@ -134,9 +136,7 @@ function applyPlayer(next) {
     for (const id of ["pb-title", "pb-artist", "now-title", "now-artist"]) replay($(id), "text-swap");
     const ambient = $("ambient");
     NotaTheme.apply(cover ? sized(cover, 120) : "");
-    // Обкладинки Spotify не можна розмивати чи обрізати, тож тла з них не робимо.
-    $("now-bg").hidden = next.service === "spotify";
-    if (cover && next.service !== "spotify") {
+    if (cover) {
       ambient.style.backgroundImage = cssUrl(sized(cover, 240));
       $("now-bg").style.backgroundImage = cssUrl(sized(cover, 240));
       ambient.classList.add("on");
@@ -249,9 +249,10 @@ enableQueueDrag($("now-queue-list"));
 async function saveQueue() {
   const ids = queue.tracks.filter((track) => !isLocal(track)).map((track) => track.videoId).filter(Boolean);
   if (!ids.length) return toast(t("Черга порожня"));
+  if (needsSpotifyEdit()) return;
   const title = t("Черга Nota – {date}", { date: new Date().toLocaleDateString(i18n.locale, { day: "numeric", month: "long", year: "numeric" }) });
   try {
-    const result = await yt("playlistCreate", title, ids);
+    const result = onSpotify() ? await saveToSpotify("", title, ids) : await yt("playlistCreate", title, ids);
     toast(t("Збережено плейлист «{title}» ({count})", { title: result.title, count: `${result.count} ${plural(result.count, "трек", "треки", "треків")}` }));
   } catch (error) {
     toast(String((error && error.message) || error));

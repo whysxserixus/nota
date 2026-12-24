@@ -258,8 +258,12 @@ const DICT: &[(&str, [&str; 2])] = &[
     ),
     ("Без Spotify Premium слухати в Nota не можна", ["Listening in Nota needs Spotify Premium", "Без Spotify Premium слушать в Nota нельзя"]),
     (
-        "Без Spotify Premium слухати в Nota не можна – відкриваю трек у Spotify",
-        ["Listening in Nota needs Spotify Premium – opening the track in Spotify", "Без Spotify Premium слушать в Nota нельзя – открываю трек в Spotify"],
+        "Без Premium звук є лише в самому Spotify. Відкриваю трек там – натисни відтворення",
+        ["Without Premium there is sound only in Spotify itself. Opening the track there – press play", "Без Premium звук есть только в самом Spotify. Открываю трек там – нажми воспроизведение"],
+    ),
+    (
+        "Щоб ставити вподобання й зберігати плейлисти, увійди у Spotify ще раз і дозволь зміни",
+        ["To like tracks and save playlists, sign in to Spotify again and allow changes", "Чтобы ставить лайки и сохранять плейлисты, войди в Spotify ещё раз и разреши изменения"],
     ),
     (
         "Плеєр Spotify не під'єднався – перевір інтернет і спробуй ще раз",

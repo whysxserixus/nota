@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-spotify-song"
+description = "Enables the spotify_song command without any pre-configured scope."
+commands.allow = ["spotify_song"]
+
+[[permission]]
+identifier = "deny-spotify-song"
+description = "Denies the spotify_song command without any pre-configured scope."
+commands.deny = ["spotify_song"]

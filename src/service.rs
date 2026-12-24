@@ -1,6 +1,5 @@
 //! Увімкнений сервіс – YouTube Music або Spotify, завжди рівно один. Перемикання зупиняє старий, зберігає його
-//! чергу й місце у власному файлі (`session::path`) і піднімає чергу нового на паузі. Разом вони не працюють ніколи:
-//! Spotify не дозволяє поєднувати себе з іншим сервісом (Developer Policy, III.5).
+//! чергу й місце у власному файлі (`session::path`) і піднімає чергу нового на паузі. Разом вони не працюють ніколи.
 
 use crate::*;
 
@@ -56,7 +55,7 @@ fn switch(app: &AppHandle, to: Source) {
     let saved = shared.session.as_deref().map(|path| session::load(&session::path(path, to))).unwrap_or_default();
     let mut listening = stats::Session::default();
     if let (Some(track), Some(listen)) = (saved.current(), saved.listen.as_ref()) {
-        if listen.video_id == track.video_id && to == Source::Youtube {
+        if listen.video_id == track.video_id {
             listening.resume(track.clone(), listen.at, listen.seconds);
         }
     }

@@ -7,6 +7,7 @@ mod matching;
 
 use crate::*;
 use futures_util::StreamExt as _;
+pub(crate) use matching::{neutral_aside, title_versions};
 use matching::Verdict;
 use std::future::Future;
 

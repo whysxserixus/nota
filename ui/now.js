@@ -20,12 +20,14 @@ function statRows(data) {
     rows.push(statRow("heart", compact.format(data.likes), plural(data.likes, "вподобання", "вподобання", "вподобань"), t("{n} вподобань", { n: exact.format(data.likes) })));
   }
   if (data.released) {
-    const date = new Date(`${data.released}T00:00:00`);
+    // Про старі альбоми Spotify знає лише рік, а «1979» розібралося б як 1 січня.
+    const date = new Date(data.released.length === 10 ? `${data.released}T00:00:00` : NaN);
     const label = Number.isNaN(date.getTime()) ? data.released : date.toLocaleDateString(i18n.locale, { day: "numeric", month: "long", year: "numeric" });
     rows.push(statRow("calendar", label, t("– реліз")));
   } else if (data.published) {
     rows.push(statRow("calendar", data.published, t("– опубліковано")));
   }
+  if (data.number) rows.push(statRow("queue", data.total ? t("{n} з {total}", { n: data.number, total: data.total }) : String(data.number), t("– номер в альбомі")));
   return rows;
 }
 
@@ -40,7 +42,7 @@ function paintStats(data) {
 
 async function statsOf(id) {
   if (statsCache.has(id)) return statsCache.get(id);
-  const data = await yt("stats", id);
+  const data = await (onSpotify() ? invoke("spotify_song", { id }) : yt("stats", id));
   statsCache.set(id, data);
   return data;
 }
@@ -49,7 +51,7 @@ async function loadStats() {
   const id = currentId();
   if ($("now").hidden || id === statsFor) return;
   statsFor = id;
-  if (!id || onSpotify() || isLocal(player.track)) return paintStats(null);
+  if (!id || isLocal(player.track)) return paintStats(null);
   if (!statsCache.has(id)) paintStats("loading");
   try {
     const data = await statsOf(id);
@@ -190,7 +192,7 @@ function renderLyrics() {
     return;
   }
   box.classList.add("message");
-  box.textContent = onSpotify() ? t("Тексти зі Spotify не показуються: його правила не дозволяють брати їх з інших сервісів") : lyricMessage(player.track ? lyrics.status : "idle");
+  box.textContent = lyricMessage(player.track ? lyrics.status : "idle");
 }
 
 function appendLyricsSource(box) {

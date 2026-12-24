@@ -68,6 +68,16 @@ fn is_aside(text: &str) -> bool {
     words(text).iter().any(|w| NOISE.contains(&w.as_str()) || VERSIONS.iter().any(|(name, _)| name == w))
 }
 
+/// Уточнення є, але версії воно не змінює: «Remastered 2011», «From "Фільм"», «feat. Гість».
+pub(crate) fn neutral_aside(text: &str) -> bool {
+    is_aside(text) && versions(text).is_empty()
+}
+
+/// Позначки версії в уточненнях назви: «Hurt - Live» → `["live"]`, «Live Forever» → нічого.
+pub(crate) fn title_versions(title: &str) -> Vec<&'static str> {
+    title_parts(title).1
+}
+
 /// `(назва без уточнень, позначки версії)`. «(I Can't Get No) Satisfaction» лишається цілою.
 fn title_parts(title: &str) -> (String, Vec<&'static str>) {
     let mut core = String::new();

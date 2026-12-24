@@ -22,13 +22,25 @@ const READ: &str = "playlist-read-private playlist-read-collaborative user-libra
 /// Для режиму Spotify – ще головна сторінка, підписки на артистів і звук (профіль вимагає сам Web Playback SDK).
 const LISTEN: &str = "user-top-read user-read-recently-played user-follow-read streaming user-read-email user-read-private user-modify-playback-state";
 
+/// Вподобання, альбоми в бібліотеці, власні й спільні плейлисти. Хто ввійшов раніше, слухає й без цього, а зміни
+/// Nota просить дозволити окремо.
+const EDIT: &str = "user-library-modify playlist-modify-private playlist-modify-public";
+
 fn scopes(listen: bool) -> String {
-    if listen { format!("{READ} {LISTEN}") } else { READ.to_string() }
+    if listen { format!("{READ} {LISTEN} {EDIT}") } else { READ.to_string() }
+}
+
+fn granted_all(granted: &str, needed: &str) -> bool {
+    needed.split(' ').all(|need| granted.split_whitespace().any(|have| have == need))
+}
+
+pub(super) fn can_edit(granted: &str) -> bool {
+    granted_all(granted, EDIT)
 }
 
 /// Чи вистачає виданих прав на режим Spotify.
 pub(super) fn can_listen(granted: &str) -> bool {
-    LISTEN.split(' ').all(|need| granted.split_whitespace().any(|have| have == need))
+    granted_all(granted, LISTEN)
 }
 const WAIT: Duration = Duration::from_secs(300);
 /// Оновлюємо токен трохи раніше, ніж він згорить.
@@ -322,6 +334,9 @@ mod tests {
     #[test]
     fn import_asks_only_to_read() {
         assert!(!can_listen(&scopes(false)) && can_listen(&scopes(true)));
+        // Вхід, зроблений до появи змін у бібліотеці, далі грає.
+        let before = format!("{READ} {LISTEN}");
+        assert!(can_listen(&before) && !can_edit(&before) && can_edit(&scopes(true)));
         assert!(!scopes(false).contains("modify") && !scopes(false).contains("streaming"));
         assert!(scopes(true).starts_with(&scopes(false)));
         assert!(!can_listen(""));

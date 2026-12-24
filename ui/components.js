@@ -1,12 +1,6 @@
 "use strict";
 
-// У Spotify сторінки пісні нема – є її альбом.
-const openSong = (track) => {
-  if (!onSpotify()) return navigate({ name: "song", track });
-  if (track.album && track.album.id) navigate({ name: "page", id: track.album.id, kind: "album" });
-  else openSpotify(`spotify:track:${track.videoId}`);
-};
-const songHint = () => (onSpotify() ? t("Відкрити альбом") : t("Сторінка пісні"));
+const openSong = (track) => navigate({ name: "song", track });
 
 function artistLinks(track) {
   const nodes = [];
@@ -29,6 +23,7 @@ function artistLinks(track) {
   return nodes;
 }
 
+// Номер – лише в упорядкованих списках (`numbered`); без нього й місця під нього нема.
 // radio: клік по пісні грає її й мікс від неї (пошук, полиці головної), інакше – весь перелік по черзі.
 function trackRow(track, list, index, { numbered = false, radio = false, play = () => (radio ? playRadio(track) : playTracks(list, index)) } = {}) {
   const artistNodes = artistLinks(track);
@@ -37,7 +32,7 @@ function trackRow(track, list, index, { numbered = false, radio = false, play = 
   const row = h(
     "div",
     {
-      class: "track" + (track.unavailable ? " unavailable" : ""),
+      class: "track" + (numbered ? "" : " no-num") + (track.unavailable ? " unavailable" : ""),
       "data-video": track.videoId,
       role: "button",
       tabindex: "0",
@@ -49,7 +44,7 @@ function trackRow(track, list, index, { numbered = false, radio = false, play = 
         if (event.key === "Enter") play();
       },
     },
-    h("div", { class: "track-num", text: numbered ? String(index + 1) : "" }),
+    numbered ? h("div", { class: "track-num" }, h("span", { text: String(index + 1) }), icon("play"), icon("bars")) : null,
     h("div", { class: "track-art" }, image(track.cover, 96)),
     h(
       "div",
@@ -60,7 +55,7 @@ function trackRow(track, list, index, { numbered = false, radio = false, play = 
         h("span", {
           class: local ? null : "link",
           text: track.title,
-          title: local ? null : songHint(),
+          title: local ? null : t("Сторінка пісні"),
           onclick: local
             ? null
             : (event) => {
@@ -115,6 +110,20 @@ function trackRow(track, list, index, { numbered = false, radio = false, play = 
         },
         icon("queue"),
       ),
+      h(
+        "button",
+        {
+          class: "icon-btn track-playlist",
+          hidden: local,
+          title: t("Додати в плейлист"),
+          "aria-label": t("Додати в плейлист"),
+          onclick: (event) => {
+            event.stopPropagation();
+            openPlaylists(track);
+          },
+        },
+        icon("playlistAdd"),
+      ),
       onSpotify()
         ? h(
             "button",
@@ -129,20 +138,7 @@ function trackRow(track, list, index, { numbered = false, radio = false, play = 
             },
             h("img", { src: "spotify-icon.svg", alt: "" }),
           )
-        : h(
-            "button",
-            {
-              class: "icon-btn track-playlist",
-              hidden: local,
-              title: t("Додати в плейлист"),
-              "aria-label": t("Додати в плейлист"),
-              onclick: (event) => {
-                event.stopPropagation();
-                openPlaylists(track);
-              },
-            },
-            icon("playlistAdd"),
-          ),
+        : null,
     ),
     h("div", { class: "track-time", text: track.duration ? formatTime(track.duration) : "" }),
   );
@@ -191,11 +187,11 @@ function card(item, siblings) {
         if (event.key === "Enter") open();
       },
     },
-    h("span", { class: "card-art" }, image(item.cover, 360), item.type === "artist" || onSpotify() ? null : playButton),
+    h("span", { class: "card-art" }, image(item.cover, 360), item.type === "artist" ? null : playButton),
     h("span", {
       class: "card-title" + (isTrack ? " link" : ""),
       text: item.title,
-      title: isTrack ? songHint() : item.title,
+      title: isTrack ? t("Сторінка пісні") : item.title,
       onclick: isTrack
         ? (event) => {
             event.stopPropagation();

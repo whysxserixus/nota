@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-spotify-playlist-add"
+description = "Enables the spotify_playlist_add command without any pre-configured scope."
+commands.allow = ["spotify_playlist_add"]
+
+[[permission]]
+identifier = "deny-spotify-playlist-add"
+description = "Denies the spotify_playlist_add command without any pre-configured scope."
+commands.deny = ["spotify_playlist_add"]

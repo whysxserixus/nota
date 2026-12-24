@@ -264,11 +264,23 @@ fn failed(app: &AppHandle, id: &str, fault: Fault) {
     if fault == Fault::Premium {
         super::set_premium(app, false);
         close(app);
-        super::open_link(&format!("spotify:track:{id}"));
-        let _ = app.emit("spotify-error", tr("Без Spotify Premium слухати в Nota не можна – відкриваю трек у Spotify"));
+        explain_premium(app, id);
         return;
     }
     let _ = app.emit("spotify-error", fault.to_string());
+}
+
+/// Без Premium звуку в Nota не буде. Перше «грати» це пояснює й дає вибір: застосунок Spotify, відкритий одразу,
+/// закрив би собою пояснення. Далі трек одразу відкривається у Spotify.
+fn explain_premium(app: &AppHandle, id: &str) {
+    let seen = app.get_webview_window("main").is_some_and(|main| main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(true));
+    if seen && !app.state::<Spotify>().told.swap(true, Ordering::Relaxed) {
+        let title = app.state::<Shared>().playback.locked().current().map(|t| t.title.clone()).unwrap_or_default();
+        let _ = app.emit("spotify-premium", serde_json::json!({ "id": id, "title": title, "app": super::installed() }));
+        return;
+    }
+    super::open_link(&format!("spotify:track:{id}"));
+    let _ = app.emit("spotify-error", tr("Без Premium звук є лише в самому Spotify. Відкриваю трек там – натисни відтворення"));
 }
 
 /// id пристрою плеєра Nota; за потреби відкриває його вікно й чекає, поки SDK під'єднається.

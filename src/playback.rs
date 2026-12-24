@@ -61,6 +61,14 @@ fn clip(text: &mut String, max: usize) {
 }
 
 impl Track {
+    /// Головний виконавець. Spotify перелічує виконавців окремо, тож «Tyler, The Creator» не розрізаємо на комі.
+    pub fn lead_artist(&self) -> String {
+        match self.artists.first().filter(|_| self.is_spotify()) {
+            Some(artist) if !artist.name.is_empty() => artist.name.clone(),
+            _ => crate::lyrics::first_artist(&self.artist),
+        }
+    }
+
     pub fn is_spotify(&self) -> bool {
         self.source == Source::Spotify
     }

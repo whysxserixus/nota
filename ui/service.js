@@ -33,6 +33,8 @@ function applyService(next, { start = false } = {}) {
   loggedIn = null;
   $("account").replaceChildren();
   $("offline").hidden = true;
+  if (privacyState) renderPrivacy(privacyState);
+  loadRecent();
   openSavedNavigation();
   toast(t("Увімкнено {name}", { name: SERVICE_NAMES[next] }));
 }
@@ -163,11 +165,79 @@ function spPlayButtons(list) {
   ];
 }
 const spGrid = (items) => h("div", { class: "grid" }, items.map((item) => card(item, items)));
+// Усі треки альбому чи плейлиста (до 500), щоб увімкнути їх просто з картки.
+async function spTracks({ type, browseId, cover, title }) {
+  const items = [];
+  let offset = 0;
+  for (let pages = 0; offset !== null && pages < 10; pages++) {
+    const page = await sp("spotify_page", { kind: type, id: browseId, offset });
+    items.push(...(type === "album" ? albumTracks(page, { cover, title }, browseId) : page.items));
+    offset = page.next;
+  }
+  return items;
+}
+// Дальші сторінки альбому приходять без назви й обкладинки самого альбому.
+const albumTracks = (page, header, id) => page.items.map((track) => ({ ...track, cover: track.cover || header.cover, album: track.album || { name: header.title, id } }));
+
+async function saveToSpotify(playlist, title, ids) {
+  const result = await invoke("spotify_playlist_add", { playlist, title, ids });
+  spCache.clear();
+  if (result.count < ids.length) throw t("Spotify записав лише {n} з {total} треків у «{title}»", { n: result.count, total: ids.length, title });
+  return result;
+}
+
+function spLibraryButton(kind, id, saved) {
+  const button = h("button", { class: "secondary", type: "button" });
+  const paint = () => {
+    button.replaceChildren(icon(saved ? "libraryDone" : "playlistAdd"), saved ? t("Прибрати з бібліотеки") : t("Додати в бібліотеку"));
+    button.setAttribute("aria-pressed", String(saved));
+  };
+  button.addEventListener("click", async () => {
+    if (needsSpotifyEdit()) return;
+    button.disabled = true;
+    try {
+      await invoke("spotify_save", { kind, id, on: !saved });
+      saved = !saved;
+      spCache.clear();
+      paint();
+      toast(saved ? (kind === "album" ? t("Альбом додано в бібліотеку") : t("Плейлист додано в бібліотеку")) : t("Прибрано з бібліотеки"));
+    } catch (error) {
+      toast(String(error));
+    } finally {
+      button.disabled = false;
+    }
+  });
+  paint();
+  return button;
+}
 const spCount = (item) => (item.count === null ? "" : `${item.count} ${plural(item.count, "трек", "треки", "треків")}`);
 
-const SPOTIFY_TABS = () => LIBRARY_TABS().filter(([key]) => ["playlists", "songs", "albums", "artists"].includes(key));
+const SPOTIFY_TABS = () => LIBRARY_TABS().filter(([key]) => ["playlists", "songs", "albums", "artists", "history"].includes(key));
+
+// Акаунт без Premium: про це сказано й на самій головній, а не лише коли натиснуто «грати».
+const spSilent = () =>
+  spotify.premium === false
+    ? h(
+        "div",
+        { class: "im-card" },
+        h("p", { class: "sp-note", text: t("Spotify дає звук іншим програмам лише з Premium. Треки звідси відкриваються у Spotify.") }),
+        h(
+          "div",
+          { class: "hero-actions" },
+          h("button", { class: "secondary", type: "button", onclick: importFromSpotify }, icon("playlistAdd"), t("Перенести плейлист у YouTube Music")),
+          h("button", { class: "secondary", type: "button", onclick: () => chooseService("youtube") }, t("Перейти на YouTube Music")),
+        ),
+      )
+    : null;
+function importFromSpotify() {
+  savedNavigation.youtube = { stack: [{ name: "home" }, { name: "import" }], index: 1 };
+  return chooseService("youtube");
+}
 
 const SPOTIFY_VIEWS = {
+  stats: VIEWS.stats,
+  wrapped: VIEWS.wrapped,
+
   async home(route) {
     const gate = spGate();
     if (gate) return gate;
@@ -186,7 +256,7 @@ const SPOTIFY_VIEWS = {
     });
     const again = h("button", { class: "secondary home-refresh", onclick: () => (spCache.clear(), render(route)) }, icon("refresh"), t("Оновити"));
     if (!sections.length) sections.push(stateBox(t("Порожньо"), t("Послухай щось у Spotify або збережи плейлист – і воно з'явиться тут.")));
-    return [spHead(t("Головна"), again), ...sections];
+    return [spHead(t("Головна"), again), spSilent(), ...sections].filter(Boolean);
   },
 
   async search(route) {
@@ -214,8 +284,8 @@ const SPOTIFY_VIEWS = {
     const load = (from) => sp("spotify_library", { kind: tab, from });
     const first = await load(0);
     if (!first.items.length && first.next === null) return [...head, stateBox(t("Тут порожньо"), t("Збережи щось у Spotify – і воно з'явиться тут."))];
-    if (tab !== "songs") return [...head, spList(first, load, spGrid)];
-    const list = spList(first, load, (items) => trackList(items));
+    if (tab !== "songs" && tab !== "history") return [...head, spList(first, load, spGrid)];
+    const list = spList(first, load, (items) => trackList(items, { numbered: tab === "songs" }));
     return [...head, h("div", { class: "hero-actions library-actions" }, spPlayButtons(list)), list];
   },
 
@@ -226,10 +296,10 @@ const SPOTIFY_VIEWS = {
     const load = (offset) => sp("spotify_page", { kind, id, offset });
     const first = await load(0);
     const header = first.header || { title: "", subtitle: "", cover: "", count: null };
-    // Дальші сторінки альбому приходять без назви й обкладинки самого альбому.
-    const whole = (page) => (kind === "album" ? { ...page, items: page.items.map((track) => ({ ...track, cover: track.cover || header.cover, album: track.album || { name: header.title, id } })) } : page);
+    const whole = (page) => (kind === "album" ? { ...page, items: albumTracks(page, header, id) } : page);
     const tracks = kind !== "artist";
-    const list = spList(whole(first), async (offset) => whole(await load(offset)), tracks ? (items) => trackList(items, { numbered: kind === "album" }) : spGrid);
+    const saved = tracks && !first.own ? await invoke("spotify_saved", { kind, id }).catch(() => null) : null;
+    const list = spList(whole(first), async (offset) => whole(await load(offset)), tracks ? (items) => trackList(items, { numbered: true }) : spGrid);
     const kicker = { album: t("Альбом"), playlist: t("Плейлист"), artist: t("Виконавець") }[kind] || "";
     const hero = h(
       "div",
@@ -242,11 +312,51 @@ const SPOTIFY_VIEWS = {
         h("div", { class: "hero-kicker", text: kicker }),
         h("div", { class: "hero-title", text: header.title }),
         h("div", { class: "hero-sub", text: [header.subtitle, tracks ? spCount(header) : ""].filter(Boolean).join(" · ") }),
-        h("div", { class: "hero-actions" }, tracks && first.items.length ? spPlayButtons(list) : null, spLink(kind, id)),
+        h("div", { class: "hero-actions" }, tracks && first.items.length ? spPlayButtons(list) : null, saved === null ? null : spLibraryButton(kind, id, saved), spLink(kind, id)),
       ),
     );
     if (!first.items.length) return [hero, stateBox(t("Тут порожньо"), kind === "playlist" ? t("Або Spotify не показує вміст цього плейлиста іншим застосункам.") : "")];
     return [hero, tracks ? list : section(t("Альбоми й сингли"), list)];
+  },
+
+  async song({ track }) {
+    const gate = spGate();
+    if (gate) return gate;
+    const album = track.album && track.album.id ? track.album : null;
+    const [stats, page] = await Promise.all([statsOf(track.videoId).catch(() => null), album ? sp("spotify_page", { kind: "album", id: album.id, offset: 0 }).catch(() => null) : null]);
+    const others = page ? albumTracks(page, page.header || {}, album.id) : [];
+    const hero = h(
+      "div",
+      { class: "hero song", "data-video": track.videoId },
+      h("div", { class: "hero-art" }, image(track.cover, 720)),
+      h(
+        "div",
+        { class: "hero-text" },
+        spotifyLogo(),
+        h("div", { class: "hero-kicker", text: track.explicit ? `${t("Пісня")} · E` : t("Пісня") }),
+        h("div", { class: "hero-title", text: track.title }),
+        h(
+          "div",
+          { class: "hero-sub" },
+          artistLinks(track),
+          album ? " · " : null,
+          album ? h("span", { class: "link", text: album.name, onclick: () => navigate({ name: "page", id: album.id, kind: "album" }) }) : null,
+          track.duration ? ` · ${formatTime(track.duration)}` : null,
+        ),
+        h("div", { class: "song-stats" }, statRows(stats)),
+        h(
+          "div",
+          { class: "hero-actions" },
+          h("button", { class: "primary", onclick: () => playTracks([track]) }, icon("play"), t("Слухати")),
+          h("button", { class: "secondary", onclick: () => addToQueue([track], true) }, icon("addNext"), t("Наступним")),
+          h("button", { class: "secondary", onclick: () => addToQueue([track], false) }, icon("queue"), t("В чергу")),
+          h("button", { class: "secondary", onclick: () => openPlaylists(track) }, icon("playlistAdd"), t("У плейлист")),
+          rateBox(track),
+          spLink("track", track.videoId),
+        ),
+      ),
+    );
+    return others.length > 1 ? [hero, section(t("З цього ж альбому"), trackList(others, { numbered: true }))] : [hero];
   },
 };
 
@@ -264,3 +374,31 @@ for (const id of ["pb-spotify", "now-spotify"]) {
   });
 }
 listen("spotify-error", (event) => toast(event.payload));
+
+// «Грати» без Premium: пояснення з вибором показуємо раз, далі треки одразу відкриваються у Spotify.
+const closePremium = () => hideAnimated($("premium-dialog"));
+let premiumTrack = "";
+listen("spotify-premium", ({ payload }) => {
+  premiumTrack = payload.id;
+  const inApp = payload.app && !onPhone;
+  $("premium-open").textContent = inApp ? t("Відкрити «{title}» у Spotify", { title: payload.title }) : t("Відкрити «{title}» на open.spotify.com", { title: payload.title });
+  $("premium-next").textContent = inApp
+    ? t("Там натисни відтворення. Далі кожен трек, увімкнений тут, одразу відкриватиметься у Spotify.")
+    : t("Застосунку Spotify на цьому пристрої нема, тож трек відкриється у браузері: увійди там і натисни відтворення. Далі кожен трек, увімкнений тут, відкриватиметься там само.");
+  $("premium-import").hidden = onPhone;
+  showAnimated($("premium-dialog"));
+});
+$("premium-open").addEventListener("click", () => {
+  closePremium();
+  openSpotify(`spotify:track:${premiumTrack}`);
+});
+$("premium-import").addEventListener("click", () => {
+  closePremium();
+  importFromSpotify();
+});
+$("premium-switch").addEventListener("click", () => {
+  closePremium();
+  chooseService("youtube");
+});
+$("premium-close").addEventListener("click", closePremium);
+$("premium-dialog").addEventListener("click", (event) => event.target === event.currentTarget && closePremium());

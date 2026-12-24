@@ -19,7 +19,8 @@ pub(crate) fn now_playing(shared: &Shared) -> NowPlaying {
         shuffle: pb.shuffle,
         repeat: pb.repeat.clone(),
         volume: pb.volume,
-        logged_in: engine.logged_in && pb.service == Source::Youtube,
+        // У Spotify це дозвіл змінювати бібліотеку: без нього лайк не поставити.
+        logged_in: if pb.service == Source::Spotify { shared.spotify_edit.load(Ordering::Relaxed) } else { engine.logged_in },
         ready: engine.ready || pb.service == Source::Spotify,
         offline: shared.engine_down.load(Ordering::Relaxed) && pb.service == Source::Youtube,
         paused: true,
@@ -68,7 +69,9 @@ pub(crate) fn emit_player(app: &AppHandle) {
 
     let (show_status, show_line) = {
         let cfg = shared.config.locked();
-        let show = cfg.discord_enabled && !cfg.private_mode;
+        // Прослуховування у Spotify Discord показує сам, з акаунта: наша картка була б другою.
+        let wanted = if np.service == Source::Spotify { cfg.discord_spotify } else { cfg.discord_enabled };
+        let show = wanted && !cfg.private_mode;
         (show, show && cfg.discord_lyrics)
     };
     let line = if show_line {
@@ -90,7 +93,7 @@ pub(crate) fn emit_player(app: &AppHandle) {
         (Some(track), false, "playing" | "buffering") if track.is_local() => Some(discord::Presence {
             spotify: false,
             title: track.title.clone(),
-            artist: lyrics::first_artist(&track.artist),
+            artist: track.lead_artist(),
             album: track.album_name(),
             cover: String::new(),
             video_id: String::new(),
@@ -101,7 +104,7 @@ pub(crate) fn emit_player(app: &AppHandle) {
         }),
         (Some(track), false, "playing" | "buffering") => Some(discord::Presence {
             title: track.title.clone(),
-            artist: lyrics::first_artist(&track.artist),
+            artist: track.lead_artist(),
             album: track.album_name(),
             cover: track.cover.clone(),
             video_id: track.video_id.clone(),
@@ -300,8 +303,8 @@ fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Trac
     if !continued {
         record_listen(app, Some(track.clone()));
     }
+    fetch_rating(app, track.video_id.clone());
     if !track.is_spotify() {
-        fetch_rating(app, track.video_id.clone());
         // Звучить лише одне джерело: інше замовкає до того, як почне це.
         player_cmd(app, !track.is_local(), "stop", &Value::Null);
     }
@@ -332,8 +335,7 @@ fn start_track(app: &AppHandle, mut from: Option<(f64, bool)>, song: Option<Trac
         }
     }
 
-    // Тексти в Nota – з інших сервісів, а до Spotify їх додавати не можна (Developer Policy, III.5).
-    let fresh = lyrics::Lyrics::with_status(&track.video_id, if track.is_spotify() { "none" } else { "loading" });
+    let fresh = lyrics::Lyrics::with_status(&track.video_id, "loading");
     *shared.lyrics.locked() = fresh.clone();
     let _ = app.emit("lyrics", &fresh);
     request_lyrics(app, &track, track.duration);
@@ -375,10 +377,8 @@ pub(crate) fn source_cmd(app: &AppHandle, action: &str, value: f64) {
 
 fn record_listen(app: &AppHandle, next: Option<Track>) {
     let shared = app.state::<Shared>();
-    // Рахувати прослуховування з даних Spotify заборонено (Developer Policy, III.13), а скроблінг у Last.fm
-    // Spotify веде сам: від нас вийшов би другий.
-    let next = next.filter(|track| !track.is_spotify());
-    let started = next.clone();
+    // Без Premium трек у Nota не заграє: «Зараз слухає» було б неправдою.
+    let started = next.clone().filter(|track| !track.is_spotify() || !spotify::silent(app));
     let done = {
         let mut session = shared.listening.locked();
         match next {
@@ -453,7 +453,7 @@ pub(crate) fn retry_scrobbles(app: &AppHandle) {
 
 pub(crate) fn lastfm_song(track: &Track) -> lastfm::Song {
     lastfm::Song {
-        artist: lyrics::first_artist(&track.artist),
+        artist: track.lead_artist(),
         title: track.title.clone(),
         album: track.album_name(),
         duration: track.duration.round() as u32,
@@ -462,12 +462,18 @@ pub(crate) fn lastfm_song(track: &Track) -> lastfm::Song {
 
 fn fetch_rating(app: &AppHandle, video_id: String) {
     let shared = app.state::<Shared>();
-    if playback::is_local(&video_id) || !shared.engine.locked().logged_in || shared.rating.locked().0 == video_id {
+    let spotify = service::is_spotify(&shared);
+    if playback::is_local(&video_id) || (!spotify && !shared.engine.locked().logged_in) || shared.rating.locked().0 == video_id {
         return;
     }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        let Some(status) = rating_of(&handle, &video_id).await else { return };
+        let status = if spotify {
+            spotify::spotify_saved(handle.clone(), "track".into(), video_id.clone()).await.ok().map(|on| if on { "LIKE" } else { "INDIFFERENT" }.to_string())
+        } else {
+            rating_of(&handle, &video_id).await
+        };
+        let Some(status) = status else { return };
         let shared = handle.state::<Shared>();
         // Запізніла відповідь про трек, який уже змінився, нового не стосується.
         if shared.playback.locked().current().is_none_or(|t| t.video_id != video_id) {
@@ -851,7 +857,7 @@ pub(crate) fn do_control(app: &AppHandle, action: &str, value: Option<f64>) {
 }
 
 pub(crate) fn request_lyrics(app: &AppHandle, track: &Track, duration: f64) {
-    if duration < 1.0 || track.is_spotify() {
+    if duration < 1.0 {
         return;
     }
     let shared = app.state::<Shared>();
@@ -877,9 +883,11 @@ pub(crate) fn request_lyrics(app: &AppHandle, track: &Track, duration: f64) {
     let key = key.to_string();
     let query = lyrics::Query {
         title: track.title.clone(),
-        artist: track.artist.clone(),
+        artist: track.lead_artist(),
+        guests: track.artists.iter().skip(1).map(|artist| artist.name.clone()).collect(),
         album: track.album_name(),
         duration,
+        spotify: track.is_spotify(),
     };
     let http = shared.http.clone();
     let handle = app.clone();
@@ -931,6 +939,10 @@ async fn fetch_lyrics(app: &AppHandle, http: &reqwest::Client, key: &str, query:
         };
     }
     let ytm = Box::pin(async {
+        // У режимі Spotify сторінку YouTube Music не чіпаємо.
+        if query.spotify {
+            return None;
+        }
         let call = engine_call(app, "lyrics", vec![Value::from(key)]);
         match tokio::time::timeout(Duration::from_secs(15), call).await {
             Ok(Ok(value)) => lyrics::parse_ytm(value),

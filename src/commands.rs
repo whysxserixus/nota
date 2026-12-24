@@ -53,7 +53,7 @@ pub(crate) fn privacy_get(shared: State<'_, Shared>) -> Value {
 }
 
 fn privacy_state(cfg: &config::Config) -> Value {
-    serde_json::json!({ "discord": cfg.discord_enabled, "lyrics": cfg.discord_lyrics, "private": cfg.private_mode })
+    serde_json::json!({ "discord": cfg.discord_enabled, "lyrics": cfg.discord_lyrics, "spotify": cfg.discord_spotify, "private": cfg.private_mode })
 }
 
 #[tauri::command]
@@ -63,6 +63,7 @@ pub(crate) fn privacy_set(app: AppHandle, shared: State<'_, Shared>, key: String
         match key.as_str() {
             "discord" => cfg.discord_enabled = on,
             "lyrics" => cfg.discord_lyrics = on,
+            "spotify" => cfg.discord_spotify = on,
             "private" => cfg.private_mode = on,
             _ => return Err(trf("невідоме налаштування: {key}", &[("key", &key)])),
         }
@@ -225,7 +226,7 @@ pub(crate) fn party_active() -> bool {
 pub(crate) async fn image_bytes(url: String) -> Result<tauri::ipc::Response, String> {
     let parsed = reqwest::Url::parse(&url).map_err(|_| tr("погане посилання").to_string())?;
     let host = parsed.host_str().unwrap_or_default().to_string();
-    let allowed = ["googleusercontent.com", "ytimg.com", "ggpht.com"].iter().any(|d| host == *d || host.ends_with(&format!(".{d}")));
+    let allowed = ["googleusercontent.com", "ytimg.com", "ggpht.com", "scdn.co", "spotifycdn.com"].iter().any(|d| host == *d || host.ends_with(&format!(".{d}")));
     if parsed.scheme() != "https" || !allowed {
         return Err(tr("не та адреса").into());
     }
@@ -326,9 +327,15 @@ pub(crate) fn queue_move(app: AppHandle, shared: State<'_, Shared>, from: usize,
 }
 
 /// Читання статистики – у фоновому потоці: перший раз розбирає history.jsonl, далі – кеш у пам'яті.
+/// Кожен сервіс бачить свою: трек одного в іншому не заграє.
 async fn read_history<R: Send + 'static>(app: &AppHandle, read: impl FnOnce(&[stats::Play]) -> R + Send + 'static) -> Result<R, String> {
     let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || handle.state::<Shared>().history.read(read)).await.map_err(|e| e.to_string())
+    let job = move || {
+        let shared = handle.state::<Shared>();
+        let spotify = service::is_spotify(&shared);
+        shared.history.read(|plays| read(&stats::of_service(plays, spotify)))
+    };
+    tauri::async_runtime::spawn_blocking(job).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -524,8 +531,8 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
                 .map_err(|err| err.to_string())?;
             let _ = app.emit("history", ());
             let cursor = plays.iter().map(|p| p.at).max().unwrap_or(since);
-            // Локальні файли ПК телефон не зіграє: їхню статистику йому не віддаємо.
-            let fresh: Vec<&stats::Play> = plays.iter().filter(|p| p.at > since && !p.track.is_local()).collect();
+            // Локальних файлів ПК і Spotify телефон не зіграє: їхню статистику йому не віддаємо.
+            let fresh: Vec<&stats::Play> = plays.iter().filter(|p| p.at > since && p.track.source == Source::Youtube).collect();
             Ok(serde_json::json!({ "plays": fresh, "cursor": cursor }))
         }
         "play_from" => {
@@ -545,6 +552,11 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
         }
         "service_get" => Ok(service::service_get(app.state())),
         "service_set" => service::service_set(app.clone(), arg(&args, "service")?).await.map(|_| Value::Null),
+        "spotify_playlists" => serde_json::to_value(spotify::spotify_playlists(app.clone()).await?).map_err(|err| err.to_string()),
+        "spotify_playlist_add" => spotify::spotify_playlist_add(app.clone(), arg(&args, "playlist")?, arg(&args, "title")?, arg(&args, "ids")?).await,
+        "spotify_saved" => spotify::spotify_saved(app.clone(), arg(&args, "kind")?, arg(&args, "id")?).await.map(Value::from),
+        "spotify_save" => spotify::save(app, &arg::<String>(&args, "kind")?, &arg::<String>(&args, "id")?, arg(&args, "on")?).await.map(|()| Value::Null),
+        "spotify_song" => spotify::spotify_song(app.clone(), arg(&args, "id")?).await,
         "spotify_home" => spotify::spotify_home(app.clone(), arg(&args, "shelf")?).await,
         "spotify_search" => spotify::spotify_search(app.clone(), arg(&args, "query")?, arg(&args, "kind")?, arg(&args, "offset")?).await,
         "spotify_library" => spotify::spotify_library(app.clone(), arg(&args, "kind")?, arg(&args, "from")?).await,
@@ -562,10 +574,13 @@ pub(crate) async fn remote_invoke(app: &AppHandle, command: &str, args: Value) -
 
 #[tauri::command]
 pub(crate) async fn rate(app: AppHandle, video_id: String, status: String) -> Result<(), String> {
-    if video_id.is_empty() || !playback::valid_video_id(&video_id) || playback::is_local(&video_id) {
+    let spotify = service::is_spotify(&app.state::<Shared>());
+    let known = if spotify { playback::valid_spotify_id(&video_id) } else { !video_id.is_empty() && playback::valid_video_id(&video_id) && !playback::is_local(&video_id) };
+    if !known {
         return Err(tr("невідомий трек").into());
     }
-    if !matches!(status.as_str(), "LIKE" | "DISLIKE" | "INDIFFERENT") {
+    // Дизлайків у Spotify нема.
+    if !matches!(status.as_str(), "LIKE" | "INDIFFERENT") && (spotify || status != "DISLIKE") {
         return Err(tr("невідома оцінка").into());
     }
     let previous = {
@@ -576,7 +591,11 @@ pub(crate) async fn rate(app: AppHandle, video_id: String, status: String) -> Re
     };
     emit_player(&app);
     let id = video_id.clone();
-    let result = engine_call(&app, "rate", vec![Value::from(video_id), Value::from(status)]).await;
+    let result = if spotify {
+        spotify::save(&app, "track", &video_id, status == "LIKE").await
+    } else {
+        engine_call(&app, "rate", vec![Value::from(video_id), Value::from(status)]).await.map(|_| ())
+    };
     if let Err(err) = result {
         app.state::<Shared>().disliked.locked().remove(&id);
         *app.state::<Shared>().rating.locked() = previous;

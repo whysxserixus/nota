@@ -113,6 +113,9 @@ pub(super) async fn request(app: &AppHandle, method: reqwest::Method, path: &str
         let mut call = http.request(method.clone(), format!("{}{path}", host(API, "/v1"))).query(query).bearer_auth(&token);
         if let Some(body) = &body {
             call = call.json(body);
+        } else if method != reqwest::Method::GET {
+            // На зміну без тіла й довжини сервери Google, за якими стоїть Spotify, відповідають 411.
+            call = call.header(reqwest::header::CONTENT_LENGTH, 0);
         }
         let response = call.send().await.map_err(|_| Fault::Offline)?;
         let status = response.status();

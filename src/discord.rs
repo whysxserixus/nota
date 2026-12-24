@@ -95,6 +95,26 @@ impl Handle {
                         pending = Some(msg);
                     }
                     let Some(msg) = pending.clone() else { continue };
+                    // Сценарії перевіряють картку в журналі: справжній Discord на цьому ПК чіпати не можна.
+                    #[cfg(debug_assertions)]
+                    if std::env::var_os("NOTA_DISCORD").is_some() {
+                        match &msg {
+                            Msg::Clear => log::info!("Discord: картки нема"),
+                            Msg::Show(p) => log::info!("Discord: {} – {} | {}", p.title, p.artist, p.line),
+                        }
+                        pending = None;
+                        continue;
+                    }
+                    // Прибрати картку треба одразу, навіть коли ліміт оновлень вичерпано: Discord стирає її, щойно
+                    // закрито з'єднання. Без з'єднання нічого й не показано.
+                    if matches!(msg, Msg::Clear) && (client.is_none() || next_send(&sent, true).is_some_and(|at| Instant::now() < at)) {
+                        if let Some(mut open) = client.take() {
+                            let _ = open.close();
+                            last_attempt = None;
+                        }
+                        (pending, last_shown) = (None, None);
+                        continue;
+                    }
                     // Міг надійти новіший pending, поки чекали – класифікуємо саме той стан, що шлемо.
                     let burst = match (&msg, &last_shown) {
                         (Msg::Show(p), Some(prev)) => !line_only(prev, p),

@@ -40,6 +40,7 @@ const ICONS = {
   party: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0"/><circle cx="17" cy="9" r="2.4"/><path d="M15.2 14.6a4.5 4.5 0 0 1 5.8 4.9"/>',
   listen: '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="5" height="7" rx="2"/><rect x="16" y="14" width="5" height="7" rx="2"/>',
   image: '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="9" cy="9" r="1.8"/><path d="M20.5 15.5l-4.5-4.5-9 9.5"/>',
+  bars: '<path d="M6 20v-7M12 20V5M18 20v-10"/>',
   chart: '<path d="M5 20V11M10 20V5M15 20v-7M20 20V9"/>',
   settings: '<path d="M9.6 5.4L9.8 2.5A9.8 9.8 0 0 1 14.2 2.5L14.4 5.4A7 7 0 0 1 16.5 6.6L19.2 5.3A9.8 9.8 0 0 1 21.4 9.1L18.9 10.8A7 7 0 0 1 18.9 13.2L21.4 14.9A9.8 9.8 0 0 1 19.2 18.7L16.5 17.4A7 7 0 0 1 14.4 18.6L14.2 21.5A9.8 9.8 0 0 1 9.8 21.5L9.6 18.6A7 7 0 0 1 7.5 17.4L4.8 18.7A9.8 9.8 0 0 1 2.6 14.9L5.1 13.2A7 7 0 0 1 5.1 10.8L2.6 9.1A9.8 9.8 0 0 1 4.8 5.3L7.5 6.6A7 7 0 0 1 9.6 5.4z"/><circle cx="12" cy="12" r="2.8"/>',
   thumbUp: '<path d="M7 10v10H4V10zM7 10l4-7a2 2 0 0 1 2.6 2.4L12.5 9H19a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.8 20H7z"/>',
@@ -246,6 +247,7 @@ function paintRate(box, status) {
 }
 
 async function rateTrack(videoId, current, wanted) {
+  if (needsSpotifyEdit()) return current;
   const status = current === wanted ? "INDIFFERENT" : wanted;
   try {
     await invoke("rate", { videoId, status });
@@ -280,9 +282,10 @@ function rateBox(track) {
       ),
     ),
   );
-  yt("rating", track.videoId)
-    .then((data) => {
-      status = data.status;
+  const rating = onSpotify() ? invoke("spotify_saved", { kind: "track", id: track.videoId }).then((on) => (on ? "LIKE" : "")) : yt("rating", track.videoId).then((data) => data.status);
+  rating
+    .then((now) => {
+      status = now;
       paintRate(box, status);
     })
     .catch(() => {});
@@ -320,7 +323,9 @@ async function saveToPlaylist(track, playlistId, title) {
   if (list.classList.contains("busy")) return;
   list.classList.add("busy");
   try {
-    const result = await yt("playlistAdd", playlistId, track.videoId, playlistId ? "" : title);
+    const result = onSpotify()
+      ? { created: !playlistId, added: true, ...(await saveToSpotify(playlistId, title, [track.videoId])) }
+      : await yt("playlistAdd", playlistId, track.videoId, playlistId ? "" : title);
     toast(t(result.created ? "Створено плейлист «{title}»" : result.added ? "Додано в «{title}»" : "Уже є в «{title}»", { title }));
     closePlaylists();
   } catch (error) {
@@ -378,20 +383,22 @@ function newPlaylistForm(track, row) {
 }
 
 async function openPlaylists(track) {
-  if (!track || !track.videoId) return;
+  if (!track || !track.videoId || needsSpotifyEdit()) return;
   const token = showPlaylistDialog(t("Додати в плейлист"), [track.title, track.artist].filter(Boolean).join(" – "));
   const list = $("playlist-list");
-  if (!loggedIn) {
+  if (!onSpotify() && !loggedIn) {
     list.replaceChildren(loginPrompt(t("Плейлисти зберігаються в акаунті YouTube Music – щоб додавати в них треки, увійди.")));
     return;
   }
   list.replaceChildren(loadingBox());
   try {
-    const items = await yt("playlists", track.videoId);
+    const items = onSpotify()
+      ? (await invoke("spotify_playlists")).map((p) => ({ title: p.title, playlistId: p.id, cover: "", subtitle: spCount({ count: p.count ?? null }) }))
+      : await yt("playlists", track.videoId);
     if (token !== playlistToken) return;
     list.replaceChildren(
       playlistOption({ iconName: "plus", title: t("Новий плейлист"), sub: t("Приватний, з цим треком"), onclick: (event) => newPlaylistForm(track, event.currentTarget) }),
-      playlistOption({ iconName: "radio", title: t("Радіо як плейлист"), sub: t("40 схожих треків у новий приватний плейлист"), onclick: () => saveRadioPlaylist(track) }),
+      onSpotify() ? "" : playlistOption({ iconName: "radio", title: t("Радіо як плейлист"), sub: t("40 схожих треків у новий приватний плейлист"), onclick: () => saveRadioPlaylist(track) }),
       ...items.map((p) =>
         playlistOption({ cover: p.cover, title: p.title, sub: p.contains ? t("Уже є тут") : p.subtitle, done: p.contains, onclick: () => saveToPlaylist(track, p.playlistId, p.title) }),
       ),
@@ -434,8 +441,8 @@ function libraryButton(kind, library) {
 
 async function playCollection(item, shuffle = false) {
   try {
-    const data = await yt("page", item.browseId, { all: item.type === "playlist" });
-    let tracks = data.sections.flatMap((s) => s.items).filter((t) => t.type === "track" && !t.unavailable);
+    const items = onSpotify() ? await spTracks(item) : (await yt("page", item.browseId, { all: item.type === "playlist" })).sections.flatMap((s) => s.items);
+    let tracks = items.filter((t) => t.type === "track" && !t.unavailable);
     if (!tracks.length) return toast(t("Тут немає треків, які можна ввімкнути"));
     if (shuffle) tracks = shuffled(tracks);
     await invoke("play_tracks", { tracks, start: 0, radio: false });

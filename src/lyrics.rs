@@ -1,4 +1,5 @@
 use crate::i18n::{tr, trf};
+use crate::import::{neutral_aside, title_versions};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -41,6 +42,7 @@ impl Lyrics {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Record {
+    track_name: String,
     duration: f64,
     instrumental: bool,
     plain_lyrics: Option<String>,
@@ -56,15 +58,63 @@ impl Record {
     }
 }
 
+#[derive(Default)]
 pub struct Query {
     pub title: String,
+    /// Головний виконавець; решта – у `guests`.
     pub artist: String,
+    pub guests: Vec<String>,
     pub album: String,
     pub duration: f64,
+    /// Назва зі Spotify: уточнення версії стоять у ній за правилами («Назва - Live», «Назва - Remastered 2011»),
+    /// тож текст іншої версії видно й без звірки з YouTube Music – такий відкидаємо.
+    pub spotify: bool,
+}
+
+impl Query {
+    /// Назва без приміток, які не змінюють запису.
+    fn plain_title(&self) -> String {
+        let title = clean_title(&self.title);
+        if self.spotify { spotify_title(&title, &self.guests) } else { title }
+    }
+
+    fn same_version(&self, record: &Record) -> bool {
+        !self.spotify || record.track_name.is_empty() || title_versions(&self.title) == title_versions(&record.track_name)
+    }
+}
+
+/// «Назва - Remastered 2011», «Назва - From "Фільм"», «Назва (with Гість)» → «Назва». Концерт, ремікс чи
+/// акустика лишаються: це інший запис.
+fn spotify_title(title: &str, guests: &[String]) -> String {
+    let mut out = title;
+    while let Some((head, tail)) = out.rsplit_once(" - ") {
+        if head.trim().is_empty() || !neutral_aside(tail) {
+            break;
+        }
+        out = head.trim_end();
+    }
+    if let Some((head, tail)) = out.split_once(" (with ") {
+        if let Some((names, rest)) = tail.split_once(')') {
+            let names = names.to_lowercase();
+            if guests.iter().any(|guest| names.contains(&guest.to_lowercase())) {
+                return format!("{head}{rest}").trim().to_string();
+            }
+        }
+    }
+    out.to_string()
 }
 
 pub fn base_url() -> String {
     std::env::var("NOTA_LRCLIB").unwrap_or_else(|_| "https://lrclib.net".to_string())
+}
+
+/// У debug-збірці сценарії підміняють і BetterLyrics.
+fn better_url() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(fake) = std::env::var("NOTA_BETTER") {
+        return fake;
+    }
+    "https://lyrics-api.boidu.dev".into()
 }
 
 pub fn client() -> reqwest::Client {
@@ -179,24 +229,29 @@ pub fn parse_ttml(ttml: &str) -> Vec<Line> {
 }
 
 pub async fn better(http: &reqwest::Client, key: &str, q: &Query) -> Option<Lyrics> {
-    let title = clean_title(&q.title);
-    let mut params = vec![("s", title), ("a", first_artist(&q.artist))];
+    // BetterLyrics не каже, яку саме версію знайшов: для концерту чи ремікса зі Spotify це міг бути текст студійної.
+    if q.spotify && !title_versions(&q.title).is_empty() {
+        return None;
+    }
+    let mut params = vec![("s", q.plain_title()), ("a", q.artist.clone())];
     if q.duration > 0.0 {
         params.push(("d", format!("{}", q.duration.round() as i64)));
     }
-    let res = http.get("https://lyrics-api.boidu.dev/getLyrics").query(&params).send().await.ok()?;
+    let res = http.get(format!("{}/getLyrics", better_url())).query(&params).send().await.ok()?;
     if !res.status().is_success() {
         return None;
     }
     let body: serde_json::Value = res.json().await.ok()?;
     let lines = parse_ttml(body.get("ttml")?.as_str()?);
-    lines.iter().any(|l| !l.words.is_empty()).then(|| Lyrics {
+    let found = lines.iter().any(|l| !l.words.is_empty()).then(|| Lyrics {
         key: key.to_string(),
         status: "synced".into(),
         lines,
         plain: String::new(),
         source: BETTER.into(),
-    })
+    })?;
+    // Рядкового тексту з YouTube Music, якому `prefer` віддав би перевагу, у Spotify нема.
+    (!q.spotify || fits(&found, q.duration)).then_some(found)
 }
 
 pub async fn translate(http: &reqwest::Client, lines: &[String]) -> Result<serde_json::Value, String> {
@@ -470,7 +525,8 @@ pub fn prefer(words: Option<Lyrics>, lines: Lyrics, duration: f64) -> Lyrics {
     }
 }
 
-fn pick(records: &[Record], duration: f64) -> Option<&Record> {
+fn pick<'a>(records: &'a [Record], q: &Query) -> Option<&'a Record> {
+    let duration = q.duration;
     // Допуск тривалості ±2 с: у ширші межі (раніше ±6) легко потрапляв інший майстеринг і давав зсув.
     let close = |r: &&Record| duration <= 0.0 || (r.duration - duration).abs() <= 2.0;
     let by_diff = |a: &&Record, b: &&Record| {
@@ -480,13 +536,13 @@ fn pick(records: &[Record], duration: f64) -> Option<&Record> {
     };
     records
         .iter()
-        .filter(|r| r.synced().is_some())
+        .filter(|r| r.synced().is_some() && q.same_version(r))
         .filter(close)
         .min_by(by_diff)
         .or_else(|| {
             records
                 .iter()
-                .filter(|r| r.plain().is_some() || r.instrumental)
+                .filter(|r| (r.plain().is_some() || r.instrumental) && q.same_version(r))
                 .filter(close)
                 .min_by(by_diff)
         })
@@ -528,8 +584,8 @@ async fn search(
 }
 
 pub async fn fetch(http: &reqwest::Client, key: &str, q: &Query) -> Lyrics {
-    let artist = first_artist(&q.artist);
-    let cleaned = clean_title(&q.title);
+    let artist = q.artist.as_str();
+    let cleaned = q.plain_title();
     let mut titles = vec![q.title.trim().to_string()];
     if !cleaned.is_empty() && cleaned != titles[0] {
         titles.push(cleaned);
@@ -538,7 +594,7 @@ pub async fn fetch(http: &reqwest::Client, key: &str, q: &Query) -> Lyrics {
     let mut fallback = None;
     if q.duration > 0.0 {
         for title in &titles {
-            if let Some(found) = get_exact(http, q, title, &artist).await.and_then(|rec| from_record(key, &rec)) {
+            if let Some(found) = get_exact(http, q, title, artist).await.filter(|rec| q.same_version(rec)).and_then(|rec| from_record(key, &rec)) {
                 if found.status == "synced" {
                     return found;
                 }
@@ -549,9 +605,9 @@ pub async fn fetch(http: &reqwest::Client, key: &str, q: &Query) -> Lyrics {
 
     let mut failed = false;
     for title in &titles {
-        match search(http, title, &artist).await {
+        match search(http, title, artist).await {
             Ok(records) => {
-                if let Some(found) = pick(&records, q.duration).and_then(|r| from_record(key, r)) {
+                if let Some(found) = pick(&records, q).and_then(|r| from_record(key, r)) {
                     return found;
                 }
             }
@@ -597,6 +653,44 @@ mod tests {
         assert_eq!(clean_title("Пісня (Official Audio)"), "Пісня");
     }
 
+    fn spotify(title: &str, guests: &[&str]) -> Query {
+        Query { title: title.into(), guests: guests.iter().map(|g| g.to_string()).collect(), duration: 200.0, spotify: true, ..Default::default() }
+    }
+
+    #[test]
+    fn spotify_titles_lose_only_what_keeps_the_recording() {
+        for (title, plain) in [
+            ("Come Together - Remastered 2009", "Come Together"),
+            ("Heroes - 2017 Remaster", "Heroes"),
+            ("Bad Guy (feat. Justin Bieber) - Radio Edit", "Bad Guy"),
+            ("City of Stars - From \"La La Land\" Soundtrack", "City of Stars"),
+            ("Eastside (with Halsey & Khalid)", "Eastside"),
+            ("Stay (With Me)", "Stay (With Me)"),
+            ("Live Forever - Remastered", "Live Forever"),
+            ("Hurt - Live at Wembley", "Hurt - Live at Wembley"),
+            ("Blinding Lights - Major Lazer Remix", "Blinding Lights - Major Lazer Remix"),
+            ("Обійми - Акустика", "Обійми - Акустика"),
+            ("Ob-La-Di, Ob-La-Da - Remastered 2009", "Ob-La-Di, Ob-La-Da"),
+        ] {
+            assert_eq!(spotify(title, &["Halsey", "Khalid"]).plain_title(), plain, "{title}");
+        }
+        // У YouTube Music після тире стоїть сама назва.
+        assert_eq!(Query { title: "Rammstein - Radio".into(), ..Default::default() }.plain_title(), "Rammstein - Radio");
+    }
+
+    #[test]
+    fn spotify_rejects_lyrics_of_another_version() {
+        let rec = |name: &str| Record { track_name: name.into(), duration: 200.0, synced_lyrics: Some("[00:01.00] a".into()), ..Default::default() };
+        let records = [rec("Hurt (Live)"), rec("Hurt")];
+        let picked = |title: &str| pick(&records, &spotify(title, &[])).map(|r| r.track_name.as_str());
+        assert_eq!(picked("Hurt"), Some("Hurt"));
+        assert_eq!(picked("Hurt - 2011 Remaster"), Some("Hurt"));
+        assert_eq!(picked("Hurt - Live at Wembley"), Some("Hurt (Live)"));
+        assert_eq!(picked("Hurt - Acoustic"), None);
+        // Поза Spotify усе як було: вирішує тривалість.
+        assert!(pick(&records, &Query { title: "Hurt - Acoustic".into(), duration: 200.0, ..Default::default() }).is_some());
+    }
+
     #[test]
     fn takes_first_artist() {
         assert_eq!(first_artist("A, B & C"), "A");
@@ -605,17 +699,19 @@ mod tests {
 
     #[test]
     fn picks_closest_synced() {
+        let query = |duration: f64| Query { duration, ..Default::default() };
         let rec = |d: f64, synced: bool| Record {
+            track_name: String::new(),
             duration: d,
             instrumental: false,
             plain_lyrics: Some("text".into()),
             synced_lyrics: synced.then(|| "[00:01.00] a".to_string()),
         };
         let records = vec![rec(200.0, false), rec(203.0, true), rec(250.0, true)];
-        assert_eq!(pick(&records, 201.0).unwrap().duration, 203.0);
-        assert!(pick(&records, 100.0).is_none());
+        assert_eq!(pick(&records, &query(201.0)).unwrap().duration, 203.0);
+        assert!(pick(&records, &query(100.0)).is_none());
         let records = vec![rec(200.0, false), rec(250.0, true)];
-        assert_eq!(pick(&records, 201.0).unwrap().duration, 200.0);
+        assert_eq!(pick(&records, &query(201.0)).unwrap().duration, 200.0);
     }
 
     #[test]

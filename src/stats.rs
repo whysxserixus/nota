@@ -190,6 +190,16 @@ pub fn mix_seeds(plays: &[Play], now: i64) -> MixSeeds {
     MixSeeds { favorites, forgotten, known: by_id.keys().map(|id| id.to_string()).collect() }
 }
 
+/// Прослуховування одного сервісу; копія потрібна, лише коли в історії є обидва.
+pub fn of_service(plays: &[Play], spotify: bool) -> std::borrow::Cow<'_, [Play]> {
+    let own = |play: &&Play| play.track.is_spotify() == spotify;
+    if plays.iter().all(|play| own(&play)) {
+        plays.into()
+    } else {
+        plays.iter().filter(own).cloned().collect::<Vec<_>>().into()
+    }
+}
+
 pub fn recent(plays: &[Play], limit: usize) -> Vec<Track> {
     let mut seen = HashSet::new();
     plays
@@ -469,6 +479,17 @@ mod tests {
         let summary = summarize(&plays, 0, 2 * 3600);
         assert_eq!(summary.by_hour[1], 10);
         assert_eq!(summary.by_hour[23], 0);
+    }
+
+    #[test]
+    fn each_service_has_its_own_history() {
+        let mut spotify = play("s", &[("S", "")], 20, 40);
+        spotify.track.source = crate::playback::Source::Spotify;
+        let both = [play("a", &[("A", "")], 10, 40), spotify];
+        let ids = |spotify| of_service(&both, spotify).iter().map(|p| p.track.video_id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(true), ["s"]);
+        assert_eq!(ids(false), ["a"]);
+        assert!(matches!(of_service(&both[..1], false), std::borrow::Cow::Borrowed(_)));
     }
 
     #[test]

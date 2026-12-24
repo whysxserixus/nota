@@ -179,7 +179,7 @@ async function loadSettings() {
     renderLastfm(await invoke("lastfm_get"));
   } catch (_) {
     $("compressor").closest(".switch-row").hidden = true;
-    $("discord-enabled").closest(".switch-row").hidden = true;
+    for (const id of ["discord-enabled", "discord-spotify"]) $(id).closest(".switch-row").hidden = true;
     $("discord-lyrics").closest(".switch-row").hidden = true;
     for (const id of ["eq-choice", "effect-choice"]) $(id).closest(".setting-choice").hidden = true;
     $("eq-panel").hidden = true;
@@ -229,7 +229,8 @@ function renderPrivacy(state) {
   privacyState = state;
   $("discord-enabled").checked = state.discord;
   $("discord-lyrics").checked = state.lyrics;
-  $("discord-lyrics").closest(".switch-row").hidden = !state.discord || $("discord-enabled").closest(".switch-row").hidden;
+  $("discord-spotify").checked = state.spotify;
+  $("discord-lyrics").closest(".switch-row").hidden = !(onSpotify() ? state.spotify : state.discord) || $("discord-enabled").closest(".switch-row").hidden;
   $("private-open").setAttribute("aria-pressed", String(state.private));
   $("private-open").title = state.private ? t("Приватний режим увімкнено – Discord і Last.fm не бачать, що грає") : t("Приватний режим");
 }
@@ -241,6 +242,7 @@ async function setPrivacy(key, on) {
   }
 }
 $("discord-enabled").addEventListener("change", (event) => setPrivacy("discord", event.target.checked));
+$("discord-spotify").addEventListener("change", (event) => setPrivacy("spotify", event.target.checked));
 $("discord-lyrics").addEventListener("change", (event) => setPrivacy("lyrics", event.target.checked));
 $("private-open").addEventListener("click", async () => {
   const on = $("private-open").getAttribute("aria-pressed") !== "true";

@@ -70,11 +70,6 @@ function applyPlayer(next) {
   if (el.like.getAttribute("aria-pressed") !== liked) el.like.setAttribute("aria-pressed", liked);
   const spotify = next.service === "spotify";
   if (el.spotify.hidden !== !(spotify && next.hasTrack)) el.spotify.hidden = !(spotify && next.hasTrack);
-  // Текстів зі Spotify нема, тож і кнопка зайва.
-  if (el.lyricsButton.hidden !== spotify) {
-    el.lyricsButton.hidden = spotify;
-    if (spotify && expanded) setExpanded(false);
-  }
   if (!volumeHeld) showVolume(next.volume);
   const artist = next.hasTrack ? next.artist : t("Увімкни трек у Nota");
   if (el.artist.textContent !== artist) el.artist.textContent = artist;
@@ -91,9 +86,8 @@ function applyPlayer(next) {
       el.cover.src = cover;
       el.cover.hidden = false;
       el.coverEmpty.hidden = true;
-      // Обкладинки Spotify не можна розмивати чи перекривати.
-      if (!spotify) el.backdrop.style.backgroundImage = `url("${cover.replace(/["\\\n]/g, "")}")`;
-      el.backdrop.classList.toggle("on", !spotify);
+      el.backdrop.style.backgroundImage = `url("${cover.replace(/["\\\n]/g, "")}")`;
+      el.backdrop.classList.add("on");
     } else {
       el.cover.hidden = true;
       el.cover.removeAttribute("src");
@@ -138,7 +132,7 @@ function renderLyrics() {
     box.textContent = lyrics.plain;
   } else {
     box.classList.add("message");
-    box.textContent = player.hasTrack ? (player.service === "spotify" ? "" : message(lyrics.status)) : t("Увімкни трек – і тут з'явиться текст");
+    box.textContent = player.hasTrack ? message(lyrics.status) : t("Увімкни трек – і тут з'явиться текст");
   }
 }
 
@@ -174,7 +168,7 @@ function frame() {
   if (percent !== shown.percent) el.progress.setAttribute("aria-valuenow", (shown.percent = percent));
 
   if (lyrics.status !== "synced") {
-    const text = player.hasTrack ? (player.service === "spotify" ? "" : message(lyrics.status)) : "";
+    const text = player.hasTrack ? message(lyrics.status) : "";
     if (el.line.textContent !== text) el.line.textContent = text;
     el.line.classList.add("muted");
     return;

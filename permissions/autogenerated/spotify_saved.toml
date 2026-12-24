@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-spotify-saved"
+description = "Enables the spotify_saved command without any pre-configured scope."
+commands.allow = ["spotify_saved"]
+
+[[permission]]
+identifier = "deny-spotify-saved"
+description = "Denies the spotify_saved command without any pre-configured scope."
+commands.deny = ["spotify_saved"]
