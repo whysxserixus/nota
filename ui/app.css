@@ -191,9 +191,19 @@ svg.solid {
 
 html.remote .titlebar,
 html.remote .win-resize,
-body:has(#now:not([hidden])) .titlebar,
-body:has(#now:not([hidden])) .win-resize {
+body.fullscreen .titlebar,
+body.fullscreen .win-resize {
   display: none;
+}
+/* Над «Зараз грає» рядок заголовка лишається: за нього тягнуть вікно. Вирізи пропускають дотики до кнопок «згорнути» й
+   «на весь екран» (48px, відступи 24px і 20px), а кнопки вікна стоять лівіше від другої. */
+body:has(> #now:not([hidden], .closing)) .titlebar {
+  --cut: calc(100% - 78px);
+  padding-right: 84px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, calc(100% - 18px) 100%, calc(100% - 18px) 14px, var(--cut) 14px, var(--cut) 100%, 78px 100%, 78px 14px, 18px 14px, 18px 100%, 0 100%);
+}
+body:has(> #now:not([hidden], .closing)) .window-controls:not(:hover, :focus-within) {
+  opacity: 0.6;
 }
 
 .eq-panel {
