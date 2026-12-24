@@ -352,6 +352,8 @@
     } catch (_) {}
   };
 
+  // Через еквалайзер та інші ефекти звук чути трохи пізніше, ніж каже плеєр: без поправки слова пісні випереджали б його.
+  const lag = () => (audio.source && audio.ctx.outputLatency) || 0;
   const read = () => {
     const p = player();
     const base = {
@@ -373,7 +375,7 @@
       if (want.ended && isWanted(now.id) && !base.ad) {
         return { ...base, videoId: want.id, status: "ended", position: want.lastDuration, duration: want.lastDuration };
       }
-      base.position = number(p.getCurrentTime());
+      base.position = Math.max(0, number(p.getCurrentTime()) - lag());
       base.duration = trackDuration(p);
       const cued = code === 5 && isWanted(now.id);
       base.status =

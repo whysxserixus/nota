@@ -449,19 +449,19 @@ private fun LyricLineView(model: LineModel, active: Boolean, past: Boolean, time
             model.words.isEmpty() -> Text("♪", style = style, color = if (active) onSurface else base)
             !active -> Text(model.text, style = style, color = base)
             else -> {
-                val now = time.value
                 val dim = onSurface.copy(alpha = 0.36f)
-                val text = buildAnnotatedString {
+                // Текст верстається наново лише тоді, коли змінився відтінок якогось слова, а не щокадру.
+                val text by remember(model, onSurface) { derivedStateOf { val now = time.value; buildAnnotatedString {
                     model.words.forEachIndexed { i, w ->
                         if (i > 0 && model.words[i - 1].space) append(" ")
                         val span = w.to - w.from
-                        val p = if (span > 0) ((now - w.from) / span).coerceIn(0.0, 1.0).toFloat() else 1f
+                        val p = if (span > 0) (((now - w.from) / span).coerceIn(0.0, 1.0) * 10).toInt() / 10f else 1f
                         withStyle(SpanStyle(color = Color(
                             lerp(dim.red, onSurface.red, p), lerp(dim.green, onSurface.green, p),
                             lerp(dim.blue, onSurface.blue, p), lerp(dim.alpha, onSurface.alpha, p),
                         ))) { append(w.word) }
                     }
-                }
+                } } }
                 Text(text, style = style)
             }
         }

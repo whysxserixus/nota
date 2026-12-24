@@ -1,0 +1,2 @@
+HSPLcom/nota/mobile/**->**(**)**
+Lcom/nota/mobile/**;

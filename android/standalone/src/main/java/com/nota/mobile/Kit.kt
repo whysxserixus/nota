@@ -9,6 +9,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 fun <T> springFast() = spring<T>(dampingRatio = 0.55f, stiffness = 700f)
 fun <T> springStd() = spring<T>(dampingRatio = 0.7f, stiffness = 380f)
@@ -374,9 +376,14 @@ fun WavyProgress(ratio: () -> Float, playing: Boolean, onSeek: (Float) -> Unit, 
     val seek by rememberUpdatedState(onSeek)
     val preview by rememberUpdatedState(onPreview)
     val amplitude by animateFloatAsState(if (playing) 1f else 0f, springStd(), label = "amp")
-    val phase = if (playing) {
-        rememberInfiniteTransition(label = "wave").animateFloat(0f, 1f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "p")
-    } else remember { mutableFloatStateOf(0f) }
+    // Хвиля тече весь час, поки грає музика: 30 кадрів на секунду їй досить, а повні 90 займали б процесор даремно.
+    val phase = remember { mutableFloatStateOf(0f) }
+    if (playing) LaunchedEffect(Unit) {
+        while (true) {
+            withInfiniteAnimationFrameMillis { phase.floatValue = it % 1100 / 1100f }
+            delay(28)
+        }
+    }
     var drag by remember { mutableStateOf<Float?>(null) }
     val primary = tone.primary
     val rest = tone.secondaryContainer
