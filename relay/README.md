@@ -11,7 +11,7 @@ Cloudflare Worker + one Durable Object per room (SQLite-backed, so it runs on th
 
 Host → relay:
 
-- `{"t":"state","state":{videoId,title,artist,cover,positionMs,playing,sentAt}}` – `sentAt` is server time (host calibrates with ping/pong); more than 10 s off and the relay substitutes its own time. Sent on every change plus a heartbeat every 30 s.
+- `{"t":"state","state":{videoId,title,artist,cover,positionMs,playing,sentAt}}` – `sentAt` is server time (host calibrates with ping/pong); more than 10 s off and the relay substitutes its own time. Sent on every change plus a heartbeat every 30 s. Nota appends its own data to `cover` as a URL fragment (`#nota&s=…`: source service, Spotify id, length, artists, album, ISRC, next track; see `src/room_track.rs`). The relay passes it through as part of the URL, so `cover` must keep its fragment and the 512-character limit.
 - `{"t":"end"}` – closes the room for everyone.
 
 Anyone → relay: `{"t":"ping","c":<client ms>}` → `{"t":"pong","c":…,"now":…}`.

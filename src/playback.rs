@@ -42,6 +42,9 @@ pub struct Track {
     pub duration: f64,
     pub cover: String,
     pub explicit: bool,
+    /// Код запису; знає лише Spotify.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub isrc: String,
     pub source: Source,
 }
 
@@ -97,6 +100,7 @@ impl Track {
         clip(&mut self.title, 300);
         clip(&mut self.artist, 300);
         clip(&mut self.cover, 1000);
+        clip(&mut self.isrc, 20);
         self.artists.truncate(12);
         for artist in &mut self.artists {
             clip(&mut artist.name, 200);

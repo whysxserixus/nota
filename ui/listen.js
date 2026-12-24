@@ -4,6 +4,8 @@
 let listenState = { mode: "off" };
 let listenBusy = false;
 let listenAuto = false;
+// Кімната, до якої не пустив Spotify без входу чи Premium: пропонуємо її через YouTube Music.
+let listenOffer = null;
 
 function listenAutoSwitch() {
   const input = h("input", { class: "switch", type: "checkbox", role: "switch", checked: listenAuto });
@@ -19,7 +21,12 @@ function listenAutoSwitch() {
   return h(
     "label",
     { class: "switch-row listen-auto" },
-    h("span", {}, h("span", { text: t("Відкривати кімнату самому") }), h("small", { text: t("Щойно заграє музика – у статусі Discord з'являється «Listen along». Після 10 хв тиші кімната закривається") })),
+    h("span", {}, h("span", { text: t("Відкривати кімнату самому") }), h("small", {
+      text:
+        onSpotify() && !(privacyState && privacyState.spotify)
+          ? t("У Spotify – лише коли ввімкнено «Статус Nota в Discord для Spotify»: кнопка «Listen along» живе в цій картці")
+          : t("Щойно заграє музика – у статусі Discord з'являється «Listen along». Після 10 хв тиші кімната закривається"),
+    })),
     input,
   );
 }
@@ -60,10 +67,19 @@ const stopListen = () => invoke("listen_stop").catch((error) => toast(String(err
 async function joinListen(input) {
   try {
     await invoke("listen_join", { link: input.value });
-    hideAnimated($("listen-dialog"));
+    if (!listenOffer) hideAnimated($("listen-dialog"));
   } catch (error) {
     toast(String(error));
   }
+}
+
+// Та сама кімната, але через YouTube Music.
+async function joinThroughYoutube() {
+  const { code } = listenOffer;
+  listenOffer = null;
+  hideAnimated($("listen-dialog"));
+  await chooseService("youtube");
+  if (!onSpotify()) invoke("listen_join", { link: code }).catch((error) => toast(String(error)));
 }
 
 function listenTitle(s) {
@@ -75,8 +91,18 @@ function listenNote(s) {
   if (!s.connected) return t("Немає зв'язку з сервером – перепідключаюсь");
   if (s.mode !== "guest") return "";
   if (!s.hostOnline) return t("Хост зник – чекаю…");
+  const name = SERVICE_NAMES[service];
+  if (s.trouble) return t("{error} – скоро спробую ще раз", { error: s.trouble });
+  if (s.searching) return t("Шукаю в {name}: {title}", { name, title: s.searching });
+  if (s.unmatched) return t("Зараз грає {title}. У {name} певного збігу нема – чекаю наступного", { name, title: s.unmatched });
+  if (s.ended) return t("{title}: у {name} ця версія коротша – чекаю наступного", { name, title: s.ended });
   if (s.unavailable) return t("Трек недоступний: {title} – чекаю наступного", { title: s.unavailable });
   return "";
+}
+
+function closeListenDialog() {
+  listenOffer = null;
+  hideAnimated($("listen-dialog"));
 }
 
 function renderListenDialog() {
@@ -84,8 +110,18 @@ function renderListenDialog() {
   const text = $("listen-text");
   const body = [];
   const actions = [];
+  if (listenOffer && s.mode === "off") {
+    const premium = listenOffer.reason === "premium";
+    text.textContent = premium
+      ? t("Тебе запросили слухати разом. Твій Spotify без Premium, а без нього він не дає звуку іншим програмам. У YouTube Music почуєш те саме: Nota знайде ті самі пісні там.")
+      : t("Тебе запросили слухати разом. Щоб слухати через Spotify, спершу ввійди в нього з дозволом на відтворення (потрібен Premium). Або слухай через YouTube Music: Nota знайде ті самі пісні там.");
+    body.push(h("button", { class: "primary listen-start", type: "button", text: t("Приєднатися через YouTube Music"), onclick: joinThroughYoutube }));
+    $("listen-body").replaceChildren(...body);
+    $("listen-actions").replaceChildren(h("button", { class: "text-btn", type: "button", text: t("Закрити"), onclick: closeListenDialog }));
+    return;
+  }
   if (s.mode === "off") {
-    text.textContent = t("Друзі з Nota чутимуть те саме, що й ти, в ту саму секунду. Хто ще без Nota, за посиланням отримає сторінку завантаження.");
+    text.textContent = t("Друзі з Nota чутимуть те саме, що й ти, в ту саму секунду – кожен зі свого YouTube Music або Spotify. Хто ще без Nota, за посиланням отримає сторінку завантаження.");
     body.push(
       h("button", {
         class: "primary listen-start",
@@ -99,9 +135,14 @@ function renderListenDialog() {
     input.addEventListener("keydown", (event) => event.key === "Enter" && joinListen(input));
     body.push(h("div", { class: "listen-join" }, input, h("button", { class: "secondary", type: "button", text: t("Приєднатися"), onclick: () => joinListen(input) })));
   } else if (s.mode === "host") {
-    text.textContent = t("Надішли посилання друзям. Поки ти ведеш, у статусі Discord є кнопка «Listen along».");
+    const card = privacyState && !privacyState.private && (onSpotify() ? privacyState.spotify : privacyState.discord);
+    text.textContent = [
+      t("Надішли посилання друзям: вони почують те саме, кожен зі свого YouTube Music або Spotify."),
+      card ? t("Поки ти ведеш, у статусі Discord є кнопка «Listen along».") : "",
+      onSpotify() ? t("Треки зі Spotify чують лише друзі з цією версією Nota або новішою.") : "",
+    ].filter(Boolean).join(" ");
     body.push(
-      h("div", { class: "remote-url", text: s.url }),
+      h("button", { class: "remote-url listen-link", type: "button", title: t("Скопіювати посилання"), text: s.url, onclick: copyListenLink }),
       h("div", { class: "listen-count", text: [listenTitle(s), listenNote(s)].filter(Boolean).join(" · ") }),
       h("button", { class: "primary listen-start", type: "button", text: t("Скопіювати посилання"), onclick: copyListenLink }),
     );
@@ -123,7 +164,7 @@ function renderListenDialog() {
       ),
     );
   }
-  actions.push(h("button", { class: "text-btn", type: "button", text: t("Готово"), onclick: () => hideAnimated($("listen-dialog")) }));
+  actions.push(h("button", { class: "text-btn", type: "button", text: t("Готово"), onclick: closeListenDialog }));
   $("listen-body").replaceChildren(...body);
   $("listen-actions").replaceChildren(...actions);
 }
@@ -149,7 +190,7 @@ function renderListen() {
     const leave = t("Від'єднатися");
     banner.replaceChildren(
       icon("listen"),
-      h("span", { class: "listen-banner-text", text: label }),
+      h("span", { class: "listen-banner-text", text: note || label }),
       h("button", { class: "listen-leave", type: "button", title: leave, "aria-label": leave, onclick: stopListen }, icon("close")),
     );
   }
@@ -161,7 +202,7 @@ $("listen-open").addEventListener("click", () => {
   showAnimated($("listen-dialog"));
 });
 $("listen-dialog").addEventListener("click", (event) => {
-  if (event.target === event.currentTarget) hideAnimated($("listen-dialog"));
+  if (event.target === event.currentTarget) closeListenDialog();
 });
 listen("listen", (event) => {
   const before = listenState;
@@ -172,6 +213,12 @@ listen("listen", (event) => {
   }
   renderListen();
 });
+listen("listen-offer", (event) => {
+  listenOffer = event.payload;
+  renderListenDialog();
+  showAnimated($("listen-dialog"));
+});
+listen("service", () => renderListen());
 listen("listen-notice", (event) => toast(event.payload));
 i18n.onChange(renderListen);
 invoke("listen_auto_get")

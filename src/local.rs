@@ -106,6 +106,7 @@ impl Entry {
             album: (!self.album.is_empty()).then(|| named(&self.album)),
             duration: self.duration,
             explicit: false,
+            isrc: String::new(),
             source: playback::Source::Local,
         }
     }

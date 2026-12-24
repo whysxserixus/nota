@@ -290,6 +290,13 @@ html[data-service="spotify"] :is(.track-art, .card-art, .q-art, .pb-cover, .hero
 .sp-more {
   margin-top: 24px;
 }
+.listen-link {
+  width: 100%;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
 /* Логотип стоїть біля назви сторінки, а не посередині між нею й кнопкою. */
 .home-head .spotify-logo:not(:last-child) {
   margin-right: auto;

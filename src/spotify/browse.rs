@@ -114,6 +114,7 @@ fn track(value: &Value, album: Option<&Value>) -> Option<Item> {
             duration: value["duration_ms"].as_f64().unwrap_or(0.0) / 1000.0,
             cover: cover(&album["images"], 600),
             explicit: value["explicit"].as_bool().unwrap_or(false),
+            isrc: text(&value["external_ids"]["isrc"]),
         },
     }))
 }

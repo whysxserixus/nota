@@ -100,7 +100,7 @@ impl Handle {
                     if std::env::var_os("NOTA_DISCORD").is_some() {
                         match &msg {
                             Msg::Clear => log::info!("Discord: картки нема"),
-                            Msg::Show(p) => log::info!("Discord: {} – {} | {}", p.title, p.artist, p.line),
+                            Msg::Show(p) => log::info!("Discord: {} – {} | {} | {}", p.title, p.artist, p.line, p.listen),
                         }
                         pending = None;
                         continue;

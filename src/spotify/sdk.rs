@@ -162,10 +162,11 @@ pub(crate) fn control(app: &AppHandle, action: &str, value: f64) {
                 want.last
             };
             shared.spotify.locked().position = target;
+            *shared.spotify_seen.locked() = Some(Instant::now());
             cmd(app, "seek", (target * 1000.0).round());
             emit_player(app);
         }
-        "toggle" => {
+        "toggle" | "play" => {
             let (started, loading) = {
                 let pb = shared.playback.locked();
                 (pb.started, pb.loading)
@@ -175,6 +176,9 @@ pub(crate) fn control(app: &AppHandle, action: &str, value: f64) {
                 let want = spotify.want.locked();
                 (want.lost, want.id.clone(), if want.ended { 0.0 } else { want.last })
             };
+            if action == "play" && (loading || playing) {
+                return;
+            }
             if loading {
                 hold(app);
             } else if playing {
@@ -191,6 +195,11 @@ pub(crate) fn control(app: &AppHandle, action: &str, value: f64) {
         _ if shared.playback.locked().loading => hold(app),
         _ => cmd(app, "pause", Value::Null),
     }
+}
+
+/// Відтворення забрав інший пристрій Spotify.
+pub(crate) fn lost(app: &AppHandle) -> bool {
+    app.state::<Spotify>().want.locked().lost
 }
 
 /// Пауза, поки трек ще вмикається: відкликаємо його й чекаємо на «грати» з того ж місця.
@@ -269,7 +278,7 @@ fn failed(app: &AppHandle, id: &str, fault: Fault) {
         return;
     }
     log::warn!("трек Spotify не заграв: {fault}");
-    if fault == Fault::Silent {
+    if fault == Fault::Silent || (fault == Fault::Forbidden && listen::is_guest(app)) {
         follow(app, &EngineState { ready: true, status: "error".into(), ..Default::default() });
         return;
     }
@@ -277,7 +286,13 @@ fn failed(app: &AppHandle, id: &str, fault: Fault) {
     if fault == Fault::Premium {
         super::set_premium(app, false);
         close(app);
-        explain_premium(app, id);
+        // Гостеві відкривати трек у Spotify ні до чого: він має почути те саме, що й хост.
+        if !listen::silent_guest(app) {
+            explain_premium(app, id);
+        }
+        return;
+    }
+    if listen::guest_trouble(app, &fault.to_string()) {
         return;
     }
     let _ = app.emit("spotify-error", fault.to_string());
@@ -474,6 +489,7 @@ fn heard(app: &AppHandle, heard: Option<Heard>) {
     }
     if wanted {
         let before = std::mem::replace(&mut *shared.spotify.locked(), state.clone());
+        *shared.spotify_seen.locked() = Some(Instant::now());
         let stopped = state.status == "paused" && before.status != "paused";
         follow(app, &state);
         if stopped {

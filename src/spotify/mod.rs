@@ -170,6 +170,17 @@ impl Spotify {
     }
 }
 
+/// Чому Spotify тут не заграє: `signin` – нема входу з дозволом на відтворення, `premium` – акаунт без Premium.
+pub(crate) fn mute(app: &AppHandle) -> Option<&'static str> {
+    let spotify = app.state::<Spotify>();
+    let status = spotify.status.locked();
+    if !status.full {
+        Some("signin")
+    } else {
+        (status.premium == Some(false)).then_some("premium")
+    }
+}
+
 /// Звуку точно не буде: акаунт без Premium.
 pub(crate) fn silent(app: &AppHandle) -> bool {
     app.state::<Spotify>().status.locked().premium == Some(false)

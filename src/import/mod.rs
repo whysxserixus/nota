@@ -144,9 +144,7 @@ async fn find(engine: &impl Engine, pace: &Pace, waits: &[Duration], live: &(imp
     let mut options: Vec<Choice> = Vec::new();
     for query in matching::queries(song) {
         let found = ask(engine, pace, waits, live, "search", vec![Value::from(query)]).await?;
-        let tracks = found["tracks"].as_array().cloned().unwrap_or_default();
-        for track in tracks.into_iter().take(20).filter(|t| !t["unavailable"].as_bool().unwrap_or(false)) {
-            let Ok(track) = serde_json::from_value::<Track>(track) else { continue };
+        for track in playable(&found).take(20) {
             if track.video_id.is_empty() || !playback::valid_id(&track.video_id) || options.iter().any(|o| o.track.video_id == track.video_id) {
                 continue;
             }
@@ -161,6 +159,27 @@ async fn find(engine: &impl Engine, pace: &Pace, waits: &[Duration], live: &(imp
     options.truncate(OPTIONS);
     let verdict = options.first().map_or(Verdict::Missing, |best| matching::verdict(best.score));
     Ok(Matched { index, verdict: Some(verdict), options })
+}
+
+/// Та сама пісня в каталозі ввімкненого сервісу – для «Слухати разом». `None` – певного збігу нема: краще тиша, ніж
+/// не та пісня. `avoid` – id, який у нас уже не заграв.
+pub(crate) async fn same_song(app: &AppHandle, song: &Song, isrc: &str, avoid: &str) -> Result<Option<Track>, String> {
+    let same = |track: &Track| track.video_id != avoid && matching::certain(song, track);
+    // ISRC шукає лише Spotify. Коди в каталогах бувають помилкові, тож назву все одно звіряємо.
+    if !isrc.is_empty() && service::is_spotify(&app.state::<Shared>()) {
+        let known = engine_call(app, "isrc", vec![Value::from(isrc)]).await?;
+        let track = playable(&known).find(same);
+        if track.is_some() {
+            return Ok(track);
+        }
+    }
+    let found = find(app, &Pace::new(Duration::ZERO), &[Duration::from_secs(1)], &|| true, 0, song).await?;
+    Ok(found.options.into_iter().map(|choice| choice.track).find(same))
+}
+
+fn playable(found: &Value) -> impl Iterator<Item = Track> + '_ {
+    let tracks = found["tracks"].as_array().map(Vec::as_slice).unwrap_or_default();
+    tracks.iter().filter(|t| !t["unavailable"].as_bool().unwrap_or(false)).filter_map(|t| serde_json::from_value(t.clone()).ok())
 }
 
 /// Шукає всі пісні; кожен результат одразу йде в `tell`. Окремі збої лише позначаємо. `Ok(false)` – скасовано.

@@ -6,6 +6,19 @@
   const COLUMN = { en: 0, ru: 1 };
 
   const D = {
+    "Слухати разом: скопіювати посилання": ["Listen along: copy the link", "Слушать вместе: скопировать ссылку"],
+    "У Spotify – лише коли ввімкнено «Статус Nota в Discord для Spotify»: кнопка «Listen along» живе в цій картці": ["In Spotify – only while “Nota's Discord status for Spotify” is on: the “Listen along” button lives in that card", "В Spotify – только когда включён «Статус Nota в Discord для Spotify»: кнопка «Listen along» живёт в этой карточке"],
+    "{error} – скоро спробую ще раз": ["{error} – I'll try again soon", "{error} – скоро попробую ещё раз"],
+    "Шукаю в {name}: {title}": ["Searching {name}: {title}", "Ищу в {name}: {title}"],
+    "Зараз грає {title}. У {name} певного збігу нема – чекаю наступного": ["Now playing: {title}. {name} has no certain match – waiting for the next track", "Сейчас играет {title}. В {name} точного совпадения нет – жду следующий"],
+    "{title}: у {name} ця версія коротша – чекаю наступного": ["{title}: the version in {name} is shorter – waiting for the next track", "{title}: в {name} эта версия короче – жду следующий"],
+    "Тебе запросили слухати разом. Твій Spotify без Premium, а без нього він не дає звуку іншим програмам. У YouTube Music почуєш те саме: Nota знайде ті самі пісні там.": ["You're invited to listen along. Your Spotify has no Premium, and without it Spotify gives no sound to other apps. In YouTube Music you'll hear the same: Nota finds the same songs there.", "Тебя пригласили слушать вместе. Твой Spotify без Premium, а без него он не даёт звука другим программам. В YouTube Music услышишь то же самое: Nota найдёт те же песни там."],
+    "Тебе запросили слухати разом. Щоб слухати через Spotify, спершу ввійди в нього з дозволом на відтворення (потрібен Premium). Або слухай через YouTube Music: Nota знайде ті самі пісні там.": ["You're invited to listen along. To listen through Spotify, first sign in to it and allow playback (Premium needed). Or listen through YouTube Music: Nota finds the same songs there.", "Тебя пригласили слушать вместе. Чтобы слушать через Spotify, сначала войди в него с разрешением на воспроизведение (нужен Premium). Или слушай через YouTube Music: Nota найдёт те же песни там."],
+    "Приєднатися через YouTube Music": ["Join through YouTube Music", "Присоединиться через YouTube Music"],
+    "Друзі з Nota чутимуть те саме, що й ти, в ту саму секунду – кожен зі свого YouTube Music або Spotify. Хто ще без Nota, за посиланням отримає сторінку завантаження.": ["Friends with Nota hear the same as you at the same second – each from their own YouTube Music or Spotify. Those without Nota get a download page from the link.", "Друзья с Nota услышат то же, что и ты, в ту же секунду – каждый из своего YouTube Music или Spotify. Кто ещё без Nota, по ссылке получит страницу загрузки."],
+    "Надішли посилання друзям: вони почують те саме, кожен зі свого YouTube Music або Spotify.": ["Send the link to your friends: they'll hear the same, each from their own YouTube Music or Spotify.", "Отправь ссылку друзьям: они услышат то же самое, каждый из своего YouTube Music или Spotify."],
+    "Поки ти ведеш, у статусі Discord є кнопка «Listen along».": ["While you host, your Discord status has a “Listen along” button.", "Пока ты ведёшь, в статусе Discord есть кнопка «Listen along»."],
+    "Треки зі Spotify чують лише друзі з цією версією Nota або новішою.": ["Tracks from Spotify are heard only by friends with this version of Nota or newer.", "Треки из Spotify слышат только друзья с этой версией Nota или новее."],
     "Імпорт з CSV": ["Import from CSV", "Импорт из CSV"],
     "Підійде будь-який CSV із колонками назви й виконавця. Кожна пісня – це запит до Spotify, а їх кількість обмежена, тож довгий список може зупинитись.": ["Any CSV with title and artist columns works. Every song is a request to Spotify and their number is limited, so a long list may stop.", "Подойдёт любой CSV с колонками названия и исполнителя. Каждая песня – это запрос к Spotify, а их количество ограничено, поэтому длинный список может остановиться."],
     "У Spotify без накладання: два його треки не можуть звучати водночас": ["In Spotify there is no overlap: two of its tracks can't sound at once", "В Spotify без наложения: два его трека не могут звучать одновременно"],
@@ -501,18 +514,10 @@
     "Немає зв'язку з сервером – перепідключаюсь": ["No connection to the server – reconnecting", "Нет связи с сервером – переподключаюсь"],
     "Хост зник – чекаю…": ["The host is gone – waiting…", "Хост пропал – жду…"],
     "Трек недоступний: {title} – чекаю наступного": ["Track unavailable: {title} – waiting for the next one", "Трек недоступен: {title} – жду следующий"],
-    "Друзі з Nota чутимуть те саме, що й ти, в ту саму секунду. Хто ще без Nota, за посиланням отримає сторінку завантаження.": [
-      "Friends with Nota hear the same thing you do, at the same second. Anyone without Nota gets a download page from the link.",
-      "Друзья с Nota услышат то же, что и ты, в ту же секунду. Кто ещё без Nota, по ссылке получит страницу загрузки.",
-    ],
     "Створюю кімнату…": ["Creating a room…", "Создаю комнату…"],
     "Почати й скопіювати посилання": ["Start and copy the link", "Начать и скопировать ссылку"],
     "Посилання або код від друга": ["Link or code from a friend", "Ссылка или код от друга"],
     "Приєднатися": ["Join", "Присоединиться"],
-    "Надішли посилання друзям. Поки ти ведеш, у статусі Discord є кнопка «Listen along».": [
-      "Send the link to your friends. While you host, your Discord status has a “Listen along” button.",
-      "Отправь ссылку друзьям. Пока ты ведёшь, в статусе Discord есть кнопка «Listen along».",
-    ],
     "Скопіювати посилання": ["Copy link", "Скопировать ссылку"],
     "Завершити": ["End", "Завершить"],
     "Від'єднатися": ["Disconnect", "Отключиться"],

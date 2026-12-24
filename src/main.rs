@@ -18,6 +18,7 @@ mod playback;
 mod placement;
 mod player;
 mod remote;
+mod room_track;
 mod service;
 mod session;
 mod sound;
@@ -178,6 +179,8 @@ struct Shared {
     /// Останній стан плеєра Spotify в тій самій формі, що й `engine`.
     spotify: Mutex<EngineState>,
     /// Вхід у Spotify дозволяє змінювати бібліотеку й плейлисти.
+    /// Коли плеєр Spotify востаннє сказав, де він.
+    spotify_seen: Mutex<Option<Instant>>,
     spotify_edit: AtomicBool,
     dislikes: spotify::Dislikes,
 }
@@ -422,6 +425,7 @@ fn main() {
                 offsets_file,
                 spotify: Mutex::new(EngineState::default()),
                 dislikes: spotify::Dislikes::load(data_dir.as_ref().map(|dir| dir.join("spotify_dislikes.json"))),
+                spotify_seen: Mutex::new(None),
                 spotify_edit: AtomicBool::new(app.state::<spotify::Spotify>().can_edit()),
             });
 

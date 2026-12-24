@@ -235,6 +235,10 @@ fn prefetch_next(app: &AppHandle) {
 /// Останній трек черги Spotify: радіо, яке заграє після нього, збираємо зараз – потім буде вже готове.
 fn prefetch_radio(app: &AppHandle) {
     let shared = app.state::<Shared>();
+    // Гість «Слухати разом» чекає наступного від хоста.
+    if listen::is_guest(app) {
+        return;
+    }
     let last = {
         let pb = shared.playback.locked();
         pb.current().filter(|_| pb.upcoming().is_none()).map(|t| t.video_id.clone())

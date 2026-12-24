@@ -44,6 +44,7 @@ async fn answer(app: &AppHandle, method: &str, args: &[Value]) -> Result<Value, 
             let found = browse::search(app, &first, None, 0).await?;
             Ok(json!({ "tracks": found.tracks.items, "artists": found.artists.items, "albums": found.albums.items, "playlists": found.playlists.items }))
         }
+        "isrc" => Ok(json!({ "tracks": search_types(app, &format!("isrc:{first}"), "track", 0).await?.tracks.items })),
         "radio" => Ok(json!({ "videoId": first, "tracks": typed(radio::radio(app, &first).await?) })),
         "rating" => Ok(json!({ "videoId": first, "status": library::rating(app, &first).await? })),
         "playlists" => {

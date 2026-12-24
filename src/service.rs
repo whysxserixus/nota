@@ -48,7 +48,6 @@ fn switch(app: &AppHandle, to: Source) {
     remote::party_stop();
     match to {
         Source::Spotify => {
-            listen::shut(app);
             engine_cmd(app, "pause", &Value::from("now"));
         }
         _ => spotify::sdk::close(app),
@@ -95,6 +94,7 @@ fn switch(app: &AppHandle, to: Source) {
     resend_queue(app);
     emit_player(app);
     refresh_tray(app);
+    listen::switched(app);
     if to == Source::Spotify {
         sync::pull(app);
     }

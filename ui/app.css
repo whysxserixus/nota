@@ -2847,7 +2847,7 @@ body.fullscreen.idle .now-fullscreen {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
+  min-height: 32px;
   max-width: min(440px, calc(100vw - 32px));
   padding: 0 4px 0 10px;
   transform: translateX(-50%);
@@ -2866,6 +2866,10 @@ body.fullscreen.idle .now-fullscreen {
   flex: none;
   width: 16px;
   height: 16px;
+}
+.listen-banner.warn .listen-banner-text {
+  padding: 4px 0;
+  white-space: normal;
 }
 body.fullscreen .listen-banner {
   display: none;

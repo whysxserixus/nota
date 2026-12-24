@@ -19,12 +19,14 @@ const DOUBTFUL: f64 = 0.55;
 const VERSION_PENALTY: f64 = 0.3;
 
 /// Слова, за якими видно іншу версію запису. Синоніми зводимо до одного.
-const VERSIONS: [(&str, &str); 28] = [
+const VERSIONS: [(&str, &str); 41] = [
     ("live", "live"), ("наживо", "live"), ("концерт", "live"), ("remix", "remix"), ("rmx", "remix"), ("ремікс", "remix"), ("ремикс", "remix"),
     ("acoustic", "acoustic"), ("unplugged", "acoustic"), ("акустика", "acoustic"), ("instrumental", "instrumental"), ("інструментал", "instrumental"),
     ("karaoke", "karaoke"), ("караоке", "karaoke"), ("cover", "cover"), ("кавер", "cover"), ("demo", "demo"), ("slowed", "slowed"), ("sped", "sped"),
     ("nightcore", "sped"), ("speed", "sped"), ("extended", "extended"), ("mashup", "mashup"), ("reprise", "reprise"), ("orchestral", "orchestral"),
-    ("piano", "piano"), ("tribute", "cover"), ("8d", "8d"),
+    ("piano", "piano"), ("tribute", "cover"), ("8d", "8d"), ("taylors", "rerecorded"), ("rerecorded", "rerecorded"), ("recorded", "rerecorded"), ("session", "session"),
+    ("sessions", "session"), ("stripped", "acoustic"), ("bootleg", "remix"), ("dub", "remix"), ("vip", "remix"), ("club", "remix"), ("rework", "remix"),
+    ("reimagined", "rerecorded"), ("parody", "cover"),
 ];
 /// Уточнення, які не змінюють запису: ними сервіси підписують те саме по-різному.
 const NOISE: [&str; 27] = [
@@ -178,10 +180,19 @@ pub(super) fn score(song: &Song, track: &Track) -> f64 {
     };
     // Однакова назва в іншого виконавця чи навпаки – це ще не збіг.
     score = score.min(0.35 + 0.65 * title).min(0.45 + 0.55 * artist);
-    if our_versions != their_versions {
+    // «Частина 1» і «Частина 2» різняться однією цифрою, а це інший запис.
+    let numbers = |core: &str| core.split(' ').filter(|w| w.chars().any(|c| c.is_ascii_digit())).map(str::to_string).collect::<Vec<_>>();
+    if our_versions != their_versions || numbers(&ours) != numbers(&theirs) {
         score -= VERSION_PENALTY;
     }
     score.clamp(0.0, 1.0)
+}
+
+/// Та сама пісня без людини, яка могла б перевірити: лише певний збіг, а коли тривалість невідома – точна назва й артист.
+pub(super) fn certain(song: &Song, track: &Track) -> bool {
+    let timed = song.duration > 0.0 && track.duration > 0.0;
+    let same = || title_parts(&song.title) == title_parts(&track.title) && artist_score(song, track) > 0.99;
+    verdict(score(song, track)) == Verdict::Confident && (timed || same())
 }
 
 pub(super) fn verdict(score: f64) -> Verdict {
@@ -210,6 +221,25 @@ pub(super) fn queries(song: &Song) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::playback::Ref;
+
+    #[test]
+    fn listening_together_takes_only_certain_matches() {
+        let ok = |a: (&str, &str, f64), b: (&str, &str, f64)| certain(&song(a.0, a.1, a.2), &track(b.0, b.1, b.2));
+        assert!(ok(("Radiohead", "Karma Police - Remastered 2017", 264.0), ("Radiohead", "Karma Police", 262.0)));
+        assert!(ok(("Eminem, Rihanna", "Love The Way You Lie (feat. Rihanna)", 263.0), ("Eminem", "Love the Way You Lie", 264.0)));
+        for (song, track) in [
+            (("Taylor Swift", "Love Story", 235.0), ("Taylor Swift", "Love Story (Taylor's Version)", 235.0)),
+            (("Pink Floyd", "Shine On You Crazy Diamond (Pts. 1-5)", 811.0), ("Pink Floyd", "Shine On You Crazy Diamond (Pts. 6-9)", 810.0)),
+            (("Radiohead", "Creep", 238.0), ("Radiohead", "Creep (Acoustic)", 238.0)),
+            (("Radiohead", "Creep", 238.0), ("Karaoke Hits", "Creep", 238.0)),
+            (("Queen", "Bohemian Rhapsody", 354.0), ("Queen", "Bohemian Rhapsody", 145.0)),
+            // Тривалість невідома: майже така сама назва – ще не та сама.
+            (("Гурт", "Довга назва пісні", 0.0), ("Гурт", "Довга назва пісень", 200.0)),
+        ] {
+            assert!(!ok(song, track), "{song:?} / {track:?}");
+        }
+        assert!(ok(("Гурт", "Довга назва пісні", 0.0), ("Гурт", "Довга Назва Пісні", 200.0)));
+    }
 
     fn song(artist: &str, title: &str, duration: f64) -> Song {
         Song { title: title.into(), artists: artist.split(", ").filter(|a| !a.is_empty()).map(Into::into).collect(), duration, ..Default::default() }
