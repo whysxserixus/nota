@@ -20,7 +20,8 @@ jobs:
       - name: Archive
         shell: pwsh
         run: |
-          Invoke-WebRequest https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2 -OutFile webview2.zip
+          Invoke-WebRequest https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.4443.33 -OutFile webview2.zip
+          if ((Get-FileHash webview2.zip -Algorithm SHA256).Hash -ne "a570cb0767db31c525040c4f889aa32cedbd71ff92d5fc2e0e98b85f9530d44b") { throw "WebView2 package hash mismatch" }
           Expand-Archive webview2.zip -DestinationPath webview2
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item target/release/nota.exe dist/Nota.exe
@@ -50,9 +51,9 @@ jobs:
           KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
         run: |
           if [ -n "$KEYSTORE" ]; then mkdir -p ~/.android && echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore; fi
-      - run: gradle :standalone:assembleDebug
+      - run: gradle :standalone:assembleRelease
         working-directory: android
-      - run: cp android/standalone/build/outputs/apk/debug/standalone-debug.apk Nota-mobile.apk
+      - run: cp android/standalone/build/outputs/apk/release/standalone-release.apk Nota-mobile.apk
       - uses: actions/upload-artifact@v4
         with:
           name: android

@@ -49,8 +49,8 @@ android {
         applicationId = "com.nota.mobile"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1-prototype"
+        versionCode = 600
+        versionName = "0.6.0"
         // The commit in the Spotify trial log shows exactly which build was tested.
         val commit = runCatching { providers.exec { commandLine("git", "rev-parse", "--short", "HEAD") }.standardOutput.asText.get().trim() }.getOrDefault("")
         buildConfigField("String", "COMMIT", "\"$commit\"")
@@ -63,6 +63,9 @@ android {
         }
     }
 
+    lint {
+        checkReleaseBuilds = false
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

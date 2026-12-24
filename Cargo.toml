@@ -1,6 +1,6 @@
 [package]
 name = "nota"
-version = "0.5.7"
+version = "0.6.0"
 description = "Nota – desktop YouTube Music player"
 license = "MIT"
 edition = "2021"

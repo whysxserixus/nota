@@ -122,14 +122,18 @@ class Remote(
         }
     }
 
+    /** Nota 0.5.7 and older send the heartbeat every 15 s, not every 3 s. */
+    private var patience = 6_000
+
     private fun read(onOpen: () -> Unit) {
+        var pulsed = false
         val connection = Transfer.open("${pc.base}/api/events")
         stream = connection
         try {
             connection.connectTimeout = 2500
             // A short readTimeout + the server heartbeat (keep-alive ~3 s) → a "dead" PC is
             // caught within seconds.
-            connection.readTimeout = 6_000
+            connection.readTimeout = patience
             connection.setRequestProperty("Cookie", "${Transfer.COOKIE}=${pc.token}")
             connection.setRequestProperty("Accept", "text/event-stream")
             when (val code = connection.responseCode) {
@@ -140,10 +144,14 @@ class Remote(
             connection.inputStream.bufferedReader().use { reader ->
                 while (running) {
                     val line = reader.readLine() ?: return
+                    if (line.startsWith(":")) pulsed = true
                     if (!line.startsWith("data:")) continue
                     emitEnvelope(line.removePrefix("data:").trim())
                 }
             }
+        } catch (e: java.net.SocketTimeoutException) {
+            if (!pulsed) patience = 20_000
+            throw e
         } finally {
             stream = null
             connection.disconnect()

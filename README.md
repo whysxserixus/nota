@@ -71,7 +71,8 @@ Rust + Tauri 2 on the desktop, a native Jetpack Compose app on Android. The inte
 - **Local stats** – minutes, plays, top artists and tracks, monthly / yearly summaries with a shareable story image.
 - **Phone remote** in the browser and **party mode** – guests on the same Wi-Fi add tracks to the queue by scanning a QR code.
 - **Listen along** – share a link and friends with Nota hear the same track at the same second (pause and seek follow you), each from their own YouTube Music or Spotify; a "Listen along" button appears in your Discord status, and people without Nota land on the download page. Free: a tiny Cloudflare relay, no accounts.
-- **Android app** – background playback, lock screen controls, widget, offline lyrics cache, "Where to play" switching between phone and PC.
+- **Right-click menu** – play next, add to queue or a playlist, radio, go to the album or artist and more for songs, albums, playlists and artists; also the Menu key and Shift+F10.
+- **Android app** – background playback, lock screen controls, widget, offline downloads (YouTube Music Premium), a menu for every song, offline lyrics cache, "Where to play" switching between phone and PC.
 - **Session restore**, start with Windows, tray, remembered window position and monitor, single instance.
 
 ---
@@ -191,6 +192,10 @@ Media keys work too. In lists, double-click a track or click its cover to play i
 
 **Android app.** Install `Nota-mobile.apk` (allow installs from that source). It plays music by itself, and **Where to play** finds Nota on the PC in the same Wi-Fi without a QR code – the first connection shows the same 4-digit code on the phone and the PC, and you approve it on the PC; after that switching is one tap and what was playing moves along. In PC mode the phone's volume buttons control the PC, even with the screen off. Nota on the PC also serves the `Nota-mobile.apk` lying next to `Nota.exe`, so the app can update itself from the PC. On aggressive battery savers (MIUI, One UI and others) use **Background work** in the app's settings.
 
+**Downloads on Android.** With YouTube Music Premium you can keep songs, albums, playlists and all your liked songs on the phone and play them without internet. Choose **Download** in a song's menu or on an album or playlist page; everything saved is in the **Downloads** tab, which opens by itself when you start Nota offline. Downloads use YouTube Music's own offline feature, so some songs cannot be saved, and the copies stay valid for about 30 days: open Nota with internet at least once a month to renew them. By default it downloads over Wi-Fi only.
+
+**Song menu on Android.** Three dots or a long press on any song, album or playlist: play next, add to the queue or a playlist, download, radio, album, artist, share.
+
 ---
 
 ## Building
@@ -215,20 +220,20 @@ Requires JDK 17+, the Android SDK (`ANDROID_HOME` or `android/local.properties`)
 
 ```bash
 cd android
-gradle :standalone:assembleDebug
+gradle :standalone:assembleRelease
 ```
 
-The APK lands in `android/standalone/build/outputs/apk/debug/standalone-debug.apk`. Copy it next to `Nota.exe` as `Nota-mobile.apk` so the PC app can serve it to phones.
+The APK lands in `android/standalone/build/outputs/apk/release/standalone-release.apk`. Copy it next to `Nota.exe` as `Nota-mobile.apk` so the PC app can serve it to phones.
 
 `gradle :standalone:testDebugUnitTest` renders the Compose screens with Robolectric + Roborazzi into `android/standalone/build/shots/` – no phone needed.
 
 ### Releases
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`: it builds the Windows zip (`Nota.exe` + `WebView2Loader.dll`) and `Nota-mobile.apk` and publishes them as a GitHub release. The release notes are the matching `**vX.Y.Z**` block from the [Changelog](#changelog), so add it (and bump `version` in `Cargo.toml`) before tagging:
+Pushing a `v*` tag runs `.github/workflows/release.yml`: it builds the Windows zip (`Nota.exe` + `WebView2Loader.dll`) and `Nota-mobile.apk` and publishes them as a GitHub release. The release notes are the matching `**vX.Y.Z**` block from the [Changelog](#changelog), so add it (and bump `version` in `Cargo.toml` and `versionName` / `versionCode` in `android/standalone/build.gradle.kts`) before tagging:
 
 ```bash
-git tag v0.4.1
-git push origin v0.4.1
+git tag v0.6.0
+git push origin v0.6.0
 ```
 
 The APK is signed with the key from the `ANDROID_DEBUG_KEYSTORE` secret (base64 of a `debug.keystore`), so CI builds install over local ones. Without the secret CI signs with a throwaway key.
@@ -276,7 +281,7 @@ Settings live in `%APPDATA%\com.nota.player\config.json` (created on first start
   "crossfade": 3,
   "listen_relay": "",
   "listen_name": "",
-  "listen_auto_host": false
+  "listen_auto_host": true
 }
 ```
 
@@ -408,6 +413,27 @@ Release files are signed with Ed25519 (`<file>.sig`, raw 64-byte signature made 
 
 ### Changelog
 
+**v0.6.0**
+
+- Right-click menu on songs, albums, playlists and artists (also the Menu key and Shift+F10).
+- 6-band equalizer with a draggable curve, live spectrum, your own presets and sound effects: underwater, hall, orbit and old phone.
+- Local files: add music folders from the PC and play them in the same queue as YouTube Music.
+- Playlist import into YouTube Music from a CSV file or from your own Spotify playlists.
+- Spotify mode: switch Nota to Spotify and back, each with its own queue. It needs Spotify Premium and your own Client ID, and is meant for personal use at your own risk.
+- Listen along works between YouTube Music and Spotify and finds the matching song for each guest.
+- Discord status shows the lyrics in two rows, keeps up with the song and stays visible while the next track loads.
+- Sleep timer with a fade, by minutes or at the end of the track, also from the phone remote.
+- Smoother long lists, track changes and page switches on high refresh rate displays.
+- The window can be moved, resized and closed by its top while the lyrics are open.
+- Search page: moods and genres, search history that can be cleared and is not recorded in private mode.
+- Optional extras: a moving cover on the Now playing screen, skipping disliked tracks, unloading the window's page in the tray, control from the command line.
+- Android: offline downloads for songs, albums and playlists. They need YouTube Music Premium, and the copies stay valid for about 30 days: open Nota with internet at least once a month to renew them.
+- Android: one menu for every song, album and playlist (three dots or a long press).
+- Android: the app opens faster with saved content, continues the last queue, explains connection problems and scrolls more smoothly.
+- Android: no more sound break-ups when the equalizer or volume levelling is on.
+
+Update Nota on the PC first, then the phone app.
+
 **v0.5.7**
 
 - Phone remote: playing a song from the Home screen while controlling the PC now works again (the PC was silently rejecting the request), so the first song and the following skips respond without the long delay.
@@ -476,4 +502,4 @@ Found a bug or have a question? Write to the Telegram bot **[@rayde1_bot](https:
 
 Nota is released under the [MIT License](./LICENSE).
 
-YouTube and YouTube Music are trademarks of Google LLC; Nota is not affiliated with, endorsed or sponsored by Google, YouTube, Discord or Last.fm.
+YouTube and YouTube Music are trademarks of Google LLC; Spotify is a trademark of Spotify AB. Nota is not affiliated with, endorsed or sponsored by Google, YouTube, Spotify, Discord or Last.fm.
